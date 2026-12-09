@@ -1,0 +1,809 @@
+import React, { useState } from 'react';
+import {
+  AlertCircle,
+  Disc3,
+  MessageSquare,
+  Music,
+  Play,
+  Plus,
+  Send,
+  Settings,
+  Trash2,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import { useStudio } from '../context/StudioContext';
+import { StudioRole } from '../types/studio';
+import { SafeArtwork } from '../components/Artwork';
+
+export const StudioPage: React.FC<{
+  initialTab?: 'sessions' | 'playlists' | 'chat' | 'members' | 'settings';
+}> = ({ initialTab = 'sessions' }) => {
+  const {
+    t,
+    studio,
+    studioPlaylists,
+    visibleSongs,
+    getSongById,
+    navigate,
+    playSong,
+    playPlaylist,
+    createSession,
+    deleteSession,
+    addSongToSession,
+    removeSongFromSession,
+    addStudioNote,
+    sendChatMessage,
+    sendStudioInvite,
+    acceptInviteDemo,
+    resendInvite,
+    cancelInvite,
+    updateMemberRole,
+    updateStudioSettings,
+    createPlaylist,
+  } = useStudio();
+
+  const [tab, setTab] = useState<'sessions' | 'playlists' | 'chat' | 'members' | 'settings'>(
+    initialTab
+  );
+  const [activeSessionId, setActiveSessionId] = useState(studio.sessions[0]?.id || '');
+  const [newSessionOpen, setNewSessionOpen] = useState(false);
+  const [newSessName, setNewSessName] = useState('');
+  const [newSessDate, setNewSessDate] = useState('');
+
+  const [addSongPick, setAddSongPick] = useState('');
+  const [noteInput, setNoteInput] = useState('');
+  const [chatInput, setChatInput] = useState('');
+
+  // Invite modal
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState<StudioRole>('editor');
+
+  // Shared playlist creation
+  const [newPlTitle, setNewPlTitle] = useState('');
+
+  // Studio settings form
+  const [studioName, setStudioName] = useState(studio.name);
+  const [studioDesc, setStudioDesc] = useState(studio.description);
+
+  const activeSession =
+    studio.sessions.find((s) => s.id === activeSessionId) || studio.sessions[0];
+  const primarySongId = activeSession?.songs[0]?.songId || visibleSongs[0]?.id;
+  const sessionNotes = studio.notes.filter(
+    (n) => !activeSession || n.sessionId === activeSession.id
+  );
+  const atLimit = studio.sessions.length >= studio.maxSessions;
+
+  return (
+    <div className="space-y-6">
+      {/* Studio Header */}
+      <section className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 sm:p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-600 text-white flex items-center justify-center font-display font-extrabold text-xl shrink-0">
+              {studio.avatarInitials}
+            </div>
+            <div>
+              <h1 className="font-display font-extrabold text-2xl text-zinc-900 dark:text-white">
+                {studio.name}
+              </h1>
+              <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
+                {studio.members.length} músicos · {studio.sessions.length} {t.studio.ofMax}{' '}
+                {studio.maxSessions} sessões ({studio.planName})
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setInviteOpen(true)}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold cursor-pointer"
+            >
+              <UserPlus className="w-4 h-4" />
+              <span>{t.studio.invite}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('settings')}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-[#2A2438] text-sm font-medium hover:border-violet-500 cursor-pointer"
+            >
+              <Settings className="w-4 h-4" />
+              <span>{t.studio.settingsBtn}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Sub-tabs */}
+        <div className="mt-5 pt-4 border-t border-zinc-100 dark:border-white/5 flex flex-wrap gap-2">
+          {(['sessions', 'playlists', 'chat', 'members', 'settings'] as const).map((k) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setTab(k)}
+              className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                tab === k
+                  ? 'bg-violet-600 text-white'
+                  : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/5'
+              }`}
+            >
+              {t.studio.tabs[k]}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* TAB 1: 3-Column Collaborative Sessions View */}
+      {tab === 'sessions' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Column 1: Minhas Sessões (enforcing 3-session V1 limit) */}
+          <section className="lg:col-span-4 rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display font-bold text-base text-zinc-900 dark:text-white">
+                  {t.studio.mySessions}
+                </h2>
+                <p className="text-xs font-mono-chord text-zinc-500 dark:text-zinc-400">
+                  {studio.sessions.length} {t.studio.ofMax} {studio.maxSessions}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={atLimit}
+                onClick={() => setNewSessionOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:bg-zinc-400 dark:disabled:bg-zinc-700 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{t.studio.newSession}</span>
+              </button>
+            </div>
+
+            {atLimit && (
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 flex items-start gap-2.5 text-xs">
+                <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-semibold text-zinc-900 dark:text-white">
+                    {t.studio.limitReachedTitle}
+                  </div>
+                  <div className="text-zinc-600 dark:text-zinc-300 mt-0.5">
+                    {t.studio.limitReachedDesc}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {newSessionOpen && !atLimit && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const res = createSession(newSessName, newSessDate);
+                  if (res.ok) {
+                    setNewSessName('');
+                    setNewSessDate('');
+                    setNewSessionOpen(false);
+                  }
+                }}
+                className="p-3 rounded-xl border border-violet-500/40 bg-violet-500/5 space-y-2.5"
+              >
+                <input
+                  type="text"
+                  required
+                  value={newSessName}
+                  onChange={(e) => setNewSessName(e.target.value)}
+                  placeholder="Nome (ex: Vigília Sexta)"
+                  className="w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#0E0C15] text-xs"
+                />
+                <input
+                  type="text"
+                  value={newSessDate}
+                  onChange={(e) => setNewSessDate(e.target.value)}
+                  placeholder="Data/horário (ex: Sexta · 21h)"
+                  className="w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#0E0C15] text-xs"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setNewSessionOpen(false)}
+                    className="px-2.5 py-1 text-xs text-zinc-500 cursor-pointer"
+                  >
+                    {t.common.cancel}
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-3 py-1.5 rounded-lg bg-violet-600 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    {t.common.save}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* Sessions List */}
+            <div className="space-y-3">
+              {studio.sessions.map((sess) => {
+                const isSelected = activeSession?.id === sess.id;
+                return (
+                  <div
+                    key={sess.id}
+                    className={`rounded-xl border p-3.5 transition-colors ${
+                      isSelected
+                        ? 'border-violet-500 bg-violet-500/5'
+                        : 'border-zinc-200 dark:border-[#262038] bg-zinc-50 dark:bg-[#191525]'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setActiveSessionId(sess.id)}
+                        className="text-left flex-1 cursor-pointer"
+                      >
+                        <div className="font-display font-bold text-sm text-zinc-900 dark:text-white">
+                          {sess.name}
+                        </div>
+                        <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                          {sess.dateLabel} · {sess.songs.length} {t.common.songsCount}
+                        </div>
+                      </button>
+                      {studio.sessions.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => deleteSession(sess.id)}
+                          className="p-1 text-zinc-400 hover:text-rose-500 cursor-pointer"
+                          title={t.studio.deleteSession}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    {isSelected && (
+                      <div className="mt-3 pt-3 border-t border-zinc-200/70 dark:border-white/10 space-y-2">
+                        {sess.songs.map((item) => {
+                          const s = getSongById(item.songId);
+                          if (!s) return null;
+                          return (
+                            <div
+                              key={item.songId}
+                              className="flex items-center justify-between gap-2 text-xs py-1"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => navigate({ page: 'song', songId: s.id })}
+                                className="font-semibold text-zinc-800 dark:text-zinc-200 hover:text-violet-500 truncate text-left cursor-pointer"
+                              >
+                                {s.title}
+                              </button>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span className="font-mono-chord text-violet-600 dark:text-violet-400">
+                                  {item.targetKey || s.originalKey}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    playSong(s.id, {
+                                      queueIds: sess.songs.map((x) => x.songId),
+                                      queueLabel: sess.name,
+                                    })
+                                  }
+                                  className="p-1 rounded bg-violet-600/15 text-violet-500 hover:bg-violet-600 hover:text-white cursor-pointer"
+                                >
+                                  <Play className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => removeSongFromSession(sess.id, s.id)}
+                                  className="p-1 text-zinc-400 hover:text-rose-500 cursor-pointer"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+
+                        {/* Quick Add Song to Session */}
+                        <div className="flex gap-1.5 pt-2">
+                          <select
+                            value={addSongPick}
+                            onChange={(e) => setAddSongPick(e.target.value)}
+                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#0E0C15] text-xs"
+                          >
+                            <option value="">{t.studio.addSongToSession}...</option>
+                            {visibleSongs.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.title} ({s.originalKey})
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (addSongPick) {
+                                addSongToSession(sess.id, addSongPick);
+                                setAddSongPick('');
+                              }
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-violet-600 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Column 2: Per-Instrument Collaborative View */}
+          <section className="lg:col-span-4 rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 space-y-4">
+            <div>
+              <h2 className="font-display font-bold text-base text-zinc-900 dark:text-white">
+                {t.studio.collaborativeHeadline}
+              </h2>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                {t.studio.collaborativeDesc}
+              </p>
+            </div>
+
+            {primarySongId && (
+              <div className="p-3.5 rounded-xl border border-violet-500/30 bg-violet-500/5 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs text-violet-500 font-semibold uppercase tracking-wider">
+                    {activeSession?.name}
+                  </div>
+                  <div className="font-display font-bold text-sm text-zinc-900 dark:text-white truncate">
+                    {getSongById(primarySongId)?.title}
+                  </div>
+                </div>
+                <span className="font-mono-chord text-xs font-bold text-violet-600 dark:text-violet-400 shrink-0">
+                  {t.studio.sessionKey}: {activeSession?.songs[0]?.targetKey || getSongById(primarySongId)?.originalKey}
+                </span>
+              </div>
+            )}
+
+            <div className="space-y-2.5">
+              {studio.members.map((member) => {
+                const targetSongId = member.viewingSongId || primarySongId;
+                return (
+                  <button
+                    key={member.id}
+                    type="button"
+                    onClick={() => {
+                      if (targetSongId) {
+                        navigate({
+                          page: 'song',
+                          songId: targetSongId,
+                          instrument: member.instrument,
+                        });
+                      }
+                    }}
+                    className="w-full p-3 rounded-xl border border-zinc-200 dark:border-[#262038] bg-zinc-50 dark:bg-[#191525] hover:border-violet-500 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <SafeArtwork
+                        src={member.avatarImage}
+                        alt={member.name}
+                        initials={member.initials}
+                        shape="circle"
+                        variant="artist"
+                        className="w-9 h-9 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-zinc-900 dark:text-white truncate">
+                          {member.name} · {t.instruments[member.instrument]}
+                        </div>
+                        <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                          {member.online ? 'Ativo no ensaio' : 'Visualização offline'} · {t.roles[member.role]}
+                        </div>
+                      </div>
+                    </div>
+                    <span className="text-xs font-semibold text-violet-600 dark:text-violet-400 shrink-0">
+                      {t.studio.openForMember}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Column 3: Shared Notes & Quick Chat */}
+          <section className="lg:col-span-4 rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 space-y-4">
+            <h2 className="font-display font-bold text-base text-zinc-900 dark:text-white">
+              {t.studio.sharedNotes}
+            </h2>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!noteInput.trim() || !activeSession) return;
+                addStudioNote(activeSession.id, noteInput, primarySongId);
+                setNoteInput('');
+              }}
+              className="space-y-2"
+            >
+              <textarea
+                rows={2}
+                value={noteInput}
+                onChange={(e) => setNoteInput(e.target.value)}
+                placeholder={t.studio.addNotePlaceholder}
+                className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-xs sm:text-sm focus:outline-none focus:border-violet-500"
+              />
+              <button
+                type="submit"
+                className="w-full py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold cursor-pointer"
+              >
+                {t.studio.sendNote}
+              </button>
+            </form>
+
+            <div className="space-y-2.5 max-h-72 overflow-y-auto">
+              {sessionNotes.map((note) => (
+                <div
+                  key={note.id}
+                  className="p-3 rounded-xl border border-zinc-200/80 dark:border-[#262038] bg-zinc-50 dark:bg-[#191525]"
+                >
+                  <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400 mb-1">
+                    <span className="font-semibold text-zinc-900 dark:text-white">
+                      {note.authorName} · {t.instruments[note.instrument]}
+                    </span>
+                    <span>{note.createdAt}</span>
+                  </div>
+                  <p className="text-xs sm:text-sm text-zinc-700 dark:text-zinc-200">
+                    {note.content}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 2: Shared Studio Playlists */}
+      {tab === 'playlists' && (
+        <section className="space-y-4">
+          <div className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <p className="text-sm text-zinc-600 dark:text-zinc-300">{t.studio.sharedPlaylistsDesc}</p>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!newPlTitle.trim()) return;
+                createPlaylist(newPlTitle, `Playlist compartilhada de ${studio.name}`, [visibleSongs[0]?.id].filter(Boolean) as string[], studio.id);
+                setNewPlTitle('');
+              }}
+              className="flex gap-2"
+            >
+              <input
+                type="text"
+                value={newPlTitle}
+                onChange={(e) => setNewPlTitle(e.target.value)}
+                placeholder={t.studio.createSharedPlaylist}
+                className="px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm"
+              />
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-violet-600 text-white text-sm font-semibold cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            </form>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {studioPlaylists.map((pl) => (
+              <div
+                key={pl.id}
+                className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 flex items-center justify-between gap-4"
+              >
+                <div className="flex items-center gap-4 min-w-0">
+                  <SafeArtwork
+                    src={pl.coverImage}
+                    alt={pl.title}
+                    accentColor={pl.accentColor}
+                    variant="playlist"
+                    className="w-16 h-16 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <h3 className="font-display font-bold text-base text-zinc-900 dark:text-white truncate">
+                      {pl.title}
+                    </h3>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      {pl.songIds.length} {t.common.songsCount} · {pl.description}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => playPlaylist(pl.id)}
+                  className="p-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-white shrink-0 cursor-pointer"
+                >
+                  <Disc3 className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* TAB 3: Full Band Chat */}
+      {tab === 'chat' && (
+        <section className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 space-y-4">
+          <div className="flex items-center gap-2 text-sm font-display font-bold text-zinc-900 dark:text-white">
+            <MessageSquare className="w-4 h-4 text-violet-500" />
+            <span>{t.studio.tabs.chat} · {studio.name}</span>
+          </div>
+          <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
+            {studio.chat.map((msg) => (
+              <div
+                key={msg.id}
+                className="p-3.5 rounded-xl border border-zinc-200/80 dark:border-[#262038] bg-zinc-50 dark:bg-[#191525]"
+              >
+                <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400 mb-1">
+                  <span className="font-semibold text-zinc-900 dark:text-white">
+                    {msg.senderName} · {t.instruments[msg.senderInstrument]}
+                  </span>
+                  <span className="font-mono-chord">{msg.timestamp}</span>
+                </div>
+                <p className="text-sm text-zinc-700 dark:text-zinc-200">{msg.text}</p>
+              </div>
+            ))}
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!chatInput.trim()) return;
+              sendChatMessage(chatInput);
+              setChatInput('');
+            }}
+            className="flex gap-2 pt-2 border-t border-zinc-100 dark:border-white/5"
+          >
+            <input
+              type="text"
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              placeholder={t.studio.chatPlaceholder}
+              className="flex-1 px-4 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm focus:outline-none focus:border-violet-500"
+            />
+            <button
+              type="submit"
+              className="px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Send className="w-4 h-4" />
+              <span>{t.studio.sendMessage}</span>
+            </button>
+          </form>
+        </section>
+      )}
+
+      {/* TAB 4: Members & Pending Invites */}
+      {tab === 'members' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <section className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display font-bold text-base text-zinc-900 dark:text-white">
+                {t.studio.activeMembers}
+              </h2>
+              <Users className="w-4 h-4 text-violet-500" />
+            </div>
+            <div className="divide-y divide-zinc-100 dark:divide-white/5">
+              {studio.members.map((m) => (
+                <div key={m.id} className="py-3 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <SafeArtwork
+                      src={m.avatarImage}
+                      alt={m.name}
+                      initials={m.initials}
+                      shape="circle"
+                      variant="artist"
+                      className="w-10 h-10 shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-zinc-900 dark:text-white truncate">
+                        {m.name} · {t.instruments[m.instrument]}
+                      </div>
+                      <div className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                        {m.email}
+                      </div>
+                    </div>
+                  </div>
+                  <select
+                    value={m.role}
+                    onChange={(e) => updateMemberRole(m.id, e.target.value as StudioRole)}
+                    className="px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-xs"
+                  >
+                    <option value="admin">{t.roles.admin}</option>
+                    <option value="editor">{t.roles.editor}</option>
+                    <option value="viewer">{t.roles.viewer}</option>
+                  </select>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display font-bold text-base text-zinc-900 dark:text-white">
+                {t.studio.pendingInvites}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setInviteOpen(true)}
+                className="text-xs font-semibold text-violet-600 dark:text-violet-400 hover:underline cursor-pointer"
+              >
+                + {t.studio.invite}
+              </button>
+            </div>
+            {studio.invites.length === 0 ? (
+              <p className="text-sm text-zinc-500">Nenhum convite pendente.</p>
+            ) : (
+              <div className="space-y-3">
+                {studio.invites.map((inv) => (
+                  <div
+                    key={inv.id}
+                    className="p-3.5 rounded-xl border border-zinc-200 dark:border-[#262038] bg-zinc-50 dark:bg-[#191525] space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold text-zinc-900 dark:text-white truncate">
+                        {inv.email}
+                      </span>
+                      <span className="text-xs text-amber-500 font-medium">
+                        {t.roles[inv.role]}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
+                      <span>{inv.sentAt}</span>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => acceptInviteDemo(inv.id)}
+                          className="text-emerald-500 font-semibold hover:underline cursor-pointer"
+                        >
+                          {t.studio.acceptInviteDemo}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => resendInvite(inv.id)}
+                          className="text-violet-500 hover:underline cursor-pointer"
+                        >
+                          {t.studio.resendInvite}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => cancelInvite(inv.id)}
+                          className="text-rose-500 hover:underline cursor-pointer"
+                        >
+                          {t.studio.cancelInvite}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB 5: Studio Settings */}
+      {tab === 'settings' && (
+        <section className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-6 max-w-2xl space-y-4">
+          <h2 className="font-display font-bold text-lg text-zinc-900 dark:text-white">
+            {t.studio.tabs.settings}
+          </h2>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              updateStudioSettings(studioName, studioDesc);
+            }}
+            className="space-y-4"
+          >
+            <div>
+              <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                {t.studio.studioNameLabel}
+              </label>
+              <input
+                type="text"
+                value={studioName}
+                onChange={(e) => setStudioName(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                {t.studio.studioDescLabel}
+              </label>
+              <textarea
+                rows={3}
+                value={studioDesc}
+                onChange={(e) => setStudioDesc(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm"
+              />
+            </div>
+            <button
+              type="submit"
+              className="px-5 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold cursor-pointer"
+            >
+              {t.studio.saveStudioSettings}
+            </button>
+          </form>
+        </section>
+      )}
+
+      {/* Invite Modal */}
+      {inviteOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#151220] p-6 shadow-2xl">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="font-display font-bold text-base text-zinc-900 dark:text-white">
+                {t.studio.inviteModalTitle}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setInviteOpen(false)}
+                className="p-1.5 rounded-lg text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/5 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                sendStudioInvite(inviteEmail, inviteRole);
+                setInviteEmail('');
+                setInviteOpen(false);
+              }}
+              className="space-y-4"
+            >
+              <div>
+                <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                  {t.studio.emailLabel}
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={inviteEmail}
+                  onChange={(e) => setInviteEmail(e.target.value)}
+                  placeholder="integrante@banda.com"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                  {t.studio.roleLabel}
+                </label>
+                <select
+                  value={inviteRole}
+                  onChange={(e) => setInviteRole(e.target.value as StudioRole)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm"
+                >
+                  <option value="admin">{t.roles.admin}</option>
+                  <option value="editor">{t.roles.editor}</option>
+                  <option value="viewer">{t.roles.viewer}</option>
+                </select>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setInviteOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] text-sm cursor-pointer"
+                >
+                  {t.common.cancel}
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-violet-600 text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Music className="w-4 h-4" />
+                  {t.studio.sendInviteBtn}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

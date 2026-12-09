@@ -1,0 +1,417 @@
+import React, { useState } from 'react';
+import { CheckCircle2, Flag, ListPlus, Music, Plus, Users, X } from 'lucide-react';
+import { useStudio } from '../context/StudioContext';
+import { InstrumentType, ModerationReport } from '../types/studio';
+
+const ALL_INSTRUMENTS: InstrumentType[] = [
+  'voz',
+  'violao',
+  'guitarra',
+  'teclado',
+  'baixo',
+  'violino',
+  'cavaquinho',
+];
+
+export const StudioModals: React.FC = () => {
+  const {
+    t,
+    toastMessage,
+    authModalOpen,
+    setAuthModalOpen,
+    signInWithGoogle,
+    signInCustom,
+    playlistModalSongId,
+    setPlaylistModalSongId,
+    personalPlaylists,
+    studioPlaylists,
+    addSongToPlaylist,
+    createPlaylist,
+    studioModalSongId,
+    setStudioModalSongId,
+    studio,
+    addSongToSession,
+    reportModalSongId,
+    setReportModalSongId,
+    submitReport,
+    getSongById,
+  } = useStudio();
+
+  // Auth custom form
+  const [authName, setAuthName] = useState('');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authInst, setAuthInst] = useState<InstrumentType>('violao');
+
+  // Quick create playlist
+  const [newPlTitle, setNewPlTitle] = useState('');
+
+  // Studio session target
+  const [selectedSessionId, setSelectedSessionId] = useState(studio.sessions[0]?.id || '');
+  const [targetKey, setTargetKey] = useState('');
+
+  // Report state
+  const [reportReason, setReportReason] = useState<ModerationReport['reason']>('copyright');
+  const [reportDetails, setReportDetails] = useState('');
+
+  const allUserPlaylists = [...personalPlaylists, ...studioPlaylists];
+
+  return (
+    <>
+      {/* Global Toast */}
+      {toastMessage && (
+        <div className="fixed top-5 right-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl border border-violet-500/40 bg-zinc-900 dark:bg-[#1E192E] text-white shadow-xl text-sm font-medium">
+          <CheckCircle2 className="w-4 h-4 text-violet-400 shrink-0" />
+          <span>{toastMessage}</span>
+        </div>
+      )}
+
+      {/* Auth Modal (Real Google Sign-In / Custom / Visitor) */}
+      {authModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#151220] p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3 mb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-violet-600 text-white flex items-center justify-center font-display font-bold">
+                  S
+                </div>
+                <h3 className="font-display font-bold text-lg text-zinc-900 dark:text-white">
+                  {t.auth.modalTitle}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(false)}
+                className="p-1.5 rounded-lg text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/5 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-sm text-zinc-600 dark:text-zinc-300 mb-5">{t.auth.modalDesc}</p>
+
+            <button
+              type="button"
+              onClick={() => void signInWithGoogle()}
+              className="w-full flex items-center justify-center gap-2.5 px-4 py-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-semibold text-sm transition-colors cursor-pointer"
+            >
+              <span className="w-5 h-5 rounded-full bg-white text-violet-700 font-bold text-xs flex items-center justify-center">
+                G
+              </span>
+              {t.nav.signIn}
+            </button>
+
+            <div className="my-5 flex items-center gap-3 text-xs text-zinc-400">
+              <span className="flex-1 h-px bg-zinc-200 dark:bg-white/10" />
+              <span>{t.auth.customSignInTitle}</span>
+              <span className="flex-1 h-px bg-zinc-200 dark:bg-white/10" />
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                signInCustom(authName, authEmail, authInst);
+              }}
+              className="space-y-3"
+            >
+              <div>
+                <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                  {t.auth.nameLabel}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={authName}
+                  onChange={(e) => setAuthName(e.target.value)}
+                  placeholder="Ex: Lucas Santos"
+                  className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm focus:outline-none focus:border-violet-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                  {t.auth.emailLabel}
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                  placeholder="musico@exemplo.com"
+                  className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm focus:outline-none focus:border-violet-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                  {t.auth.instrumentLabel}
+                </label>
+                <select
+                  value={authInst}
+                  onChange={(e) => setAuthInst(e.target.value as InstrumentType)}
+                  className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm focus:outline-none focus:border-violet-500"
+                >
+                  {ALL_INSTRUMENTS.map((inst) => (
+                    <option key={inst} value={inst}>
+                      {t.instruments[inst]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex items-center gap-2 pt-2">
+                <button
+                  type="submit"
+                  className="flex-1 px-4 py-2.5 rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 font-semibold text-sm hover:opacity-90 cursor-pointer"
+                >
+                  {t.auth.enterBtn}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAuthModalOpen(false)}
+                  className="px-4 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2E2740] text-sm text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/5 cursor-pointer"
+                >
+                  {t.auth.stayVisitor}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Save Song to Playlist Modal */}
+      {playlistModalSongId && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#151220] p-6 shadow-2xl">
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2">
+                <ListPlus className="w-5 h-5 text-violet-500" />
+                <h3 className="font-display font-bold text-base text-zinc-900 dark:text-white">
+                  {t.modals.addToPlaylistTitle}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPlaylistModalSongId(null)}
+                className="p-1.5 rounded-lg text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/5 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 mb-3">
+              {getSongById(playlistModalSongId)?.title} — {getSongById(playlistModalSongId)?.artistName}
+            </p>
+
+            <div className="space-y-2 max-h-56 overflow-y-auto mb-4">
+              {allUserPlaylists.map((pl) => {
+                const alreadyIn = pl.songIds.includes(playlistModalSongId);
+                return (
+                  <button
+                    key={pl.id}
+                    type="button"
+                    onClick={() => {
+                      addSongToPlaylist(pl.id, playlistModalSongId);
+                      setPlaylistModalSongId(null);
+                    }}
+                    className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2A2438] hover:border-violet-500 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-zinc-900 dark:text-white truncate">
+                        {pl.title}
+                      </div>
+                      <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                        {pl.songIds.length} {t.common.songsCount}
+                        {pl.studioId ? ' · Meu Studio' : ''}
+                      </div>
+                    </div>
+                    <span className="text-xs font-semibold text-violet-600 dark:text-violet-400">
+                      {alreadyIn ? 'Na lista' : '+ Adicionar'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!newPlTitle.trim()) return;
+                createPlaylist(newPlTitle, '', [playlistModalSongId]);
+                setNewPlTitle('');
+                setPlaylistModalSongId(null);
+              }}
+              className="flex gap-2 pt-3 border-t border-zinc-200 dark:border-[#2A2438]"
+            >
+              <input
+                type="text"
+                value={newPlTitle}
+                onChange={(e) => setNewPlTitle(e.target.value)}
+                placeholder={t.modals.quickCreatePlaylist}
+                className="flex-1 px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm focus:outline-none focus:border-violet-500"
+              />
+              <button
+                type="submit"
+                className="px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                {t.library.createBtn}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Add Song to Studio Session Modal */}
+      {studioModalSongId && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#151220] p-6 shadow-2xl">
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2">
+                <Users className="w-5 h-5 text-violet-500" />
+                <h3 className="font-display font-bold text-base text-zinc-900 dark:text-white">
+                  {t.modals.addToStudioTitle}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStudioModalSongId(null)}
+                className="p-1.5 rounded-lg text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/5 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const targetSess = selectedSessionId || studio.sessions[0]?.id;
+                if (targetSess) {
+                  addSongToSession(targetSess, studioModalSongId, targetKey.trim() || undefined);
+                }
+                setStudioModalSongId(null);
+                setTargetKey('');
+              }}
+              className="space-y-4"
+            >
+              <div>
+                <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">
+                  {t.modals.selectSession}
+                </label>
+                <select
+                  value={selectedSessionId || studio.sessions[0]?.id || ''}
+                  onChange={(e) => setSelectedSessionId(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm"
+                >
+                  {studio.sessions.map((sess) => (
+                    <option key={sess.id} value={sess.id}>
+                      {sess.name} ({sess.dateLabel})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">
+                  {t.modals.targetKeyLabel}
+                </label>
+                <input
+                  type="text"
+                  value={targetKey}
+                  onChange={(e) => setTargetKey(e.target.value)}
+                  placeholder={`Ex: ${getSongById(studioModalSongId)?.originalKey || 'G'}`}
+                  className="w-full px-3 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm font-mono-chord"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setStudioModalSongId(null)}
+                  className="px-4 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] text-sm cursor-pointer"
+                >
+                  {t.common.cancel}
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Music className="w-4 h-4" />
+                  {t.studio.addSongToSession}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Moderation / Copyright Report Modal */}
+      {reportModalSongId && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#151220] p-6 shadow-2xl">
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2">
+                <Flag className="w-5 h-5 text-amber-500" />
+                <h3 className="font-display font-bold text-base text-zinc-900 dark:text-white">
+                  {t.modals.reportTitle}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReportModalSongId(null)}
+                className="p-1.5 rounded-lg text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/5 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                submitReport(reportModalSongId, reportReason, reportDetails);
+                setReportDetails('');
+                setReportModalSongId(null);
+              }}
+              className="space-y-4"
+            >
+              <div>
+                <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">
+                  {t.modals.reportReason}
+                </label>
+                <select
+                  value={reportReason}
+                  onChange={(e) => setReportReason(e.target.value as ModerationReport['reason'])}
+                  className="w-full px-3 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm"
+                >
+                  <option value="copyright">{t.modals.reportReasons.copyright}</option>
+                  <option value="chords_error">{t.modals.reportReasons.chords_error}</option>
+                  <option value="inappropriate">{t.modals.reportReasons.inappropriate}</option>
+                  <option value="other">{t.modals.reportReasons.other}</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">
+                  {t.modals.reportDetails}
+                </label>
+                <textarea
+                  required
+                  rows={3}
+                  value={reportDetails}
+                  onChange={(e) => setReportDetails(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm focus:outline-none focus:border-violet-500"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReportModalSongId(null)}
+                  className="px-4 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] text-sm cursor-pointer"
+                >
+                  {t.common.cancel}
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-sm font-semibold cursor-pointer"
+                >
+                  {t.modals.submitReport}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};

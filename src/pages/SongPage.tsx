@@ -1,0 +1,697 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  BookOpen,
+  Columns,
+  ExternalLink,
+  FileText,
+  Flag,
+  Heart,
+  ListPlus,
+  Loader2,
+  Mic,
+  Minus,
+  Music,
+  Pause,
+  Play,
+  Plus,
+  Share2,
+  Users,
+  Youtube,
+} from 'lucide-react';
+import { useStudio } from '../context/StudioContext';
+import { InstrumentType } from '../types/studio';
+import { extractUniqueChords, transposeChord, transposeChordLine } from '../utils/chords';
+import { ChordDiagram } from '../components/ChordDiagram';
+import { StaffRenderer, TablatureBlock } from '../components/StaffAndTab';
+import { SafeArtwork } from '../components/Artwork';
+
+const INSTRUMENTS: InstrumentType[] = [
+  'voz',
+  'violao',
+  'guitarra',
+  'teclado',
+  'baixo',
+  'violino',
+  'cavaquinho',
+];
+
+export const SongPage: React.FC<{
+  songId: string;
+  initialInstrument?: InstrumentType;
+}> = ({ songId, initialInstrument }) => {
+  const {
+    t,
+    preferences,
+    getSongById,
+    ensureSongDetails,
+    loadingSongDetailsId,
+    favoriteSongIds,
+    toggleFavorite,
+    navigate,
+    playSong,
+    requireAuth,
+    setPlaylistModalSongId,
+    setStudioModalSongId,
+    setReportModalSongId,
+    showToast,
+  } = useStudio();
+
+  const song = getSongById(songId);
+  const isFetchingDetails = loadingSongDetailsId === songId;
+
+  const [instrument, setInstrument] = useState<InstrumentType>(
+    initialInstrument || preferences.defaultInstrument
+  );
+  const [transpose, setTranspose] = useState(0);
+  const [capo, setCapo] = useState(0);
+  const [autoScroll, setAutoScroll] = useState(false);
+  const [scrollSpeed, setScrollSpeed] = useState<0.5 | 1 | 1.5 | 2>(1);
+  const [splitColumns, setSplitColumns] = useState(false);
+  const [readingMode, setReadingMode] = useState(false);
+  const [lyricsOnly, setLyricsOnly] = useState((initialInstrument || preferences.defaultInstrument) === 'voz');
+  const [showMelodyNotes, setShowMelodyNotes] = useState(true);
+  const lyricsRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    void ensureSongDetails(songId);
+  }, [songId, ensureSongDetails]);
+
+  useEffect(() => {
+    if (initialInstrument) {
+      setInstrument(initialInstrument);
+      setLyricsOnly(initialInstrument === 'voz');
+    }
+  }, [initialInstrument]);
+
+  const handleSelectInstrument = (inst: InstrumentType) => {
+    setInstrument(inst);
+    if (inst === 'voz') {
+      setLyricsOnly(true);
+    } else {
+      setLyricsOnly(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!autoScroll || readingMode) return;
+    const interval = window.setInterval(() => {
+      window.scrollBy({ top: Math.round(scrollSpeed * 1.6), behavior: 'auto' });
+    }, 50);
+    return () => window.clearInterval(interval);
+  }, [autoScroll, scrollSpeed, readingMode]);
+
+  const effectiveSemitones = transpose - capo;
+
+  const uniqueChords = useMemo(() => {
+    if (!song) return [];
+    const allLines = song.sections.flatMap((sec) => sec.lines);
+    return extractUniqueChords(allLines, effectiveSemitones);
+  }, [song, effectiveSemitones]);
+
+  // Collect best available melody/staff notes for this instrument or fall back to song's main vocal/keyboard/violin melody so users can inspect complete song notes
+  const melodyStaffData = useMemo(() => {
+    if (!song) return null;
+    const currentArr = song.arrangements[instrument];
+    if (currentArr?.staffNotes && currentArr.staffNotes.length > 0) {
+      return { title: currentArr.staffTitle || t.song.sheetTitle, notes: currentArr.staffNotes };
+    }
+    const fallbackOrder: InstrumentType[] = ['voz', 'violino', 'teclado', 'violao'];
+    for (const key of fallbackOrder) {
+      const candidate = song.arrangements[key];
+      if (candidate?.staffNotes && candidate.staffNotes.length > 0) {
+        return { title: candidate.staffTitle || t.song.sheetTitle, notes: candidate.staffNotes };
+      }
+    }
+    return null;
+  }, [song, instrument, t.song.sheetTitle]);
+
+  if (!song) {
+    return (
+      <div className="p-8 rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] text-center">
+        <p className="text-sm text-zinc-500">Música não encontrada.</p>
+      </div>
+    );
+  }
+
+  const arrangement = song.arrangements[instrument];
+  const isFav = favoriteSongIds.includes(song.id);
+  const displayedKey = transposeChord(song.originalKey, effectiveSemitones);
+  const embedBlocked = song.youtubeEmbedAllowed === false;
+  const isSingerMode = instrument === 'voz';
+
+  return (
+    <div className="space-y-6">
+      {/* Top Back & Song Header */}
+      <div className="flex flex-col gap-4 rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => navigate({ page: 'explore' })}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-500 hover:text-violet-500 cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>{t.explore.title}</span>
+          </button>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setReadingMode((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                readingMode
+                  ? 'bg-violet-600 border-violet-600 text-white'
+                  : 'border-zinc-200 dark:border-[#2A2438] text-zinc-700 dark:text-zinc-200 hover:border-violet-500'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>{readingMode ? t.song.exitReadingMode : t.song.readingMode}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setReportModalSongId(song.id)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border border-zinc-200 dark:border-[#2A2438] text-zinc-500 hover:text-amber-500 cursor-pointer"
+              title={t.song.reportIssue}
+            >
+              <Flag className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{t.song.reportIssue}</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-center gap-4 min-w-0">
+            <SafeArtwork
+              src={song.coverImage}
+              alt={song.title}
+              accentColor={song.coverAccent}
+              className="w-16 h-16 sm:w-20 sm:h-20 shrink-0"
+            />
+            <div className="min-w-0">
+              <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-zinc-900 dark:text-white truncate">
+                {song.title}
+              </h1>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-zinc-500 dark:text-zinc-400 mt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!song.isAuthorial) navigate({ page: 'artist', artistId: song.artistId });
+                  }}
+                  className="font-semibold text-violet-600 dark:text-violet-400 hover:underline cursor-pointer"
+                >
+                  {song.artistName}
+                </button>
+                <span>·</span>
+                <span>{song.album}</span>
+                <span>·</span>
+                <span className="font-mono-chord font-semibold text-zinc-800 dark:text-zinc-200">
+                  TOM: {displayedKey}
+                </span>
+                <span>·</span>
+                <span className="font-mono-chord">{song.bpm} BPM</span>
+              </div>
+              {song.collaborators && song.collaborators.length > 0 && (
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                  Créditos: {song.collaborators.join(', ')}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => playSong(song.id, { instrument, transpose: effectiveSemitones })}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold cursor-pointer"
+            >
+              <Play className="w-4 h-4" />
+              <span>{t.song.listenInPlayer}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => toggleFavorite(song.id)}
+              className={`p-2.5 rounded-xl border transition-colors cursor-pointer ${
+                isFav
+                  ? 'border-rose-500/40 bg-rose-500/10 text-rose-500'
+                  : 'border-zinc-200 dark:border-[#2A2438] text-zinc-600 dark:text-zinc-300 hover:border-violet-500'
+              }`}
+              title={t.common.favorite}
+            >
+              <Heart className={`w-4 h-4 ${isFav ? 'fill-rose-500' : ''}`} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => requireAuth(() => setPlaylistModalSongId(song.id))}
+              className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2A2438] text-xs sm:text-sm font-medium hover:border-violet-500 cursor-pointer"
+            >
+              <ListPlus className="w-4 h-4 text-violet-500" />
+              <span className="hidden sm:inline">{t.song.saveToPlaylist}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => requireAuth(() => setStudioModalSongId(song.id))}
+              className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2A2438] text-xs sm:text-sm font-medium hover:border-violet-500 cursor-pointer"
+            >
+              <Users className="w-4 h-4 text-violet-500" />
+              <span className="hidden sm:inline">{t.song.addToStudio}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(window.location.href).catch(() => {});
+                showToast(t.common.copiedLink);
+              }}
+              className="p-2.5 rounded-xl border border-zinc-200 dark:border-[#2A2438] text-zinc-600 dark:text-zinc-300 hover:border-violet-500 cursor-pointer"
+              title={t.common.share}
+            >
+              <Share2 className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Instrument Selector Tabs (Includes Voz / Cantor for lyrics-only & vocal notes!) */}
+        <div className="pt-3 border-t border-zinc-100 dark:border-white/5 flex flex-wrap gap-2">
+          {INSTRUMENTS.map((inst) => {
+            const hasArr = Boolean(song.arrangements[inst]) || inst === 'voz';
+            return (
+              <button
+                key={inst}
+                type="button"
+                onClick={() => handleSelectInstrument(inst)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                  instrument === inst
+                    ? 'bg-violet-600 text-white'
+                    : hasArr
+                    ? 'bg-zinc-100 dark:bg-[#1B1728] text-zinc-700 dark:text-zinc-200 hover:bg-violet-500/15'
+                    : 'bg-zinc-50 dark:bg-[#120F1B] text-zinc-400 border border-dashed border-zinc-300 dark:border-zinc-700'
+                }`}
+              >
+                {inst === 'voz' && <Mic className="w-3.5 h-3.5" />}
+                <span>{t.instruments[inst]}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Explicit State 1: Content not registered for this instrument */}
+      {!arrangement && !isSingerMode && (
+        <div className="rounded-2xl border border-amber-500/35 bg-amber-500/10 p-5 flex items-start gap-3">
+          <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+          <div>
+            <h3 className="font-display font-bold text-sm sm:text-base text-zinc-900 dark:text-white">
+              {t.song.notRegisteredTitle}
+            </h3>
+            <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-300 mt-1">
+              {t.song.notRegisteredDesc}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Musical Controls Toolbar */}
+      {!readingMode && (
+        <div className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+            {/* Transpose Control */}
+            <div className="flex items-center gap-1.5 rounded-xl border border-zinc-200 dark:border-[#2A2438] px-2.5 py-1.5">
+              <span className="text-xs text-zinc-500 dark:text-zinc-400 mr-1">
+                {t.song.transpose}:
+              </span>
+              <button
+                type="button"
+                onClick={() => setTranspose((v) => v - 1)}
+                className="p-1 rounded-lg hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer"
+                aria-label="Baixar meio tom"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <span className="font-mono-chord font-bold text-sm text-violet-600 dark:text-violet-400 min-w-[26px] text-center">
+                {displayedKey}
+              </span>
+              <button
+                type="button"
+                onClick={() => setTranspose((v) => v + 1)}
+                className="p-1 rounded-lg hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer"
+                aria-label="Subir meio tom"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {!isSingerMode && !lyricsOnly && (
+              <div className="flex items-center gap-1.5 rounded-xl border border-zinc-200 dark:border-[#2A2438] px-2.5 py-1.5">
+                <span className="text-xs text-zinc-500 dark:text-zinc-400 mr-1">
+                  {t.song.capo}:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCapo((c) => Math.max(0, c - 1))}
+                  className="p-1 rounded-lg hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <span className="font-mono-chord font-bold text-sm min-w-[18px] text-center">
+                  {capo}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCapo((c) => Math.min(7, c + 1))}
+                  className="p-1 rounded-lg hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* Auto-scroll */}
+            <div className="flex items-center gap-1.5 rounded-xl border border-zinc-200 dark:border-[#2A2438] px-2.5 py-1.5">
+              <button
+                type="button"
+                onClick={() => setAutoScroll((v) => !v)}
+                className={`inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer ${
+                  autoScroll ? 'text-violet-600 dark:text-violet-400' : 'text-zinc-600 dark:text-zinc-300'
+                }`}
+              >
+                {autoScroll ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                <span>{t.song.autoScroll}</span>
+              </button>
+              <select
+                value={scrollSpeed}
+                onChange={(e) => setScrollSpeed(Number(e.target.value) as 0.5 | 1 | 1.5 | 2)}
+                aria-label={t.song.speed}
+                className="text-xs font-mono-chord bg-transparent text-zinc-700 dark:text-zinc-300 focus:outline-none ml-1"
+              >
+                <option value={0.5}>0.5x</option>
+                <option value={1}>1.0x</option>
+                <option value={1.5}>1.5x</option>
+                <option value={2}>2.0x</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Lyrics Only Toggle */}
+            <button
+              type="button"
+              onClick={() => setLyricsOnly((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                lyricsOnly
+                  ? 'bg-violet-600 border-violet-600 text-white'
+                  : 'border-zinc-200 dark:border-[#2A2438] text-zinc-600 dark:text-zinc-300 hover:border-violet-500'
+              }`}
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>{t.song.lyricsOnlyToggle}</span>
+            </button>
+
+            {/* Show/Hide Melody Notes & Sheet */}
+            {melodyStaffData && (
+              <button
+                type="button"
+                onClick={() => setShowMelodyNotes((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                  showMelodyNotes
+                    ? 'bg-violet-600/15 border-violet-500/40 text-violet-600 dark:text-violet-300'
+                    : 'border-zinc-200 dark:border-[#2A2438] text-zinc-600 dark:text-zinc-300 hover:border-violet-500'
+                }`}
+              >
+                <Music className="w-3.5 h-3.5" />
+                <span>{t.song.showNotesToggle}</span>
+              </button>
+            )}
+
+            {/* Split Columns */}
+            <button
+              type="button"
+              onClick={() => setSplitColumns((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                splitColumns
+                  ? 'bg-violet-600 border-violet-600 text-white'
+                  : 'border-zinc-200 dark:border-[#2A2438] text-zinc-600 dark:text-zinc-300 hover:border-violet-500'
+              }`}
+            >
+              <Columns className="w-3.5 h-3.5" />
+              <span>{t.song.splitColumns}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Song Workspace Grid */}
+      <div className={`grid grid-cols-1 ${readingMode ? '' : 'xl:grid-cols-12'} gap-6 items-start`}>
+        {/* Left / Main Sheet */}
+        <div className={`${readingMode ? 'max-w-4xl mx-auto w-full' : 'xl:col-span-8'} space-y-6`}>
+          {/* Vocal Guide Banner when Voz / Cantor is selected */}
+          {isSingerMode && (
+            <section className="rounded-2xl border border-violet-500/35 bg-violet-500/10 p-4 sm:p-5 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-violet-600 dark:text-violet-300">
+                  <Mic className="w-4 h-4" />
+                  <span>{t.song.lyricsOnlyBadge}</span>
+                </div>
+                {arrangement?.vocalRange && (
+                  <span className="text-xs font-mono-chord text-zinc-700 dark:text-zinc-300">
+                    Extensão: {arrangement.vocalRange}
+                  </span>
+                )}
+              </div>
+              {arrangement?.vocalTips && (
+                <p className="text-sm text-zinc-700 dark:text-zinc-200">{arrangement.vocalTips}</p>
+              )}
+            </section>
+          )}
+
+          {/* Chord Diagrams Strip (hidden in Lyrics-Only mode) */}
+          {!lyricsOnly && uniqueChords.length > 0 && (
+            <section className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <h2 className="font-display font-bold text-sm text-zinc-900 dark:text-white">
+                  {t.song.chordsStripTitle} ({t.instruments[instrument]})
+                </h2>
+                <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                  {t.song.chordHoverHint}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2.5">
+                {uniqueChords.map((chord) => (
+                  <ChordDiagram key={chord} chord={chord} instrument={instrument} />
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Instrument-Specific Arrangement Views */}
+          {!lyricsOnly && arrangement?.summary && (
+            <div className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] px-5 py-3.5 text-sm text-zinc-600 dark:text-zinc-300">
+              <span className="font-semibold text-zinc-900 dark:text-white mr-2">
+                {t.instruments[instrument]}:
+              </span>
+              {arrangement.summary}
+            </div>
+          )}
+
+          {!lyricsOnly && arrangement?.keyboardTips && (
+            <div className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5">
+              <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1.5">
+                {t.song.keyboardTitle}
+              </div>
+              <p className="text-sm text-zinc-700 dark:text-zinc-200">{arrangement.keyboardTips}</p>
+            </div>
+          )}
+
+          {!lyricsOnly && arrangement?.tablature && (
+            <TablatureBlock
+              title={t.song.tabTitle}
+              content={arrangement.tablature}
+              tuning={arrangement.tuning}
+            />
+          )}
+
+          {!lyricsOnly && arrangement?.basslineTab && (
+            <TablatureBlock
+              title={t.song.bassTitle}
+              content={arrangement.basslineTab}
+              tuning={arrangement.tuning}
+            />
+          )}
+
+          {/* Complete Song Notes & Sheet Music (Available whenever toggled on, including for singers!) */}
+          {showMelodyNotes && melodyStaffData && (
+            <StaffRenderer
+              title={melodyStaffData.title}
+              notes={melodyStaffData.notes}
+              bpm={song.bpm}
+              transposeSteps={effectiveSemitones}
+              playLabel={t.song.playMelody}
+              stopLabel={t.song.stopMelody}
+              notesSubtitle={t.song.melodyNotesTitle}
+            />
+          )}
+
+          {/* Complete Structured Lyrics (& Chords when not in Lyrics-Only mode) */}
+          <section
+            ref={lyricsRef}
+            className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 sm:p-8"
+          >
+            <div
+              className={
+                splitColumns ? 'grid grid-cols-1 md:grid-cols-2 gap-8' : 'space-y-6'
+              }
+            >
+              {song.sections.map((section) => {
+                // In pure Lyrics-Only mode, filter out instrumental-only "[Intro]" lines that have only parenthetical cue if empty lyric, or keep clean cue
+                return (
+                  <div key={section.id} className="space-y-2.5 break-inside-avoid">
+                    <h3 className="font-display font-bold text-sm uppercase tracking-wider text-violet-600 dark:text-violet-400">
+                      {section.label}
+                    </h3>
+                    <div className={lyricsOnly ? 'space-y-2.5' : 'space-y-2'}>
+                      {section.lines.map((line, lIdx) => {
+                        const chordLine =
+                          !lyricsOnly && line.chords
+                            ? transposeChordLine(line.chords, effectiveSemitones)
+                            : '';
+                        return (
+                          <div key={lIdx} className="leading-snug">
+                            {chordLine && (
+                              <pre className="font-mono-chord text-xs sm:text-sm font-bold text-violet-600 dark:text-violet-400 whitespace-pre-wrap">
+                                {chordLine}
+                              </pre>
+                            )}
+                            <p
+                              className={
+                                lyricsOnly
+                                  ? 'text-base sm:text-lg font-medium text-zinc-900 dark:text-zinc-100 leading-relaxed'
+                                  : 'text-sm sm:text-base text-zinc-800 dark:text-zinc-100'
+                              }
+                            >
+                              {line.lyrics}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+
+        {/* Right Sticky Panel: Public YouTube Embed (Always accessible to Visitors!) */}
+        {!readingMode && (
+          <aside className="xl:col-span-4 space-y-4 xl:sticky xl:top-22">
+            <section className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-4 sm:p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Youtube className="w-5 h-5 text-rose-500" />
+                  <h2 className="font-display font-bold text-base text-zinc-900 dark:text-white">
+                    {t.song.videoTitle}
+                  </h2>
+                </div>
+                <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                  {t.song.videoPublicBadge}
+                </span>
+              </div>
+
+              {isFetchingDetails && !song.youtubeId ? (
+                <div className="aspect-video w-full rounded-xl border border-zinc-200 dark:border-white/10 p-6 flex flex-col items-center justify-center text-center gap-2 text-xs text-zinc-500">
+                  <Loader2 className="w-6 h-6 animate-spin text-violet-500" />
+                  <span>Buscando vídeo oficial no YouTube e letra completa...</span>
+                </div>
+              ) : song.youtubeId ? (
+                <>
+                  {!embedBlocked ? (
+                    <div className="aspect-video w-full rounded-xl overflow-hidden bg-black border border-zinc-200 dark:border-white/10">
+                      <iframe
+                        src={`https://www.youtube.com/embed/${song.youtubeId}?rel=0`}
+                        title={`${song.title} — YouTube`}
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        allowFullScreen
+                        className="w-full h-full"
+                      />
+                    </div>
+                  ) : (
+                    <div className="aspect-video w-full rounded-xl border border-amber-500/35 bg-amber-500/10 p-5 flex flex-col items-center justify-center text-center">
+                      <AlertTriangle className="w-7 h-7 text-amber-500 mb-2" />
+                      <h3 className="font-display font-bold text-sm text-zinc-900 dark:text-white">
+                        {t.song.videoBlockedTitle}
+                      </h3>
+                      <p className="text-xs text-zinc-600 dark:text-zinc-300 mt-1 max-w-xs">
+                        {t.song.videoBlockedDesc}
+                      </p>
+                      <a
+                        href={`https://www.youtube.com/watch?v=${song.youtubeId}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold"
+                      >
+                        <span>{t.song.openYoutube}</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <a
+                      href={`https://www.youtube.com/watch?v=${song.youtubeId}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-violet-600 dark:text-violet-400 hover:underline"
+                    >
+                      <span>{t.song.openYoutube}</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+
+                    {song.previewUrl && (
+                      <span className="text-[11px] font-medium text-violet-500">
+                        Áudio oficial disponível no Player
+                      </span>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div className="rounded-xl border border-zinc-200 dark:border-white/10 p-6 text-center text-xs text-zinc-500 space-y-2">
+                  <p>Nenhum vídeo do YouTube encontrado automaticamente.</p>
+                  <a
+                    href={`https://www.youtube.com/results?search_query=${encodeURIComponent(`${song.artistName} ${song.title}`)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-violet-600 dark:text-violet-400 hover:underline"
+                  >
+                    <span>Pesquisar no YouTube</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+              )}
+            </section>
+
+            {/* Available Formats Overview for Current Instrument */}
+            <section className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-4 sm:p-5">
+              <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-2">
+                {t.song.availableFormatsLabel}
+              </div>
+              <p className="text-sm font-semibold text-zinc-900 dark:text-white">
+                {t.instruments[instrument]}
+              </p>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                {arrangement
+                  ? arrangement.availableFormats.map((f) => t.formats[f]).join(' · ')
+                  : isSingerMode
+                  ? t.formats.letra
+                  : t.song.notRegisteredTitle}
+              </p>
+            </section>
+          </aside>
+        )}
+      </div>
+    </div>
+  );
+};

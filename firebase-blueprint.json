@@ -1,0 +1,132 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Musician profile synced with Google Auth and customizable avatar photo",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "photoURL": { "type": "string", "maxLength": 250000 },
+        "bio": { "type": "string", "maxLength": 1000 },
+        "mainInstrument": {
+          "type": "string",
+          "enum": ["voz", "violao", "guitarra", "teclado", "baixo", "violino", "cavaquinho"]
+        },
+        "planLabel": { "type": "string", "maxLength": 80 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "email", "mainInstrument"]
+    },
+    "UserLibrary": {
+      "title": "UserLibrary",
+      "description": "User favorites, followed artists, history and UI preferences",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "favoriteSongIds": { "type": "array" },
+        "followedArtistIds": { "type": "array" },
+        "history": { "type": "array" },
+        "savedTracks": { "type": "array" },
+        "preferences": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid"]
+    },
+    "Playlist": {
+      "title": "Playlist",
+      "description": "Personalized or Studio playlist containing song IDs and snapshots",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "maxLength": 120 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 500 },
+        "songIds": { "type": "array" },
+        "studioId": { "type": "string", "maxLength": 128 },
+        "coverImage": { "type": "string", "maxLength": 2000 },
+        "accentColor": { "type": "string", "maxLength": 24 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["ownerId", "ownerName", "title", "songIds"]
+    },
+    "AuthorialSong": {
+      "title": "AuthorialSong",
+      "description": "Original musician composition with visibility control",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "artistName": { "type": "string", "maxLength": 120 },
+        "album": { "type": "string", "maxLength": 120 },
+        "genre": { "type": "string", "maxLength": 40 },
+        "originalKey": { "type": "string", "maxLength": 16 },
+        "bpm": { "type": "number" },
+        "durationSec": { "type": "number" },
+        "visibility": { "type": "string", "enum": ["private", "studio", "public"] },
+        "sharedStudioId": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "youtubeId": { "type": "string", "maxLength": 64 },
+        "sections": { "type": "array" },
+        "arrangements": { "type": "object" },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["authorId", "title", "artistName", "originalKey", "visibility"]
+    },
+    "Studio": {
+      "title": "Studio",
+      "description": "Collaborative band workspace",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 500 },
+        "memberUids": { "type": "array" },
+        "maxSessions": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["ownerId", "name", "memberUids"]
+    },
+    "ModerationReport": {
+      "title": "ModerationReport",
+      "description": "Copyright or content moderation report submitted by a user",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "songId": { "type": "string", "maxLength": 128 },
+        "songTitle": { "type": "string", "maxLength": 160 },
+        "reason": { "type": "string", "enum": ["copyright", "chords_error", "inappropriate", "other"] },
+        "details": { "type": "string", "maxLength": 1500 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["reporterId", "songId", "reason", "details"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Authenticated musician profile (PII email & custom photoURL isolated to owner)"
+    },
+    "/userLibrary/{userId}": {
+      "schema": { "$ref": "UserLibrary" },
+      "description": "Authenticated user library, favorites, followed artists, history and preferences"
+    },
+    "/playlists/{playlistId}": {
+      "schema": { "$ref": "Playlist" },
+      "description": "User personal and Studio playlists"
+    },
+    "/authorialSongs/{songId}": {
+      "schema": { "$ref": "AuthorialSong" },
+      "description": "Authorial compositions with private/studio/public visibility"
+    },
+    "/studios/{studioId}": {
+      "schema": { "$ref": "Studio" },
+      "description": "Collaborative Studio workspaces"
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "ModerationReport" },
+      "description": "Moderation and copyright reports"
+    }
+  }
+}

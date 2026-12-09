@@ -1,0 +1,6 @@
+{
+  "name": "STUDIO",
+  "description": "Plataforma musical colaborativa com cifras, tablaturas, partituras, playlists personalizadas, perfil de músico e player integrado.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

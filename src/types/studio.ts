@@ -1,0 +1,256 @@
+export type Locale = 'pt-BR' | 'en' | 'es';
+export type ThemeMode = 'dark' | 'light';
+export type FontScale = 'normal' | 'large' | 'xlarge';
+
+export type InstrumentType =
+  | 'voz'
+  | 'violao'
+  | 'guitarra'
+  | 'teclado'
+  | 'baixo'
+  | 'violino'
+  | 'cavaquinho';
+
+export type ContentFormat =
+  | 'cifra'
+  | 'tablatura'
+  | 'partitura'
+  | 'letra'
+  | 'video'
+  | 'linha_baixo'
+  | 'solo';
+
+export type GenreType =
+  | 'Gospel'
+  | 'Rock'
+  | 'Pop'
+  | 'Reggae'
+  | 'MPB'
+  | 'Outro';
+
+export type VisibilityType = 'private' | 'studio' | 'public';
+
+export type StudioRole = 'admin' | 'editor' | 'viewer';
+
+export type AppRoute =
+  | { page: 'home' }
+  | { page: 'explore'; query?: string; tab?: 'all' | 'artists' | 'songs' | 'bands' | 'albums' | 'playlists' }
+  | { page: 'artist'; artistId: string }
+  | { page: 'song'; songId: string; instrument?: InstrumentType; fromStudioId?: string; fromSessionId?: string }
+  | { page: 'studio'; tab?: 'sessions' | 'playlists' | 'chat' | 'members' | 'settings' }
+  | { page: 'create'; editSongId?: string }
+  | { page: 'library'; tab?: 'playlists' | 'favorites' | 'history' }
+  | { page: 'profile' }
+  | { page: 'settings' };
+
+export interface SongLine {
+  chords?: string;
+  lyrics: string;
+}
+
+export interface SongSection {
+  id: string;
+  label: string; // e.g., "[Intro]", "Verso 1", "Pré-Refrão", "Refrão", "Ponte", "Final"
+  lines: SongLine[];
+}
+
+export interface StaffNote {
+  pitch: string; // e.g., 'G4', 'A4', 'B4', 'C5', 'D5', 'E5', 'F#5'
+  duration: 'q' | 'h' | 'w' | 'e';
+  lyric?: string;
+}
+
+export interface InstrumentArrangement {
+  instrument: InstrumentType;
+  availableFormats: ContentFormat[];
+  summary?: string;
+  tablature?: string;
+  basslineTab?: string;
+  soloTab?: string;
+  staffTitle?: string;
+  staffNotes?: StaffNote[];
+  keyboardTips?: string;
+  vocalRange?: string;
+  vocalTips?: string;
+  tuning?: string;
+}
+
+export interface Song {
+  id: string;
+  deezerId?: number;
+  itunesId?: number;
+  title: string;
+  artistId: string;
+  artistName: string;
+  album: string;
+  genre: GenreType;
+  originalKey: string;
+  bpm: number;
+  durationSec: number;
+  coverImage?: string;
+  coverAccent: string;
+  previewUrl?: string;
+  isAuthorial?: boolean;
+  authorId?: string;
+  collaborators?: string[];
+  visibility?: VisibilityType;
+  sharedStudioId?: string;
+  description?: string;
+  youtubeId?: string;
+  youtubeEmbedAllowed?: boolean;
+  audioDemoPattern?: string[]; // chord progression fallback when no audio preview URL is present
+  accessCount: number;
+  sections: SongSection[];
+  arrangements: Partial<Record<InstrumentType, InstrumentArrangement>>;
+  createdAt: string;
+}
+
+export interface Artist {
+  id: string;
+  name: string;
+  type: 'artist' | 'band';
+  verified: boolean;
+  genres: GenreType[];
+  bio: string;
+  albumCount: number;
+  songCount: number;
+  monthlyListeners: string;
+  avatarImage?: string;
+  coverImage?: string;
+  accentColor: string;
+  initials: string;
+}
+
+export interface Playlist {
+  id: string;
+  title: string;
+  description: string;
+  songIds: string[];
+  ownerId: string;
+  ownerName: string;
+  studioId?: string; // present when shared in Meu Studio
+  coverImage?: string;
+  accentColor: string;
+  updatedAt: string;
+}
+
+export interface StudioMember {
+  id: string;
+  name: string;
+  email: string;
+  role: StudioRole;
+  instrument: InstrumentType;
+  avatarImage?: string;
+  initials: string;
+  online: boolean;
+  viewingSongId?: string;
+}
+
+export interface StudioInvite {
+  id: string;
+  email: string;
+  role: StudioRole;
+  status: 'pending' | 'accepted';
+  sentAt: string;
+}
+
+export interface StudioSessionSong {
+  songId: string;
+  targetKey?: string;
+  note?: string;
+}
+
+export interface StudioSession {
+  id: string;
+  name: string;
+  dateLabel: string;
+  songs: StudioSessionSong[];
+}
+
+export interface SharedNote {
+  id: string;
+  sessionId: string;
+  songId?: string;
+  authorName: string;
+  instrument: InstrumentType;
+  content: string;
+  createdAt: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  senderName: string;
+  senderInstrument: InstrumentType;
+  text: string;
+  timestamp: string;
+}
+
+export interface Studio {
+  id: string;
+  name: string;
+  description: string;
+  avatarInitials: string;
+  accentColor: string;
+  planName: string;
+  maxSessions: number; // V1 rule: 3 active sessions max
+  members: StudioMember[];
+  invites: StudioInvite[];
+  sessions: StudioSession[];
+  notes: SharedNote[];
+  chat: ChatMessage[];
+}
+
+export interface ListeningEntry {
+  songId: string;
+  progressSec: number;
+  durationSec: number;
+  formatLabel: string;
+  lastPlayedAt: string;
+}
+
+export interface UserProfile {
+  id: string;
+  name: string;
+  email: string;
+  bio: string;
+  mainInstrument: InstrumentType;
+  avatarImage?: string;
+  initials: string;
+  planLabel: string;
+  joinedAt: string;
+  provider: 'google' | 'demo';
+}
+
+export interface AppPreferences {
+  locale: Locale;
+  theme: ThemeMode;
+  defaultInstrument: InstrumentType;
+  notificationsEnabled: boolean;
+  fontScale: FontScale;
+  highContrast: boolean;
+}
+
+export interface ModerationReport {
+  id: string;
+  songId: string;
+  songTitle: string;
+  reason: 'copyright' | 'chords_error' | 'inappropriate' | 'other';
+  details: string;
+  createdAt: string;
+}
+
+export interface PlayerState {
+  currentSongId: string | null;
+  queueSongIds: string[];
+  queueIndex: number;
+  queueLabel: string;
+  isPlaying: boolean;
+  currentTimeSec: number;
+  durationSec: number;
+  volume: number;
+  muted: boolean;
+  shuffle: boolean;
+  repeat: 'off' | 'all' | 'one';
+  activeInstrument: InstrumentType;
+  transposeSteps: number;
+}
