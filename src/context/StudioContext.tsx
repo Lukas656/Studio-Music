@@ -43,6 +43,7 @@ import { audioEngine } from '../utils/audioEngine';
 import { transposeChord } from '../utils/chords';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
 import { apiSongToSong, fetchCharts, fetchRealSongDetails } from '../services/musicApi';
+import { youtubePlayer } from '../utils/youtubePlayer';
 
 const STORAGE_KEY = 'studio_app_state_v4';
 const LEGACY_STORAGE_KEY = 'studio_app_state_v3';
@@ -299,8 +300,17 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     repeat: 'off',
     activeInstrument: local.preferences.defaultInstrument,
     transposeSteps: 0,
+    playbackMode: 'youtube',
   });
 
+  const playerRef = useRef<PlayerState>(player);
+  playerRef.current = player;
+  const ytFallbackRef = useRef<{ songId: string; candidates: string[]; index: number }>({
+    songId: '',
+    candidates: [],
+    index: 0,
+  });
+  const advanceNextTrackRef = useRef<() => void>(() => {});
   const toastTimerRef = useRef<number | null>(null);
   const beatStepRef = useRef(0);
 
@@ -651,6 +661,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           album: details.album || existing.album,
           youtubeId: details.youtube?.videoId || existing.youtubeId,
           youtubeEmbedAllowed: details.youtube ? details.youtube.embedAllowed : existing.youtubeEmbedAllowed,
+          youtubeFallbackIds: details.youtube?.fallbackIds || existing.youtubeFallbackIds,
           sections:
             existing.sections.length >= 4 && existing.id.startsWith('song-')
               ? existing.sections
@@ -1658,17 +1669,82 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     []
   );
 
-  const startTrackAudio = useCallback((song: Song, volume: number, muted: boolean, transpose: number) => {
-    if (song.previewUrl) {
-      audioEngine.playPreviewStream(song.previewUrl, volume, muted);
-      return true;
-    }
-    audioEngine.stopPreviewStream();
-    audioEngine.setVolume(volume, muted);
-    const firstChord = song.audioDemoPattern?.[0] || song.originalKey || 'G';
-    audioEngine.playChord(transposeChord(firstChord, transpose), 1.4);
-    return false;
-  }, []);
+  const startTrackAudio = useCallback(
+    (
+      song: Song,
+      volume: number,
+      muted: boolean,
+      transpose: number
+    ): { mode: 'youtube' | 'preview' | 'synth'; durationSec: number } => {
+      const startPreviewOrSynth = (): { mode: 'preview' | 'synth'; durationSec: number } => {
+        youtubePlayer.stop();
+        if (song.previewUrl) {
+          audioEngine.playPreviewStream(song.previewUrl, volume, muted);
+          return { mode: 'preview', durationSec: 30 };
+        }
+        audioEngine.stopPreviewStream();
+        audioEngine.setVolume(volume, muted);
+        const firstChord = song.audioDemoPattern?.[0] || song.originalKey || 'G';
+        audioEngine.playChord(transposeChord(firstChord, transpose), 1.6);
+        return { mode: 'synth', durationSec: song.durationSec || 240 };
+      };
+
+      const ytCandidates = [
+        ...(song.youtubeId && song.youtubeEmbedAllowed !== false ? [song.youtubeId] : []),
+        ...(song.youtubeFallbackIds || []),
+      ].filter((id, idx, arr) => Boolean(id) && arr.indexOf(id) === idx);
+
+      if (ytCandidates.length > 0) {
+        audioEngine.stopPreviewStream();
+        ytFallbackRef.current = { songId: song.id, candidates: ytCandidates, index: 0 };
+
+        const launchCandidate = (vid: string) => {
+          void youtubePlayer.loadAndPlay(vid, volume, muted, {
+            onDuration: (dur) => {
+              if (playerRef.current.currentSongId === song.id && dur > 0) {
+                setPlayer((prev) => ({ ...prev, durationSec: dur }));
+              }
+            },
+            onEnded: () => {
+              if (playerRef.current.currentSongId !== song.id) return;
+              if (playerRef.current.repeat === 'one') {
+                youtubePlayer.seekTo(0);
+                youtubePlayer.play();
+                setPlayer((prev) => ({ ...prev, currentTimeSec: 0 }));
+              } else {
+                advanceNextTrackRef.current();
+              }
+            },
+            onError: () => {
+              if (playerRef.current.currentSongId !== song.id) return;
+              const nextIdx = ytFallbackRef.current.index + 1;
+              if (
+                ytFallbackRef.current.songId === song.id &&
+                nextIdx < ytFallbackRef.current.candidates.length
+              ) {
+                ytFallbackRef.current.index = nextIdx;
+                launchCandidate(ytFallbackRef.current.candidates[nextIdx]);
+              } else {
+                const fallback = startPreviewOrSynth();
+                setPlayer((prev) => ({
+                  ...prev,
+                  playbackMode: fallback.mode,
+                  durationSec: fallback.durationSec,
+                  currentTimeSec: 0,
+                }));
+              }
+            },
+          });
+        };
+
+        launchCandidate(ytCandidates[0]);
+        return { mode: 'youtube', durationSec: song.durationSec || 240 };
+      }
+
+      return startPreviewOrSynth();
+    },
+    []
+  );
 
   const playSong = useCallback(
     (
@@ -1679,11 +1755,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!song) return;
       const queue = options?.queueIds && options.queueIds.length > 0 ? options.queueIds : [songId];
       const idx = Math.max(0, queue.indexOf(songId));
-      const inst = options?.instrument || player.activeInstrument || local.preferences.defaultInstrument;
+      const inst = options?.instrument || playerRef.current.activeInstrument || local.preferences.defaultInstrument;
       const transpose = options?.transpose ?? 0;
 
-      const usingRealStream = startTrackAudio(song, player.volume, player.muted, transpose);
-      const effectiveDuration = usingRealStream ? 30 : song.durationSec || 240;
+      const started = startTrackAudio(song, playerRef.current.volume, playerRef.current.muted, transpose);
 
       setPlayer((prev) => ({
         ...prev,
@@ -1693,28 +1768,67 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         queueLabel: options?.queueLabel || song.album || 'Reprodução',
         isPlaying: true,
         currentTimeSec: 0,
-        durationSec: effectiveDuration,
+        durationSec: started.durationSec,
         activeInstrument: inst,
         transposeSteps: transpose,
+        playbackMode: started.mode,
       }));
 
       beatStepRef.current = 1;
-      recordListeningProgress(songId, 1, effectiveDuration, usingRealStream ? 'Áudio Oficial' : 'Cifra');
+      recordListeningProgress(
+        songId,
+        1,
+        started.durationSec,
+        started.mode === 'youtube' ? 'Música Completa' : started.mode === 'preview' ? 'Prévia Oficial' : 'Cifra'
+      );
 
-      // Also enrich details (real previewUrl, lyrics, YouTube) in background if missing
-      if (!song.previewUrl && !song.isAuthorial) {
+      // Enrich full YouTube track + lyrics + preview in background if song doesn't yet have youtubeId
+      if (!song.youtubeId && !song.isAuthorial) {
         void ensureSongDetails(songId).then((enriched) => {
-          if (enriched?.previewUrl) {
-            audioEngine.playPreviewStream(enriched.previewUrl, player.volume, player.muted);
+          if (
+            !enriched ||
+            playerRef.current.currentSongId !== songId ||
+            !playerRef.current.isPlaying
+          ) {
+            return;
+          }
+          if (
+            (enriched.youtubeId && enriched.youtubeEmbedAllowed !== false) ||
+            (enriched.youtubeFallbackIds && enriched.youtubeFallbackIds.length > 0)
+          ) {
+            const upgraded = startTrackAudio(
+              enriched,
+              playerRef.current.volume,
+              playerRef.current.muted,
+              playerRef.current.transposeSteps
+            );
+            setPlayer((prev) =>
+              prev.currentSongId === songId
+                ? {
+                    ...prev,
+                    durationSec: upgraded.durationSec,
+                    currentTimeSec: 0,
+                    playbackMode: upgraded.mode,
+                  }
+                : prev
+            );
+          } else if (enriched.previewUrl && started.mode === 'synth') {
+            audioEngine.playPreviewStream(
+              enriched.previewUrl,
+              playerRef.current.volume,
+              playerRef.current.muted
+            );
+            setPlayer((prev) =>
+              prev.currentSongId === songId
+                ? { ...prev, durationSec: 30, currentTimeSec: 0, playbackMode: 'preview' }
+                : prev
+            );
           }
         });
       }
     },
     [
       getSongById,
-      player.activeInstrument,
-      player.volume,
-      player.muted,
       local.preferences.defaultInstrument,
       startTrackAudio,
       recordListeningProgress,
@@ -1740,15 +1854,31 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const song = getSongById(prev.currentSongId);
       const nextPlaying = !prev.isPlaying;
       if (nextPlaying && song) {
-        startTrackAudio(song, prev.volume, prev.muted, prev.transposeSteps);
+        if (prev.playbackMode === 'youtube' && youtubePlayer.isActive()) {
+          youtubePlayer.play();
+          return { ...prev, isPlaying: true };
+        }
+        if (prev.playbackMode === 'preview' && song.previewUrl) {
+          audioEngine.playPreviewStream(song.previewUrl, prev.volume, prev.muted);
+          return { ...prev, isPlaying: true };
+        }
+        const started = startTrackAudio(song, prev.volume, prev.muted, prev.transposeSteps);
+        return {
+          ...prev,
+          isPlaying: true,
+          playbackMode: started.mode,
+          durationSec: started.durationSec,
+        };
       } else {
+        youtubePlayer.pause();
         audioEngine.pausePreviewStream();
+        return { ...prev, isPlaying: false };
       }
-      return { ...prev, isPlaying: nextPlaying };
     });
   }, [getSongById, startTrackAudio]);
 
   const seekTo = useCallback((sec: number) => {
+    youtubePlayer.seekTo(sec);
     audioEngine.seekPreviewStream(sec);
     setPlayer((prev) => ({
       ...prev,
@@ -1765,6 +1895,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } else if (nextIdx >= prev.queueSongIds.length) {
         if (prev.repeat === 'all') nextIdx = 0;
         else {
+          youtubePlayer.stop();
           audioEngine.stopPreviewStream();
           return { ...prev, isPlaying: false, currentTimeSec: 0 };
         }
@@ -1772,21 +1903,25 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const nextId = prev.queueSongIds[nextIdx];
       const song = getSongById(nextId);
       if (!song) return prev;
-      const usingStream = startTrackAudio(song, prev.volume, prev.muted, prev.transposeSteps);
+      const started = startTrackAudio(song, prev.volume, prev.muted, prev.transposeSteps);
       return {
         ...prev,
         currentSongId: nextId,
         queueIndex: nextIdx,
         currentTimeSec: 0,
-        durationSec: usingStream ? 30 : song.durationSec || 240,
+        durationSec: started.durationSec,
+        playbackMode: started.mode,
         isPlaying: true,
       };
     });
   }, [getSongById, startTrackAudio]);
 
+  advanceNextTrackRef.current = nextTrack;
+
   const prevTrack = useCallback(() => {
     setPlayer((prev) => {
       if (prev.currentTimeSec > 4) {
+        youtubePlayer.seekTo(0);
         audioEngine.seekPreviewStream(0);
         return { ...prev, currentTimeSec: 0 };
       }
@@ -1795,13 +1930,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const prevId = prev.queueSongIds[prevIdx];
       const song = getSongById(prevId);
       if (!song) return prev;
-      const usingStream = startTrackAudio(song, prev.volume, prev.muted, prev.transposeSteps);
+      const started = startTrackAudio(song, prev.volume, prev.muted, prev.transposeSteps);
       return {
         ...prev,
         currentSongId: prevId,
         queueIndex: prevIdx,
         currentTimeSec: 0,
-        durationSec: usingStream ? 30 : song.durationSec || 240,
+        durationSec: started.durationSec,
+        playbackMode: started.mode,
         isPlaying: true,
       };
     });
@@ -1810,6 +1946,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const setVolume = useCallback((vol: number) => {
     setPlayer((prev) => {
       audioEngine.setVolume(vol, prev.muted);
+      youtubePlayer.setVolume(vol, prev.muted);
       return { ...prev, volume: vol };
     });
   }, []);
@@ -1818,6 +1955,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setPlayer((prev) => {
       const muted = !prev.muted;
       audioEngine.setVolume(prev.volume, muted);
+      youtubePlayer.setVolume(prev.volume, muted);
       return { ...prev, muted };
     });
   }, []);
@@ -1841,7 +1979,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setPlayer((prev) => ({ ...prev, transposeSteps: steps }));
   }, []);
 
-  // Playback progress & fallback chord interval
+  // Playback progress sync (YouTube full-song clock / preview stream / guitar synth fallback)
   useEffect(() => {
     if (!player.isPlaying || !player.currentSongId) return;
     const song = getSongById(player.currentSongId);
@@ -1850,9 +1988,22 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const tick = window.setInterval(() => {
       setPlayer((prev) => {
         if (!prev.isPlaying) return prev;
+
+        // Sync live clock directly from YouTube player when playing full track
+        if (prev.playbackMode === 'youtube' && youtubePlayer.isActive()) {
+          const ytTime = Math.floor(youtubePlayer.getCurrentTime());
+          const ytDur = Math.round(youtubePlayer.getDuration());
+          return {
+            ...prev,
+            currentTimeSec: ytTime,
+            durationSec: ytDur > 0 ? ytDur : prev.durationSec,
+          };
+        }
+
         const nextTime = prev.currentTimeSec + 1;
         if (nextTime >= prev.durationSec) {
           if (prev.repeat === 'one') {
+            youtubePlayer.seekTo(0);
             audioEngine.seekPreviewStream(0);
             return { ...prev, currentTimeSec: 0 };
           }
@@ -1862,23 +2013,25 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const nextId = prev.queueSongIds[nextIdx];
             const nextSong = getSongById(nextId);
             if (nextSong) {
-              const usingStream = startTrackAudio(nextSong, prev.volume, prev.muted, prev.transposeSteps);
+              const started = startTrackAudio(nextSong, prev.volume, prev.muted, prev.transposeSteps);
               return {
                 ...prev,
                 currentSongId: nextId,
                 queueIndex: nextIdx,
                 currentTimeSec: 0,
-                durationSec: usingStream ? 30 : nextSong.durationSec || 240,
+                durationSec: started.durationSec,
+                playbackMode: started.mode,
               };
             }
           }
+          youtubePlayer.stop();
           audioEngine.stopPreviewStream();
           return { ...prev, isPlaying: false, currentTimeSec: 0 };
         }
 
-        // Only synthesize chord pulses if there is NO real audio preview stream playing
+        // Only synthesize acoustic guitar chord pulses if neither YouTube nor preview stream is playing
         if (
-          !song.previewUrl &&
+          prev.playbackMode === 'synth' &&
           !audioEngine.isPlayingStream() &&
           nextTime % 3 === 0 &&
           song.audioDemoPattern &&
@@ -1887,7 +2040,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const chordIdx = beatStepRef.current % song.audioDemoPattern.length;
           beatStepRef.current += 1;
           const chord = transposeChord(song.audioDemoPattern[chordIdx], prev.transposeSteps);
-          audioEngine.playChord(chord, 2.6);
+          audioEngine.playChord(chord, 2.4);
         }
 
         return { ...prev, currentTimeSec: nextTime };
@@ -1906,11 +2059,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           player.currentSongId,
           player.currentTimeSec,
           player.durationSec,
-          song.previewUrl ? 'Áudio Oficial' : 'Cifra'
+          player.playbackMode === 'youtube'
+            ? 'Música Completa'
+            : song.previewUrl
+            ? 'Prévia Oficial'
+            : 'Cifra'
         );
       }
     }
-  }, [player.currentSongId, player.currentTimeSec, player.durationSec, getSongById, recordListeningProgress]);
+  }, [player.currentSongId, player.currentTimeSec, player.durationSec, player.playbackMode, getSongById, recordListeningProgress]);
 
   const value: StudioContextValue = {
     user,

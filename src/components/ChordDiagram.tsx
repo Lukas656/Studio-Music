@@ -280,10 +280,24 @@ export const ChordDiagram: React.FC<ChordDiagramProps> = ({ chord, instrument, c
           <div className="flex justify-center py-1">
             {isKeyboard ? renderKeyboardSvg(true) : renderFretboardSvg(true)}
           </div>
-          <p className="mt-1.5 text-[11px] text-zinc-600 dark:text-zinc-300 text-center">
-            Notas: <span className="font-mono-chord font-semibold">{notes.join(' · ')}</span>
-          </p>
-          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 text-center mt-0.5">{detailText}</p>
+          <div className="mt-1.5 text-[11px] text-zinc-600 dark:text-zinc-300 text-center flex flex-wrap items-center justify-center gap-1">
+            <span>Notas (violão):</span>
+            {notes.map((note, idx) => (
+              <button
+                key={`${note}-${idx}`}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  audioEngine.playNote(note, 1.15);
+                }}
+                title={`Ouvir nota ${note} no violão`}
+                className="font-mono-chord font-semibold px-1.5 py-0.5 rounded bg-violet-500/10 text-violet-600 dark:text-violet-300 hover:bg-violet-600 hover:text-white transition-colors cursor-pointer"
+              >
+                {note}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 text-center mt-1">{detailText}</p>
         </div>
       )}
     </div>

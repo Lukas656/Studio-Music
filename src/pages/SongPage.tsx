@@ -23,9 +23,49 @@ import {
 import { useStudio } from '../context/StudioContext';
 import { InstrumentType } from '../types/studio';
 import { extractUniqueChords, transposeChord, transposeChordLine } from '../utils/chords';
+import { audioEngine } from '../utils/audioEngine';
 import { ChordDiagram } from '../components/ChordDiagram';
 import { StaffRenderer, TablatureBlock } from '../components/StaffAndTab';
 import { SafeArtwork } from '../components/Artwork';
+
+const CHORD_TOKEN_REGEX =
+  /([A-G][#b]?(?:maj|min|dim|aug|sus|add|m|M)?[0-9+#b°]*(?:\/[A-G][#b]?)?)/g;
+
+const InteractiveChordLine: React.FC<{ line: string }> = ({ line }) => {
+  const parts: Array<{ text: string; isChord: boolean }> = [];
+  let lastIndex = 0;
+  for (const match of line.matchAll(CHORD_TOKEN_REGEX)) {
+    const idx = match.index ?? 0;
+    if (idx > lastIndex) {
+      parts.push({ text: line.slice(lastIndex, idx), isChord: false });
+    }
+    parts.push({ text: match[0], isChord: true });
+    lastIndex = idx + match[0].length;
+  }
+  if (lastIndex < line.length) {
+    parts.push({ text: line.slice(lastIndex), isChord: false });
+  }
+
+  return (
+    <pre className="font-mono-chord text-xs sm:text-sm font-bold text-violet-600 dark:text-violet-400 whitespace-pre-wrap select-none">
+      {parts.map((part, idx) =>
+        part.isChord ? (
+          <button
+            key={`${part.text}-${idx}`}
+            type="button"
+            onClick={() => audioEngine.playChord(part.text)}
+            title={`Ouvir ${part.text} no violão`}
+            className="inline p-0 m-0 border-0 bg-transparent align-baseline font-mono-chord font-bold text-violet-600 dark:text-violet-400 hover:text-amber-500 dark:hover:text-amber-400 hover:underline transition-colors cursor-pointer"
+          >
+            {part.text}
+          </button>
+        ) : (
+          <React.Fragment key={idx}>{part.text}</React.Fragment>
+        )
+      )}
+    </pre>
+  );
+};
 
 const INSTRUMENTS: InstrumentType[] = [
   'voz',
@@ -560,11 +600,7 @@ export const SongPage: React.FC<{
                             : '';
                         return (
                           <div key={lIdx} className="leading-snug">
-                            {chordLine && (
-                              <pre className="font-mono-chord text-xs sm:text-sm font-bold text-violet-600 dark:text-violet-400 whitespace-pre-wrap">
-                                {chordLine}
-                              </pre>
-                            )}
+                            {chordLine && <InteractiveChordLine line={chordLine} />}
                             <p
                               className={
                                 lyricsOnly
@@ -650,9 +686,9 @@ export const SongPage: React.FC<{
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
 
-                    {song.previewUrl && (
+                    {(song.youtubeId || song.previewUrl) && (
                       <span className="text-[11px] font-medium text-violet-500">
-                        Áudio oficial disponível no Player
+                        Música completa disponível no Player Integrado
                       </span>
                     )}
                   </div>

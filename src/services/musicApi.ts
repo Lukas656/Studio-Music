@@ -61,6 +61,7 @@ export interface SongDetailsResponse {
     title: string;
     author: string;
     embedAllowed: boolean;
+    fallbackIds?: string[];
   } | null;
 }
 
@@ -245,6 +246,7 @@ export function apiSongToSong(
     previewUrl: details?.previewUrl || s.previewUrl,
     youtubeId: details?.youtube?.videoId,
     youtubeEmbedAllowed: details?.youtube ? details.youtube.embedAllowed : true,
+    youtubeFallbackIds: details?.youtube?.fallbackIds,
     audioDemoPattern: tpl.chords,
     accessCount: s.rank || 1000,
     createdAt: details?.releaseDate || s.releaseDate || '2025-01-01',

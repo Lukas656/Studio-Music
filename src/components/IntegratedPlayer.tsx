@@ -11,6 +11,7 @@ import {
   Volume2,
   VolumeX,
   ExternalLink,
+  Video,
   X,
 } from 'lucide-react';
 import { useStudio } from '../context/StudioContext';
@@ -42,6 +43,7 @@ export const IntegratedPlayer: React.FC = () => {
   } = useStudio();
 
   const [queueOpen, setQueueOpen] = useState(false);
+  const [showMiniVideo, setShowMiniVideo] = useState(false);
 
   const currentSong = player.currentSongId ? getSongById(player.currentSongId) : undefined;
   const activeKey = currentSong
@@ -54,6 +56,32 @@ export const IntegratedPlayer: React.FC = () => {
 
   return (
     <>
+      {/* Persistent Full-Song YouTube Audio/Video Host (invisible unless Mini-Video is toggled on) */}
+      <div
+        className={`fixed bottom-24 right-4 sm:right-6 z-40 w-[260px] rounded-2xl border border-zinc-200 dark:border-[#2C253D] bg-black overflow-hidden shadow-2xl transition-opacity duration-200 ${
+          showMiniVideo && player.playbackMode === 'youtube' && currentSong
+            ? 'opacity-100 pointer-events-auto'
+            : 'opacity-0 pointer-events-none -z-10'
+        }`}
+      >
+        <div className="flex items-center justify-between px-3 py-1.5 bg-zinc-900 text-white text-[11px]">
+          <span className="truncate font-medium">
+            {currentSong ? `${currentSong.title} — ${currentSong.artistName}` : 'Player'}
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowMiniVideo(false)}
+            className="p-0.5 rounded hover:bg-white/10 cursor-pointer"
+            aria-label={t.modals.close}
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+        <div className="aspect-video w-full bg-black">
+          <div id="studio-yt-player-slot" className="w-full h-full" />
+        </div>
+      </div>
+
       {/* Queue Drawer */}
       {queueOpen && (
         <div className="fixed bottom-24 right-4 sm:right-6 z-40 w-[calc(100%-2rem)] sm:w-96 max-h-[60vh] flex flex-col rounded-2xl border border-zinc-200 dark:border-[#2C253D] bg-white dark:bg-[#161321] shadow-2xl overflow-hidden">
@@ -163,7 +191,12 @@ export const IntegratedPlayer: React.FC = () => {
                 </button>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
                   {currentSong.artistName} ·{' '}
-                  {currentSong.previewUrl ? 'Áudio Oficial' : t.instruments[player.activeInstrument]} ·{' '}
+                  {player.playbackMode === 'youtube'
+                    ? 'Música Completa'
+                    : player.playbackMode === 'preview'
+                    ? 'Prévia Oficial'
+                    : t.instruments[player.activeInstrument]}{' '}
+                  ·{' '}
                   <span className="font-mono-chord text-violet-600 dark:text-violet-400 font-semibold">
                     {activeKey}
                   </span>
@@ -317,6 +350,21 @@ export const IntegratedPlayer: React.FC = () => {
               className="w-16 h-1.5 accent-violet-600 cursor-pointer"
             />
           </div>
+
+          {currentSong && player.playbackMode === 'youtube' && (
+            <button
+              type="button"
+              onClick={() => setShowMiniVideo((v) => !v)}
+              className={`p-2 rounded-lg transition-colors cursor-pointer ${
+                showMiniVideo
+                  ? 'bg-violet-600 text-white'
+                  : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10'
+              }`}
+              title={showMiniVideo ? 'Ocultar vídeo' : 'Mostrar mini vídeo'}
+            >
+              <Video className="w-4 h-4" />
+            </button>
+          )}
 
           <button
             type="button"

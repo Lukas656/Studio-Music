@@ -98,6 +98,7 @@ export interface Song {
   description?: string;
   youtubeId?: string;
   youtubeEmbedAllowed?: boolean;
+  youtubeFallbackIds?: string[];
   audioDemoPattern?: string[]; // chord progression fallback when no audio preview URL is present
   accessCount: number;
   sections: SongSection[];
@@ -257,4 +258,5 @@ export interface PlayerState {
   repeat: 'off' | 'all' | 'one';
   activeInstrument: InstrumentType;
   transposeSteps: number;
+  playbackMode?: 'youtube' | 'preview' | 'synth';
 }

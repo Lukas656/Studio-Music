@@ -48,7 +48,7 @@ interface NormalizedAlbum {
 
 const youtubeCache = new Map<
   string,
-  { videoId: string; title: string; author: string; embedAllowed: boolean } | null
+  { videoId: string; title: string; author: string; embedAllowed: boolean; fallbackIds: string[] } | null
 >();
 
 async function fetchJson<T>(url: string, timeoutMs = 7000): Promise<T | null> {
@@ -79,12 +79,7 @@ async function checkYoutubeOembed(
   return { ok: true, title: data.title, author: data.author_name };
 }
 
-async function findVerifiedYoutubeVideo(query: string) {
-  const cacheKey = query.toLowerCase().trim();
-  if (youtubeCache.has(cacheKey)) {
-    return youtubeCache.get(cacheKey) || null;
-  }
-
+async function fetchYoutubeSearchIds(query: string): Promise<string[]> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 7000);
   try {
@@ -97,13 +92,32 @@ async function findVerifiedYoutubeVideo(query: string) {
         'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
       },
     });
-    if (!res.ok) return null;
+    if (!res.ok) return [];
     const html = await res.text();
-
     const matches = Array.from(html.matchAll(/"videoId":"([a-zA-Z0-9_-]{11})"/g)).map(
       (m) => m[1]
     );
-    const uniqueIds = Array.from(new Set(matches)).slice(0, 6);
+    return Array.from(new Set(matches)).slice(0, 6);
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function findVerifiedYoutubeVideo(query: string, alternateQuery?: string) {
+  const cacheKey = `${query}__${alternateQuery || ''}`.toLowerCase().trim();
+  if (youtubeCache.has(cacheKey)) {
+    return youtubeCache.get(cacheKey) || null;
+  }
+
+  try {
+    const [primaryIds, altIds] = await Promise.all([
+      fetchYoutubeSearchIds(query),
+      alternateQuery ? fetchYoutubeSearchIds(alternateQuery) : Promise.resolve([]),
+    ]);
+
+    const uniqueIds = Array.from(new Set([...primaryIds, ...altIds])).slice(0, 8);
 
     if (uniqueIds.length === 0) {
       youtubeCache.set(cacheKey, null);
@@ -117,27 +131,28 @@ async function findVerifiedYoutubeVideo(query: string) {
       })
     );
 
-    const embeddable = checks.find((c) => c.ok);
-    const chosen = embeddable
+    const embeddableList = checks.filter((c) => c.ok);
+    const primary = embeddableList[0];
+    const chosen = primary
       ? {
-          videoId: embeddable.id,
-          title: embeddable.title || query,
-          author: embeddable.author || 'YouTube',
+          videoId: primary.id,
+          title: primary.title || query,
+          author: primary.author || 'YouTube',
           embedAllowed: true,
+          fallbackIds: embeddableList.slice(1).map((c) => c.id),
         }
       : {
           videoId: uniqueIds[0],
           title: query,
           author: 'YouTube',
           embedAllowed: false,
+          fallbackIds: uniqueIds.slice(1),
         };
 
     youtubeCache.set(cacheKey, chosen);
     return chosen;
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -569,7 +584,10 @@ export function createMusicApiRouter() {
           )
         : Promise.resolve(null),
       title
-        ? findVerifiedYoutubeVideo(`${artist} ${cleanTitle || title} oficial`)
+        ? findVerifiedYoutubeVideo(
+            `${artist} ${cleanTitle || title} oficial`,
+            `${artist} ${cleanTitle || title} audio`
+          )
         : Promise.resolve(null),
     ]);
 
