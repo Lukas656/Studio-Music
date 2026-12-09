@@ -1,5 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User as FirebaseUser } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  User as FirebaseUser,
+} from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -162,6 +169,8 @@ interface StudioContextValue {
   showToast: (msg: string) => void;
   authModalOpen: boolean;
   setAuthModalOpen: (open: boolean) => void;
+  authError: string | null;
+  setAuthError: (err: string | null) => void;
   playlistModalSongId: string | null;
   setPlaylistModalSongId: (songId: string | null) => void;
   studioModalSongId: string | null;
@@ -177,6 +186,7 @@ interface StudioContextValue {
 
   // Auth & Profile
   signInWithGoogle: () => Promise<void>;
+  signInWithGoogleRedirect: () => Promise<void>;
   signInCustom: (name: string, email: string, instrument: InstrumentType) => void;
   switchToVisitor: () => Promise<void>;
   updateProfile: (patch: Partial<UserProfile>) => Promise<void>;
@@ -265,7 +275,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const [route, setRoute] = useState<AppRoute>({ page: 'home' });
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpenState] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const setAuthModalOpen = useCallback((open: boolean) => {
+    setAuthModalOpenState(open);
+    if (!open) setAuthError(null);
+  }, []);
   const [playlistModalSongId, setPlaylistModalSongId] = useState<string | null>(null);
   const [studioModalSongId, setStudioModalSongId] = useState<string | null>(null);
   const [reportModalSongId, setReportModalSongId] = useState<string | null>(null);
@@ -312,6 +327,34 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       active = false;
     };
   }, []);
+
+  // Complete pending Google redirect login if returning from OAuth redirect
+  useEffect(() => {
+    getRedirectResult(auth)
+      .then((cred) => {
+        if (cred?.user) {
+          setLocal((prev) => ({ ...prev, localUserOverride: null }));
+          setAuthError(null);
+          setAuthModalOpenState(false);
+          showToast(`Conectado com Google: ${cred.user.displayName || cred.user.email}`);
+        }
+      })
+      .catch((err) => {
+        const fbErr = err as { code?: string; message?: string };
+        const code = fbErr?.code || '';
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        if (code === 'auth/unauthorized-domain') {
+          const msg = `Domínio "${host}" não autorizado no Firebase Authentication. Adicione-o em Firebase Console → Authentication → Settings → Authorized domains.`;
+          setAuthError(msg);
+          setAuthModalOpenState(true);
+          showToast(msg);
+        } else if (code && code !== 'auth/popup-closed-by-user') {
+          const msg = `Falha no retorno do login Google (${code}).`;
+          setAuthError(msg);
+          showToast(msg);
+        }
+      });
+  }, [showToast]);
 
   // Firebase Auth listener: automatically pulls Google photoURL, displayName, email and syncs Firestore profile/library
   useEffect(() => {
@@ -639,17 +682,112 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [user]
   );
 
+  const formatGoogleAuthError = useCallback((err: unknown): { code: string; friendly: string } => {
+    const fbErr = err as { code?: string; message?: string };
+    const code = fbErr?.code || '';
+    const message = fbErr?.message || '';
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+
+    if (code === 'auth/unauthorized-domain' || message.includes('unauthorized-domain')) {
+      return {
+        code: 'auth/unauthorized-domain',
+        friendly: `O domínio "${host}" não está autorizado no Firebase Auth. Adicione "${host}" em Firebase Console → Authentication → Settings → Authorized domains (ou use o acesso rápido abaixo).`,
+      };
+    }
+    if (code === 'auth/popup-closed-by-user' || message.includes('popup-closed')) {
+      return {
+        code: 'auth/popup-closed-by-user',
+        friendly: 'Login cancelado antes da conclusão.',
+      };
+    }
+    if (code === 'auth/cancelled-popup-request') {
+      return {
+        code,
+        friendly: 'Outra janela de login já estava aberta. Tente novamente.',
+      };
+    }
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment' ||
+      message.includes('popup-blocked')
+    ) {
+      return {
+        code: code || 'auth/popup-blocked',
+        friendly:
+          'O navegador bloqueou o popup do Google. Libere popups para este site ou use o login por redirecionamento.',
+      };
+    }
+    if (code === 'auth/operation-not-allowed') {
+      return {
+        code,
+        friendly: 'Provedor Google não está ativado no Firebase Authentication.',
+      };
+    }
+    if (code === 'auth/network-request-failed') {
+      return {
+        code,
+        friendly: 'Erro de rede ao conectar ao Google. Verifique sua conexão.',
+      };
+    }
+    return {
+      code,
+      friendly: `Não foi possível entrar com Google (${code || message || 'erro desconhecido'}).`,
+    };
+  }, []);
+
+  const signInWithGoogleRedirect = useCallback(async () => {
+    setAuthError(null);
+    const inIframe = typeof window !== 'undefined' && window.self !== window.top;
+    if (inIframe) {
+      const msg =
+        'O redirecionamento não é suportado dentro de iframe. Abra o app em uma nova aba ou use o login por popup/acesso rápido.';
+      setAuthError(msg);
+      showToast(msg);
+      return;
+    }
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err) {
+      const { friendly } = formatGoogleAuthError(err);
+      setAuthError(friendly);
+      showToast(friendly);
+    }
+  }, [formatGoogleAuthError, showToast]);
+
   const signInWithGoogle = useCallback(async () => {
+    setAuthError(null);
     try {
       const cred = await signInWithPopup(auth, googleProvider);
       setLocal((prev) => ({ ...prev, localUserOverride: null }));
+      setAuthError(null);
       setAuthModalOpen(false);
       showToast(`Conectado com Google: ${cred.user.displayName || cred.user.email}`);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Erro ao autenticar com Google.';
-      showToast(message.includes('popup-closed') ? 'Login cancelado.' : 'Não foi possível abrir o popup do Google. Verifique bloqueadores de popup.');
+      const { code, friendly } = formatGoogleAuthError(err);
+      const isTopWindow = typeof window !== 'undefined' && window.self === window.top;
+
+      if (
+        (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') &&
+        isTopWindow
+      ) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr) {
+          const red = formatGoogleAuthError(redirectErr);
+          setAuthError(red.friendly);
+          showToast(red.friendly);
+          return;
+        }
+      }
+
+      if (code !== 'auth/popup-closed-by-user') {
+        setAuthError(friendly);
+        setAuthModalOpenState(true);
+      }
+      showToast(friendly);
     }
-  }, [showToast]);
+  }, [formatGoogleAuthError, setAuthModalOpen, showToast]);
 
   const signInCustom = useCallback(
     (name: string, email: string, instrument: InstrumentType) => {
@@ -1801,6 +1939,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast,
     authModalOpen,
     setAuthModalOpen,
+    authError,
+    setAuthError,
     playlistModalSongId,
     setPlaylistModalSongId,
     studioModalSongId,
@@ -1812,6 +1952,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     ensureSongDetails,
     loadingSongDetailsId,
     signInWithGoogle,
+    signInWithGoogleRedirect,
     signInCustom,
     switchToVisitor,
     updateProfile,

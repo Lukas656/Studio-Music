@@ -19,7 +19,9 @@ export const StudioModals: React.FC = () => {
     toastMessage,
     authModalOpen,
     setAuthModalOpen,
+    authError,
     signInWithGoogle,
+    signInWithGoogleRedirect,
     signInCustom,
     playlistModalSongId,
     setPlaylistModalSongId,
@@ -89,7 +91,13 @@ export const StudioModals: React.FC = () => {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-sm text-zinc-600 dark:text-zinc-300 mb-5">{t.auth.modalDesc}</p>
+            <p className="text-sm text-zinc-600 dark:text-zinc-300 mb-4">{t.auth.modalDesc}</p>
+
+            {authError && (
+              <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200 leading-relaxed">
+                {authError}
+              </div>
+            )}
 
             <button
               type="button"
@@ -101,6 +109,16 @@ export const StudioModals: React.FC = () => {
               </span>
               {t.nav.signIn}
             </button>
+
+            {typeof window !== 'undefined' && window.self === window.top && (
+              <button
+                type="button"
+                onClick={() => void signInWithGoogleRedirect()}
+                className="mt-2 w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:border-violet-500 transition-colors cursor-pointer"
+              >
+                Popup bloqueado? Entrar com Google por redirecionamento
+              </button>
+            )}
 
             <div className="my-5 flex items-center gap-3 text-xs text-zinc-400">
               <span className="flex-1 h-px bg-zinc-200 dark:bg-white/10" />
