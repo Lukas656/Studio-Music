@@ -10,6 +10,7 @@ export interface TranslationDictionary {
     library: string;
     profile: string;
     settings: string;
+    about: string;
     signOut: string;
     signIn: string;
     visitorMode: string;
@@ -328,6 +329,23 @@ export interface TranslationDictionary {
     bpm: string;
     min: string;
   };
+  about: {
+    title: string;
+    subtitle: string;
+    tagline: string;
+    introTitle: string;
+    introBody: string;
+    highlightsTitle: string;
+    highlights: Array<{
+      title: string;
+      desc: string;
+    }>;
+    creditsTitle: string;
+    createdByLabel: string;
+    rightsNotice: string;
+    portfolioLabel: string;
+    socialsTitle: string;
+  };
 }
 
 export const TRANSLATIONS: Record<Locale, TranslationDictionary> = {
@@ -341,6 +359,7 @@ export const TRANSLATIONS: Record<Locale, TranslationDictionary> = {
       library: 'Biblioteca',
       profile: 'Perfil',
       settings: 'Configurações',
+      about: 'Sobre',
       signOut: 'Sair',
       signIn: 'Entrar com Google',
       visitorMode: 'Visitante',
@@ -377,7 +396,7 @@ export const TRANSLATIONS: Record<Locale, TranslationDictionary> = {
     home: {
       heroSlides: [
         {
-          eyebrow: 'Plataforma Colaborativa · V1',
+          eyebrow: 'Synora · Plataforma Colaborativa',
           title: 'Sua próxima música começa aqui.',
           subtitle: 'Cifras, tablaturas, partituras e playlists personalizadas com visualização por instrumento em tempo real.',
           cta: 'Explorar músicas',
@@ -671,14 +690,14 @@ export const TRANSLATIONS: Record<Locale, TranslationDictionary> = {
       shuffle: 'Ordem aleatória',
     },
     auth: {
-      modalTitle: 'Entre no STUDIO com sua conta',
+      modalTitle: 'Entre na Synora com sua conta',
       modalDesc: 'Para favoritar músicas, criar playlists personalizadas, salvar composições autorais e colaborar no Meu Studio, faça login abaixo.',
       continueGoogle: 'Continuar como Lucas Santos (Google)',
       customSignInTitle: 'Ou entrar com outro perfil de músico',
       nameLabel: 'Nome completo',
       emailLabel: 'E-mail',
       instrumentLabel: 'Instrumento principal',
-      enterBtn: 'Entrar no STUDIO',
+      enterBtn: 'Entrar na Synora',
       stayVisitor: 'Continuar como visitante',
     },
     modals: {
@@ -713,6 +732,38 @@ export const TRANSLATIONS: Record<Locale, TranslationDictionary> = {
       bpm: 'BPM',
       min: 'min',
     },
+    about: {
+      title: 'Sobre a Synora',
+      subtitle: 'Conheça a proposta do projeto, o que ele atende e os direitos de criação.',
+      tagline: 'PLAY. CREATE. CONNECT.',
+      introTitle: 'Apresentação do Projeto',
+      introBody:
+        'A Synora é uma plataforma musical colaborativa pensada para aproximar músicos, cantores, bandas, equipes de louvor e estudantes de música em um único espaço. A ideia central é simples: na mesma música, cada integrante consegue acompanhar o que precisa para tocar melhor — seja a letra limpa para cantar, a cifra com transposição de tom, a tablatura ou a partitura com leitura guiada — sem precisar alternar entre vários aplicativos durante o estudo ou o ensaio.',
+      highlightsTitle: 'O que a Synora atende',
+      highlights: [
+        {
+          title: 'Visualização por instrumento',
+          desc: 'Cifras, letras limpas para voz, tablaturas, linhas de baixo, dicas de teclado e partitura interativa com áudio das notas.',
+        },
+        {
+          title: 'Estudo prático e contínuo',
+          desc: 'Transposição rápida de tom, capotraste, diagramas de acordes, rolagem automática, player integrado e histórico de onde você parou.',
+        },
+        {
+          title: 'Criação autoral e repertório',
+          desc: 'Monte playlists personalizadas, salve suas músicas favoritas e publique composições próprias de forma privada, em grupo ou aberta.',
+        },
+        {
+          title: 'Ensaio colaborativo no Meu Studio',
+          desc: 'Organize sessões de ensaio com sua banda, compartilhe repertórios, troque anotações musicais e converse com os integrantes em um só lugar.',
+        },
+      ],
+      creditsTitle: 'Direitos e Autoria',
+      createdByLabel: 'Criado por',
+      rightsNotice: '© 2026 Synora · Todos os direitos reservados.',
+      portfolioLabel: 'Portfólio oficial',
+      socialsTitle: 'Redes sociais e contatos',
+    },
   },
   en: {
     nav: {
@@ -724,6 +775,7 @@ export const TRANSLATIONS: Record<Locale, TranslationDictionary> = {
       library: 'Library',
       profile: 'Profile',
       settings: 'Settings',
+      about: 'About',
       signOut: 'Sign out',
       signIn: 'Sign in with Google',
       visitorMode: 'Visitor',
@@ -760,7 +812,7 @@ export const TRANSLATIONS: Record<Locale, TranslationDictionary> = {
     home: {
       heroSlides: [
         {
-          eyebrow: 'Collaborative Platform · V1',
+          eyebrow: 'Synora · Collaborative Platform',
           title: 'Your next song starts here.',
           subtitle: 'Chords, tabs, sheet music and custom playlists with live per-instrument views.',
           cta: 'Explore songs',
@@ -1054,14 +1106,14 @@ export const TRANSLATIONS: Record<Locale, TranslationDictionary> = {
       shuffle: 'Shuffle',
     },
     auth: {
-      modalTitle: 'Sign in to STUDIO',
+      modalTitle: 'Sign in to Synora',
       modalDesc: 'Sign in to favorite songs, build custom playlists, publish original compositions and collaborate in My Studio.',
       continueGoogle: 'Continue as Lucas Santos (Google)',
       customSignInTitle: 'Or sign in with another musician profile',
       nameLabel: 'Full name',
       emailLabel: 'Email',
       instrumentLabel: 'Main instrument',
-      enterBtn: 'Enter STUDIO',
+      enterBtn: 'Enter Synora',
       stayVisitor: 'Continue as visitor',
     },
     modals: {
@@ -1096,6 +1148,38 @@ export const TRANSLATIONS: Record<Locale, TranslationDictionary> = {
       bpm: 'BPM',
       min: 'min',
     },
+    about: {
+      title: 'About Synora',
+      subtitle: 'Learn about the project vision, who it serves, and creator rights.',
+      tagline: 'PLAY. CREATE. CONNECT.',
+      introTitle: 'Project Overview',
+      introBody:
+        'Synora is a collaborative music platform built to bring singers, musicians, bands, worship teams, and learners together in one place. The core idea is straightforward: on the very same song, every band member sees what they need to play with confidence—clean lyrics for vocalists, chord charts with instant key transposition, tablature, basslines, or interactive sheet music—without juggling multiple apps during practice or rehearsal.',
+      highlightsTitle: 'What Synora supports',
+      highlights: [
+        {
+          title: 'Per-instrument views',
+          desc: 'Chord charts, clean singer lyrics, guitar tabs, basslines, keyboard tips, and interactive sheet music with playable melody notes.',
+        },
+        {
+          title: 'Seamless practice flow',
+          desc: 'Instant key transposition, capo support, chord diagrams, auto-scroll, integrated audio playback, and resume-from-where-you-left-off history.',
+        },
+        {
+          title: 'Original songwriting & setlists',
+          desc: 'Build custom playlists, save favorite songs, and write original compositions kept private, shared with your band, or published.',
+        },
+        {
+          title: 'Collaborative band rehearsals',
+          desc: 'Coordinate rehearsal sessions in My Studio, share group playlists, leave arrangement notes, and chat with your bandmates.',
+        },
+      ],
+      creditsTitle: 'Rights & Creator',
+      createdByLabel: 'Created by',
+      rightsNotice: '© 2026 Synora · All rights reserved.',
+      portfolioLabel: 'Official Portfolio',
+      socialsTitle: 'Social Links',
+    },
   },
   es: {
     nav: {
@@ -1107,6 +1191,7 @@ export const TRANSLATIONS: Record<Locale, TranslationDictionary> = {
       library: 'Biblioteca',
       profile: 'Perfil',
       settings: 'Ajustes',
+      about: 'Acerca de',
       signOut: 'Salir',
       signIn: 'Entrar con Google',
       visitorMode: 'Visitante',
@@ -1143,7 +1228,7 @@ export const TRANSLATIONS: Record<Locale, TranslationDictionary> = {
     home: {
       heroSlides: [
         {
-          eyebrow: 'Plataforma Colaborativa · V1',
+          eyebrow: 'Synora · Plataforma Colaborativa',
           title: 'Tu próxima canción empieza aquí.',
           subtitle: 'Acordes, tablaturas, partituras y playlists personalizadas con vista por instrumento.',
           cta: 'Explorar canciones',
@@ -1437,14 +1522,14 @@ export const TRANSLATIONS: Record<Locale, TranslationDictionary> = {
       shuffle: 'Aleatorio',
     },
     auth: {
-      modalTitle: 'Inicia sesión en STUDIO',
+      modalTitle: 'Inicia sesión en Synora',
       modalDesc: 'Inicia sesión para guardar favoritos, crear playlists, publicar temas propios y colaborar en Mi Studio.',
       continueGoogle: 'Continuar como Lucas Santos (Google)',
       customSignInTitle: 'O entrar con otro perfil',
       nameLabel: 'Nombre completo',
       emailLabel: 'Correo electrónico',
       instrumentLabel: 'Instrumento principal',
-      enterBtn: 'Entrar a STUDIO',
+      enterBtn: 'Entrar a Synora',
       stayVisitor: 'Continuar como visitante',
     },
     modals: {
@@ -1478,6 +1563,38 @@ export const TRANSLATIONS: Record<Locale, TranslationDictionary> = {
       copiedLink: 'Enlace copiado.',
       bpm: 'BPM',
       min: 'min',
+    },
+    about: {
+      title: 'Acerca de Synora',
+      subtitle: 'Conoce la propuesta del proyecto, lo que resuelve y los derechos de autoría.',
+      tagline: 'PLAY. CREATE. CONNECT.',
+      introTitle: 'Presentación del Proyecto',
+      introBody:
+        'Synora es una plataforma musical colaborativa creada para reunir a cantantes, músicos, bandas, equipos de alabanza y estudiantes en un solo lugar. La idea es sencilla: en una misma canción, cada integrante ve exactamente lo que necesita para tocar mejor —letra limpia para cantar, acordes con cambio rápido de tono, tablatura, línea de bajo o partitura interactiva— sin saltar entre distintas aplicaciones durante el estudio o ensayo.',
+      highlightsTitle: 'Lo que ofrece Synora',
+      highlights: [
+        {
+          title: 'Vista por instrumento',
+          desc: 'Acordes, letra limpia para cantantes, tablaturas, líneas de bajo, guía de teclado y partitura interactiva con sonido de notas.',
+        },
+        {
+          title: 'Estudio práctico y continuo',
+          desc: 'Transposición de tonalidad, cejilla, diagramas interactivos, desplazamiento automático, reproductor integrado e historial.',
+        },
+        {
+          title: 'Composiciones y repertorio',
+          desc: 'Crea playlists personalizadas, guarda canciones favoritas y escribe temas propios de forma privada, grupal o pública.',
+        },
+        {
+          title: 'Ensayos colaborativos en Mi Studio',
+          desc: 'Organiza sesiones de ensayo con tu banda, comparte repertorios, deja notas musicales y conversa en el chat del grupo.',
+        },
+      ],
+      creditsTitle: 'Derechos y Autoría',
+      createdByLabel: 'Creado por',
+      rightsNotice: '© 2026 Synora · Todos los derechos reservados.',
+      portfolioLabel: 'Portafolio oficial',
+      socialsTitle: 'Redes sociales',
     },
   },
 };

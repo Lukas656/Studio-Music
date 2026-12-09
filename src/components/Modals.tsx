@@ -91,8 +91,12 @@ export const StudioModals: React.FC = () => {
           <div className="w-full max-w-md rounded-2xl border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#151220] p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-3 mb-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-violet-600 text-white flex items-center justify-center font-display font-bold">
-                  S
+                <div className="w-9 h-9 rounded-xl overflow-hidden shrink-0 bg-[#0B0A12]">
+                  <img
+                    src="/assets/aistudio/synora_simbolo_d2ceaddb.png"
+                    alt="Synora"
+                    className="w-full h-full object-cover scale-[1.12]"
+                  />
                 </div>
                 <h3 className="font-display font-bold text-lg text-zinc-900 dark:text-white">
                   {t.auth.modalTitle}

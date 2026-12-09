@@ -46,7 +46,7 @@ async function createServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`STUDIO server running at http://0.0.0.0:${PORT}`);
+    console.log(`Synora server running at http://0.0.0.0:${PORT}`);
   });
 }
 

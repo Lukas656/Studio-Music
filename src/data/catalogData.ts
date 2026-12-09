@@ -11,7 +11,7 @@ import { STUDIO_ASSETS } from '../utils/assets';
 export const DEMO_USER: UserProfile = {
   id: 'user-lucas',
   name: 'Lucas Santos',
-  email: 'lucas.santos@studio.app',
+  email: 'lucas.santos@synora.app',
   bio: 'Violonista, arranjador e diretor musical em ensaios semanais. Focado em repertórios acústicos, worship e arranjos colaborativos.',
   mainInstrument: 'violao',
   avatarImage: STUDIO_ASSETS.userAvatarMusician,
@@ -1085,7 +1085,7 @@ export const INITIAL_STUDIO: Studio = {
     {
       id: 'mem-camila',
       name: 'Camila',
-      email: 'camila.voz@studio.app',
+      email: 'camila.voz@synora.app',
       role: 'editor',
       instrument: 'voz',
       initials: 'CA',
@@ -1095,7 +1095,7 @@ export const INITIAL_STUDIO: Studio = {
     {
       id: 'mem-lucas',
       name: 'Lucas',
-      email: 'lucas.santos@studio.app',
+      email: 'lucas.santos@synora.app',
       role: 'admin',
       instrument: 'violao',
       avatarImage: STUDIO_ASSETS.userAvatarMusician,
@@ -1106,7 +1106,7 @@ export const INITIAL_STUDIO: Studio = {
     {
       id: 'mem-pedro',
       name: 'Pedro',
-      email: 'pedro.guitarra@studio.app',
+      email: 'pedro.guitarra@synora.app',
       role: 'editor',
       instrument: 'guitarra',
       initials: 'PE',
@@ -1116,7 +1116,7 @@ export const INITIAL_STUDIO: Studio = {
     {
       id: 'mem-ana',
       name: 'Ana',
-      email: 'ana.baixo@studio.app',
+      email: 'ana.baixo@synora.app',
       role: 'editor',
       instrument: 'baixo',
       initials: 'AN',
@@ -1126,7 +1126,7 @@ export const INITIAL_STUDIO: Studio = {
     {
       id: 'mem-marcos',
       name: 'Marcos',
-      email: 'marcos.violino@studio.app',
+      email: 'marcos.violino@synora.app',
       role: 'viewer',
       instrument: 'violino',
       initials: 'MA',
@@ -1136,7 +1136,7 @@ export const INITIAL_STUDIO: Studio = {
     {
       id: 'mem-joao',
       name: 'João',
-      email: 'joao.teclado@studio.app',
+      email: 'joao.teclado@synora.app',
       role: 'editor',
       instrument: 'teclado',
       initials: 'JO',
@@ -1207,7 +1207,7 @@ export const INITIAL_STUDIO: Studio = {
       id: 'chat-2',
       senderName: 'Camila',
       senderInstrument: 'voz',
-      text: 'Adorei o modo Voz / Cantor aqui no STUDIO, consigo ler a letra inteira limpinha e ouvir as notas da melodia!',
+      text: 'Adorei o modo Voz / Cantor aqui na Synora, consigo ler a letra inteira limpinha e ouvir as notas da melodia!',
       timestamp: '16:24',
     },
   ],

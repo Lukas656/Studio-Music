@@ -5,10 +5,13 @@ import {
   Compass,
   Heart,
   Home,
+  Info,
   Library,
   LogIn,
   LogOut,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   PenSquare,
   Search,
   Settings,
@@ -40,9 +43,28 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
   } = useStudio();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('synora_sidebar_collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [searchText, setSearchText] = useState('');
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const notifContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('synora_sidebar_collapsed', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (!notificationsOpen) return;
@@ -135,25 +157,51 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
     navigate({ page: 'explore', query: searchText.trim() });
   };
 
-  const SidebarContent = (
-    <div className="flex flex-col h-full justify-between py-5 px-3.5">
+  const renderSidebarContent = (collapsed: boolean) => (
+    <div className={`flex flex-col h-full justify-between py-5 ${collapsed ? 'px-2.5' : 'px-3.5'}`}>
       <div>
-        {/* STUDIO Brand Mark */}
-        <button
-          type="button"
-          onClick={() => {
-            navigate({ page: 'home' });
-            setMobileMenuOpen(false);
-          }}
-          className="flex items-center gap-2.5 px-2.5 mb-7 cursor-pointer"
+        {/* Synora Brand Mark */}
+        <div
+          className={`flex items-center ${
+            collapsed ? 'justify-center mb-6' : 'justify-between gap-2 px-1.5 mb-7'
+          }`}
         >
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-violet-600 to-indigo-600 text-white flex items-center justify-center font-display font-extrabold text-sm tracking-tight">
-            S
-          </div>
-          <span className="font-display font-extrabold text-lg tracking-wider text-zinc-900 dark:text-white">
-            STUDIO
-          </span>
-        </button>
+          <button
+            type="button"
+            onClick={() => {
+              navigate({ page: 'home' });
+              setMobileMenuOpen(false);
+            }}
+            title="Synora"
+            aria-label="Synora"
+            className="flex items-center gap-2.5 cursor-pointer min-w-0"
+          >
+            <div className="w-8 h-8 rounded-lg overflow-hidden shrink-0 bg-[#0B0A12]">
+              <img
+                src="/assets/aistudio/synora_simbolo_d2ceaddb.png"
+                alt="Synora"
+                className="w-full h-full object-cover scale-[1.12]"
+              />
+            </div>
+            {!collapsed && (
+              <span className="font-display font-extrabold text-lg tracking-wider text-zinc-900 dark:text-white truncate">
+                Synora
+              </span>
+            )}
+          </button>
+
+          {!collapsed && (
+            <button
+              type="button"
+              onClick={toggleSidebarCollapsed}
+              className="hidden lg:inline-flex p-1.5 rounded-lg text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+              title="Recolher menu lateral"
+              aria-label="Recolher menu lateral"
+            >
+              <PanelLeftClose className="w-4 h-4" />
+            </button>
+          )}
+        </div>
 
         {/* Primary Links */}
         <nav className="space-y-1">
@@ -165,35 +213,63 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
                 item.onClick();
                 setMobileMenuOpen(false);
               }}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+              title={collapsed ? item.label : undefined}
+              aria-label={item.label}
+              className={`w-full flex items-center ${
+                collapsed ? 'justify-center px-0' : 'gap-3 px-3'
+              } py-2.5 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
                 item.active
                   ? 'bg-violet-600 text-white'
                   : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/5'
               }`}
             >
-              {item.icon}
-              <span>{item.label}</span>
+              <span className="shrink-0">{item.icon}</span>
+              {!collapsed && <span className="truncate">{item.label}</span>}
             </button>
           ))}
         </nav>
       </div>
 
-      {/* Bottom Settings & Auth */}
+      {/* Bottom About, Settings & Auth */}
       <div className="pt-4 border-t border-zinc-200 dark:border-[#241F33] space-y-1">
+        <button
+          type="button"
+          onClick={() => {
+            navigate({ page: 'about' });
+            setMobileMenuOpen(false);
+          }}
+          title={collapsed ? t.nav.about : undefined}
+          aria-label={t.nav.about}
+          className={`w-full flex items-center ${
+            collapsed ? 'justify-center px-0' : 'gap-3 px-3'
+          } py-2.5 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+            route.page === 'about'
+              ? 'bg-violet-600 text-white'
+              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/5'
+          }`}
+        >
+          <Info className="w-4 h-4 shrink-0" />
+          {!collapsed && <span className="truncate">{t.nav.about}</span>}
+        </button>
+
         <button
           type="button"
           onClick={() => {
             navigate({ page: 'settings' });
             setMobileMenuOpen(false);
           }}
-          className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+          title={collapsed ? t.nav.settings : undefined}
+          aria-label={t.nav.settings}
+          className={`w-full flex items-center ${
+            collapsed ? 'justify-center px-0' : 'gap-3 px-3'
+          } py-2.5 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
             route.page === 'settings'
               ? 'bg-violet-600 text-white'
               : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/5'
           }`}
         >
-          <Settings className="w-4 h-4" />
-          <span>{t.nav.settings}</span>
+          <Settings className="w-4 h-4 shrink-0" />
+          {!collapsed && <span className="truncate">{t.nav.settings}</span>}
         </button>
 
         {isVisitor ? (
@@ -203,10 +279,14 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
               setAuthModalOpen(true);
               setMobileMenuOpen(false);
             }}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold text-violet-600 dark:text-violet-400 hover:bg-violet-500/10 transition-colors cursor-pointer"
+            title={collapsed ? t.nav.signIn : undefined}
+            aria-label={t.nav.signIn}
+            className={`w-full flex items-center ${
+              collapsed ? 'justify-center px-0' : 'gap-3 px-3'
+            } py-2.5 rounded-xl text-sm font-semibold text-violet-600 dark:text-violet-400 hover:bg-violet-500/10 transition-colors cursor-pointer`}
           >
-            <LogIn className="w-4 h-4" />
-            <span>{t.nav.signIn}</span>
+            <LogIn className="w-4 h-4 shrink-0" />
+            {!collapsed && <span className="truncate">{t.nav.signIn}</span>}
           </button>
         ) : (
           <button
@@ -215,10 +295,14 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
               switchToVisitor();
               setMobileMenuOpen(false);
             }}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-zinc-600 dark:text-zinc-400 hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer"
+            title={collapsed ? t.nav.signOut : undefined}
+            aria-label={t.nav.signOut}
+            className={`w-full flex items-center ${
+              collapsed ? 'justify-center px-0' : 'gap-3 px-3'
+            } py-2.5 rounded-xl text-sm font-medium text-zinc-600 dark:text-zinc-400 hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer`}
           >
-            <LogOut className="w-4 h-4" />
-            <span>{t.nav.signOut}</span>
+            <LogOut className="w-4 h-4 shrink-0" />
+            {!collapsed && <span className="truncate">{t.nav.signOut}</span>}
           </button>
         )}
       </div>
@@ -228,8 +312,12 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-clip flex bg-[#F7F7FA] dark:bg-[#0B0A10] text-[#111018] dark:text-[#F4F3F8]">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-60 shrink-0 border-r border-zinc-200 dark:border-[#1E1A2B] bg-white dark:bg-[#110F19] fixed inset-y-0 left-0 pb-20 z-20">
-        {SidebarContent}
+      <aside
+        className={`hidden lg:block ${
+          sidebarCollapsed ? 'w-20' : 'w-60'
+        } shrink-0 border-r border-zinc-200 dark:border-[#1E1A2B] bg-white dark:bg-[#110F19] fixed inset-y-0 left-0 pb-20 z-20 transition-[width] duration-200`}
+      >
+        {renderSidebarContent(sidebarCollapsed)}
       </aside>
 
       {/* Mobile Drawer */}
@@ -248,13 +336,17 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
             >
               <X className="w-5 h-5" />
             </button>
-            {SidebarContent}
+            {renderSidebarContent(false)}
           </aside>
         </div>
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 lg:pl-60 flex flex-col min-h-screen pb-24 min-w-0 max-w-full">
+      <div
+        className={`flex-1 ${
+          sidebarCollapsed ? 'lg:pl-20' : 'lg:pl-60'
+        } flex flex-col min-h-screen pb-24 min-w-0 max-w-full transition-[padding] duration-200`}
+      >
         {/* Top Bar */}
         <header className="sticky top-0 z-20 h-16 border-b border-zinc-200 dark:border-[#1E1A2B] bg-[#F7F7FA]/90 dark:bg-[#0B0A10]/90 backdrop-blur-md px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-3 min-w-0">
           <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0 max-w-xl">
@@ -265,6 +357,20 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
               aria-label="Menu"
             >
               <Menu className="w-5 h-5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleSidebarCollapsed}
+              className="hidden lg:inline-flex p-2 rounded-xl border border-zinc-200 dark:border-[#2A2438] bg-white dark:bg-[#15121F] text-zinc-600 dark:text-zinc-300 hover:border-violet-500 hover:text-zinc-900 dark:hover:text-white transition-colors shrink-0 cursor-pointer"
+              title={sidebarCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'}
+              aria-label={sidebarCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'}
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="w-4 h-4" />
+              ) : (
+                <PanelLeftClose className="w-4 h-4" />
+              )}
             </button>
 
             <form onSubmit={handleSearchSubmit} className="relative flex-1 min-w-0">
@@ -440,7 +546,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-[1380px] mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-6 min-w-0 overflow-x-clip">
+        <main className="flex-1 w-full max-w-[1540px] mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-6 min-w-0 overflow-x-clip">
           {children}
         </main>
       </div>

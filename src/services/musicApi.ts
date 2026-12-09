@@ -428,7 +428,7 @@ export function apiArtistToArtist(a: ApiArtistResult): Artist {
     type: a.type,
     verified: a.verified,
     genres: a.genres.map(normalizeGenre),
-    bio: a.bio || `${a.name} — artista disponível no catálogo em tempo real do STUDIO.`,
+    bio: a.bio || `${a.name} — artista disponível no catálogo em tempo real da Synora.`,
     albumCount: a.albumCount || 4,
     songCount: a.songCount || 12,
     monthlyListeners:

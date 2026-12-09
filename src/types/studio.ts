@@ -41,7 +41,8 @@ export type AppRoute =
   | { page: 'create'; editSongId?: string }
   | { page: 'library'; tab?: 'playlists' | 'favorites' | 'history' }
   | { page: 'profile' }
-  | { page: 'settings' };
+  | { page: 'settings' }
+  | { page: 'about' };
 
 export interface SongLine {
   chords?: string;

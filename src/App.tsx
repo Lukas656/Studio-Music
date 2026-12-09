@@ -10,6 +10,7 @@ import { CreateSongPage } from './pages/CreateSongPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { SettingsPage } from './pages/SettingsPage';
+import { AboutPage } from './pages/AboutPage';
 
 const RouteView: React.FC = () => {
   const { route } = useStudio();
@@ -45,6 +46,8 @@ const RouteView: React.FC = () => {
       return <ProfilePage />;
     case 'settings':
       return <SettingsPage />;
+    case 'about':
+      return <AboutPage />;
     default:
       return <HomePage />;
   }

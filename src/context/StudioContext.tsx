@@ -474,9 +474,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       let profile: UserProfile = {
         id: fbUser.uid,
-        name: fbUser.displayName || 'Músico STUDIO',
+        name: fbUser.displayName || 'Músico Synora',
         email: fbUser.email || '',
-        bio: 'Músico conectado via conta Google no STUDIO.',
+        bio: 'Músico conectado via conta Google na Synora.',
         mainInstrument: local.preferences.defaultInstrument,
         avatarImage: fbUser.photoURL || undefined,
         initials: initials || 'MS',
@@ -1225,8 +1225,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const newUser: UserProfile = {
         id: 'local-musician',
         name: cleanName,
-        email: email.trim() || 'musico@studio.app',
-        bio: 'Músico colaborador no STUDIO.',
+        email: email.trim() || 'musico@synora.app',
+        bio: 'Músico colaborador na Synora.',
         mainInstrument: instrument,
         initials: initials || 'MS',
         planLabel: 'Plano V1 · Colaborativo',
@@ -2139,7 +2139,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             {
               id: `mem-${Date.now()}`,
               name: displayName,
-              email: cleanEmail || `${displayName.toLowerCase().replace(/\s+/g, '.')}@studio.app`,
+              email: cleanEmail || `${displayName.toLowerCase().replace(/\s+/g, '.')}@synora.app`,
               role,
               instrument,
               initials,

@@ -1,7 +1,7 @@
 import express from 'express';
 import type { Request, Response } from 'express';
 
-const USER_AGENT = 'STUDIO-MusicPlatform/1.0 (+https://studio.app)';
+const USER_AGENT = 'Synora-MusicPlatform/1.0 (+https://synora.app)';
 
 interface NormalizedSong {
   id: string;
