@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   Compass,
@@ -37,6 +37,35 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const notifContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!notificationsOpen) return;
+    // Fecha automaticamente a caixinha após 2 minutos (120.000 ms)
+    const timer = window.setTimeout(() => {
+      setNotificationsOpen(false);
+    }, 120_000);
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setNotificationsOpen(false);
+    };
+    const handlePointerDown = (e: MouseEvent) => {
+      if (
+        notifContainerRef.current &&
+        !notifContainerRef.current.contains(e.target as Node)
+      ) {
+        setNotificationsOpen(false);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handlePointerDown);
+    };
+  }, [notificationsOpen]);
 
   const navItems: Array<{
     id: string;
@@ -247,7 +276,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
 
           <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             {/* Notifications */}
-            <div className="relative">
+            <div ref={notifContainerRef} className="relative">
               <button
                 type="button"
                 onClick={() => setNotificationsOpen((v) => !v)}
@@ -262,8 +291,19 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
 
               {notificationsOpen && (
                 <div className="absolute right-0 mt-2 w-72 rounded-2xl border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#161322] shadow-xl p-3 z-40">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-2">
-                    {t.settings.notifications}
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                      {t.settings.notifications}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setNotificationsOpen(false)}
+                      className="p-1 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                      aria-label={t.modals.close}
+                      title={t.modals.close}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                   {studio ? (
                     <div className="space-y-2 text-xs">
