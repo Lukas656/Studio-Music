@@ -45,7 +45,7 @@
         "description": { "type": "string", "maxLength": 500 },
         "songIds": { "type": "array" },
         "studioId": { "type": "string", "maxLength": 128 },
-        "coverImage": { "type": "string", "maxLength": 2000 },
+        "coverImage": { "type": "string", "maxLength": 350000 },
         "accentColor": { "type": "string", "maxLength": 24 },
         "updatedAt": { "type": "string", "maxLength": 40 }
       },
@@ -82,11 +82,46 @@
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "name": { "type": "string", "minLength": 1, "maxLength": 120 },
         "description": { "type": "string", "maxLength": 500 },
+        "coverImage": { "type": "string", "maxLength": 350000 },
         "memberUids": { "type": "array" },
         "maxSessions": { "type": "number" },
+        "lastInviteId": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["ownerId", "name", "memberUids"]
+    },
+    "StudioInvite": {
+      "title": "StudioInvite",
+      "description": "In-app and shareable-link invitation to join a collaborative Studio",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studioId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studioName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "studioCover": { "type": "string", "maxLength": 350000 },
+        "inviterUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "inviterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "recipientEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["admin", "editor", "viewer"] },
+        "token": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined", "cancelled"] },
+        "acceptedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "id",
+        "studioId",
+        "studioName",
+        "inviterUid",
+        "inviterName",
+        "recipientEmail",
+        "role",
+        "token",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "ModerationReport": {
       "title": "ModerationReport",
@@ -123,6 +158,10 @@
     "/studios/{studioId}": {
       "schema": { "$ref": "Studio" },
       "description": "Collaborative Studio workspaces"
+    },
+    "/studioInvites/{inviteId}": {
+      "schema": { "$ref": "StudioInvite" },
+      "description": "In-app notifications and shareable-link invitations to collaborate in a Studio"
     },
     "/reports/{reportId}": {
       "schema": { "$ref": "ModerationReport" },

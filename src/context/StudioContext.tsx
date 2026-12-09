@@ -8,20 +8,25 @@ import {
   User as FirebaseUser,
 } from 'firebase/auth';
 import {
+  arrayUnion,
   collection,
   deleteDoc,
   doc,
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   setDoc,
+  updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   AppPreferences,
   AppRoute,
   Artist,
+  CloudStudioInvite,
   InstrumentType,
   ListeningEntry,
   ModerationReport,
@@ -29,6 +34,7 @@ import {
   Playlist,
   Song,
   Studio,
+  StudioMember,
   StudioRole,
   UserProfile,
 } from '../types/studio';
@@ -210,8 +216,17 @@ interface StudioContextValue {
   getSongById: (songId: string) => Song | undefined;
 
   // Playlists CRUD
-  createPlaylist: (title: string, description: string, initialSongIds?: string[], studioId?: string) => Playlist | null;
-  updatePlaylist: (playlistId: string, patch: Partial<Pick<Playlist, 'title' | 'description'>>) => void;
+  createPlaylist: (
+    title: string,
+    description: string,
+    initialSongIds?: string[],
+    studioId?: string,
+    coverImage?: string
+  ) => Playlist | null;
+  updatePlaylist: (
+    playlistId: string,
+    patch: Partial<Pick<Playlist, 'title' | 'description' | 'coverImage'>>
+  ) => void;
   deletePlaylist: (playlistId: string) => void;
   addSongToPlaylist: (playlistId: string, songId: string) => void;
   removeSongFromPlaylist: (playlistId: string, songId: string) => void;
@@ -223,7 +238,7 @@ interface StudioContextValue {
 
   // Studio actions (strictly scoped to user's studios)
   selectStudio: (studioId: string) => void;
-  createStudio: (name: string, description?: string) => Studio | null;
+  createStudio: (name: string, description?: string, coverImage?: string) => Studio | null;
   deleteStudio: (studioId: string) => void;
   leaveStudio: (studioId: string) => void;
   createSession: (name: string, dateLabel: string) => { ok: boolean; error?: string };
@@ -235,14 +250,23 @@ interface StudioContextValue {
   sendChatMessage: (text: string) => void;
   deleteChatMessage: (messageId: string) => void;
   clearStudioChat: () => void;
-  sendStudioInvite: (email: string, role: StudioRole) => void;
+  sendStudioInvite: (email: string, role: StudioRole) => Promise<{ inviteId: string; shareUrl: string } | null>;
   addMemberDirect: (name: string, email: string, instrument: InstrumentType, role: StudioRole) => void;
   removeStudioMember: (memberId: string) => void;
   acceptInviteDemo: (inviteId: string) => void;
   resendInvite: (inviteId: string) => void;
   cancelInvite: (inviteId: string) => void;
   updateMemberRole: (memberId: string, role: StudioRole) => void;
-  updateStudioSettings: (name: string, description: string) => void;
+  updateStudioSettings: (name: string, description: string, coverImage?: string) => void;
+
+  // In-App & Shareable-Link Studio Invitations
+  incomingInvites: CloudStudioInvite[];
+  pendingLinkInvite: CloudStudioInvite | null;
+  pendingInviteToken: string | null;
+  dismissPendingLinkInvite: () => void;
+  acceptIncomingInvite: (invite: CloudStudioInvite) => Promise<void>;
+  declineIncomingInvite: (invite: CloudStudioInvite) => Promise<void>;
+  getInviteShareUrl: (invite: { id: string; token?: string }) => string;
 
   // Moderation
   submitReport: (songId: string, reason: ModerationReport['reason'], details: string) => void;
@@ -251,6 +275,7 @@ interface StudioContextValue {
   playSong: (songId: string, options?: { queueIds?: string[]; queueLabel?: string; instrument?: InstrumentType; transpose?: number }) => void;
   playPlaylist: (playlistId: string) => void;
   togglePlayPause: () => void;
+  pausePlayback: () => void;
   seekTo: (sec: number) => void;
   nextTrack: () => void;
   prevTrack: () => void;
@@ -292,6 +317,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [playlistModalSongId, setPlaylistModalSongId] = useState<string | null>(null);
   const [studioModalSongId, setStudioModalSongId] = useState<string | null>(null);
   const [reportModalSongId, setReportModalSongId] = useState<string | null>(null);
+  const [incomingInvites, setIncomingInvites] = useState<CloudStudioInvite[]>([]);
+  const [pendingInviteToken, setPendingInviteToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const rawToken = new URLSearchParams(window.location.search).get('invite')?.trim() || '';
+    return /^[a-zA-Z0-9_\-]+$/.test(rawToken) ? rawToken : null;
+  });
+  const [pendingLinkInvite, setPendingLinkInvite] = useState<CloudStudioInvite | null>(null);
 
   const [player, setPlayer] = useState<PlayerState>({
     currentSongId: 'song-emaus',
@@ -502,6 +534,170 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => unsub();
   }, [local.preferences.defaultInstrument]);
 
+  // Clean ?invite=<token> from URL bar after capturing into state
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('invite')) {
+      params.delete('invite');
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', nextUrl);
+    }
+  }, []);
+
+  // Resolve shareable invite link (?invite=<token>) when Firebase user is authenticated
+  useEffect(() => {
+    if (!pendingInviteToken || !authReady || !auth.currentUser) {
+      if (!pendingInviteToken) setPendingLinkInvite(null);
+      return;
+    }
+
+    let active = true;
+    const invRef = doc(db, 'studioInvites', pendingInviteToken);
+    getDoc(invRef)
+      .then((snap) => {
+        if (!active) return;
+        if (!snap.exists()) {
+          showToast('Convite de Studio não encontrado ou expirado.');
+          setPendingInviteToken(null);
+          setPendingLinkInvite(null);
+          return;
+        }
+        const inv = snap.data() as CloudStudioInvite;
+        if (inv.status === 'pending') {
+          setPendingLinkInvite(inv);
+        } else if (inv.status === 'accepted') {
+          showToast(`Este convite para "${inv.studioName}" já foi aceito.`);
+          setPendingInviteToken(null);
+          setPendingLinkInvite(null);
+        } else {
+          showToast(`Este convite para "${inv.studioName}" não está mais ativo.`);
+          setPendingInviteToken(null);
+          setPendingLinkInvite(null);
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        showToast('Não foi possível carregar os detalhes deste convite.');
+        setPendingInviteToken(null);
+        setPendingLinkInvite(null);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [pendingInviteToken, authReady, user?.id, showToast]);
+
+  // Real-time Firestore listeners for user's Studios & incoming/sent invites
+  useEffect(() => {
+    if (!authReady || !auth.currentUser || !user || user.provider !== 'google') {
+      setIncomingInvites([]);
+      return;
+    }
+
+    const fbUid = auth.currentUser.uid;
+    const fbEmail = (auth.currentUser.email || user.email || '').trim().toLowerCase();
+
+    const studiosQuery = query(
+      collection(db, 'studios'),
+      where('memberUids', 'array-contains', fbUid),
+      limit(20)
+    );
+
+    const unsubStudios = onSnapshot(
+      studiosQuery,
+      (snapshot) => {
+        const cloudStudios = snapshot.docs.map((d) => {
+          const data = d.data() as Studio;
+          return { ...data, id: data.id || d.id };
+        });
+        setLocal((prev) => {
+          // Keep locally created offline studios if any, merge latest cloud state cleanly
+          const localOnly = prev.studios.filter(
+            (loc) => loc.ownerId !== fbUid && !loc.memberUids?.includes(fbUid)
+          );
+          const merged = [...cloudStudios, ...localOnly];
+          const nextActive =
+            prev.activeStudioId && merged.some((s) => s.id === prev.activeStudioId)
+              ? prev.activeStudioId
+              : merged[0]?.id || null;
+          return {
+            ...prev,
+            studios: merged,
+            activeStudioId: nextActive,
+          };
+        });
+      },
+      (err) => {
+        console.warn('Studio realtime sync warning:', err);
+      }
+    );
+
+    let unsubIncoming = () => {};
+    if (fbEmail) {
+      const inboxQuery = query(
+        collection(db, 'studioInvites'),
+        where('recipientEmail', '==', fbEmail),
+        limit(25)
+      );
+      unsubIncoming = onSnapshot(
+        inboxQuery,
+        (snapshot) => {
+          const pending = snapshot.docs
+            .map((d) => d.data() as CloudStudioInvite)
+            .filter((inv) => inv.status === 'pending');
+          setIncomingInvites(pending);
+        },
+        (err) => {
+          console.warn('Studio invites inbox warning:', err);
+        }
+      );
+    }
+
+    // Also observe sent invites so accepted/declined status syncs to the maintainer's Studio view
+    const sentQuery = query(
+      collection(db, 'studioInvites'),
+      where('inviterUid', '==', fbUid),
+      limit(25)
+    );
+    const unsubSent = onSnapshot(
+      sentQuery,
+      (snapshot) => {
+        const sentDocs = snapshot.docs.map((d) => d.data() as CloudStudioInvite);
+        if (sentDocs.length === 0) return;
+        const resolvedMap = new Map(sentDocs.map((s) => [s.id, s]));
+        setLocal((prev) => {
+          let changed = false;
+          const nextStudios = prev.studios.map((st) => {
+            const hasRelevant = st.invites.some((inv) => resolvedMap.has(inv.id));
+            if (!hasRelevant) return st;
+            const nextInvites = st.invites.filter((inv) => {
+              const cloud = resolvedMap.get(inv.id);
+              if (!cloud) return true;
+              if (cloud.status === 'accepted' || cloud.status === 'declined' || cloud.status === 'cancelled') {
+                changed = true;
+                return false;
+              }
+              return true;
+            });
+            return changed ? { ...st, invites: nextInvites } : st;
+          });
+          return changed ? { ...prev, studios: nextStudios } : prev;
+        });
+      },
+      () => {
+        // ignore listener warnings
+      }
+    );
+
+    return () => {
+      unsubStudios();
+      unsubIncoming();
+      unsubSent();
+    };
+  }, [authReady, user?.id, user?.email, user?.provider]);
+
   // Persist local state cleanly (excluding large transient caches if needed)
   useEffect(() => {
     try {
@@ -572,6 +768,35 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     return myStudios[0];
   }, [myStudios, local.activeStudioId]);
+
+  // Real-time sync of shared playlists belonging to the active Studio across all members
+  useEffect(() => {
+    if (!authReady || !auth.currentUser || !activeStudio?.id) return;
+    const targetStudioId = activeStudio.id;
+    const sharedPlQuery = query(
+      collection(db, 'playlists'),
+      where('studioId', '==', targetStudioId),
+      limit(50)
+    );
+    const unsub = onSnapshot(
+      sharedPlQuery,
+      (snapshot) => {
+        const shared = snapshot.docs.map((d) => d.data() as Playlist);
+        if (shared.length === 0) return;
+        setLocal((prev) => ({
+          ...prev,
+          playlists: [
+            ...shared,
+            ...prev.playlists.filter((p) => !shared.some((sp) => sp.id === p.id)),
+          ],
+        }));
+      },
+      () => {
+        // ignore if studio not yet flushed or permission transient
+      }
+    );
+    return () => unsub();
+  }, [authReady, activeStudio?.id, user?.id]);
 
   const visibleSongs = useMemo(() => {
     return allSongs.filter((song) => {
@@ -988,7 +1213,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const createPlaylist = useCallback(
-    (title: string, description: string, initialSongIds: string[] = [], studioId?: string): Playlist | null => {
+    (
+      title: string,
+      description: string,
+      initialSongIds: string[] = [],
+      studioId?: string,
+      coverImage?: string
+    ): Playlist | null => {
       if (!user) {
         setAuthModalOpen(true);
         return null;
@@ -1001,6 +1232,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ownerId: user.id,
         ownerName: user.name,
         studioId,
+        coverImage: coverImage?.trim() || undefined,
         accentColor: '#7C3AED',
         updatedAt: new Date().toISOString().slice(0, 10),
       };
@@ -1013,11 +1245,22 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const updatePlaylist = useCallback(
-    (playlistId: string, patch: Partial<Pick<Playlist, 'title' | 'description'>>) => {
+    (
+      playlistId: string,
+      patch: Partial<Pick<Playlist, 'title' | 'description' | 'coverImage'>>
+    ) => {
       setLocal((prev) => {
-        const next = prev.playlists.map((pl) =>
-          pl.id === playlistId ? { ...pl, ...patch, updatedAt: new Date().toISOString().slice(0, 10) } : pl
-        );
+        const next = prev.playlists.map((pl) => {
+          if (pl.id !== playlistId) return pl;
+          const nextCover =
+            patch.coverImage !== undefined ? patch.coverImage.trim() || undefined : pl.coverImage;
+          return {
+            ...pl,
+            ...patch,
+            coverImage: nextCover,
+            updatedAt: new Date().toISOString().slice(0, 10),
+          };
+        });
         const updated = next.find((p) => p.id === playlistId);
         if (updated) void savePlaylistCloud(updated);
         return { ...prev, playlists: next };
@@ -1167,6 +1410,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         name: st.name,
         description: st.description || '',
         avatarInitials: st.avatarInitials || 'ST',
+        coverImage: st.coverImage || '',
         accentColor: st.accentColor || '#7C3AED',
         planName: st.planName || 'Plano V1',
         maxSessions: st.maxSessions ?? 3,
@@ -1217,7 +1461,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const createStudio = useCallback(
-    (name: string, description = ''): Studio | null => {
+    (name: string, description = '', coverImage = ''): Studio | null => {
       if (!user) {
         setAuthModalOpen(true);
         return null;
@@ -1238,6 +1482,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           description.trim() ||
           'Workspace colaborativo para alinhar repertório, cifras, letras e ensaios.',
         avatarInitials: initials,
+        coverImage: coverImage.trim() || undefined,
         accentColor: '#7C3AED',
         planName: 'Plano V1',
         maxSessions: 3,
@@ -1476,25 +1721,80 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast('Conversa do chat apagada.');
   }, [activeStudio, updateActiveStudio, showToast]);
 
+  const getInviteShareUrl = useCallback((invite: { id: string; token?: string }): string => {
+    const token = invite.token || invite.id;
+    if (typeof window === 'undefined') return `?invite=${token}`;
+    return `${window.location.origin}/?invite=${encodeURIComponent(token)}`;
+  }, []);
+
   const sendStudioInvite = useCallback(
-    (email: string, role: StudioRole) => {
-      if (!email.trim() || !activeStudio) return;
-      updateActiveStudio((st) => ({
-        ...st,
-        invites: [
-          {
-            id: `inv-${Date.now()}`,
-            email: email.trim(),
-            role,
-            status: 'pending',
-            sentAt: 'Agora mesmo',
-          },
-          ...st.invites,
-        ],
+    async (
+      email: string,
+      role: StudioRole
+    ): Promise<{ inviteId: string; shareUrl: string } | null> => {
+      const cleanEmail = email.trim().toLowerCase();
+      if (!cleanEmail || !activeStudio || !user) return null;
+
+      const randomSuffix = Math.random().toString(36).slice(2, 10);
+      const inviteId = `inv-${Date.now()}-${randomSuffix}`;
+      const nowIso = new Date().toISOString();
+      const shareUrl = getInviteShareUrl({ id: inviteId, token: inviteId });
+
+      const newInviteObj = {
+        id: inviteId,
+        email: cleanEmail,
+        role,
+        status: 'pending' as const,
+        sentAt: 'Agora mesmo',
+        token: inviteId,
+        studioId: activeStudio.id,
+        studioName: activeStudio.name,
+        inviterUid: user.id,
+        inviterName: user.name,
+      };
+
+      const nextStudio: Studio = {
+        ...activeStudio,
+        invites: [newInviteObj, ...activeStudio.invites],
+        updatedAt: nowIso,
+      };
+
+      setLocal((prev) => ({
+        ...prev,
+        studios: prev.studios.map((st) => (st.id === activeStudio.id ? nextStudio : st)),
       }));
-      showToast(`Convite enviado para ${email.trim()}.`);
+
+      if (auth.currentUser) {
+        // Ensure studio document exists & has latest state in Firestore before creating invite doc
+        await saveStudioCloud(nextStudio);
+
+        const cloudInvite: CloudStudioInvite = {
+          id: inviteId,
+          studioId: activeStudio.id,
+          studioName: activeStudio.name,
+          ...(activeStudio.coverImage && activeStudio.coverImage.length <= 350000
+            ? { studioCover: activeStudio.coverImage }
+            : {}),
+          inviterUid: auth.currentUser.uid,
+          inviterName: user.name,
+          recipientEmail: cleanEmail,
+          role,
+          token: inviteId,
+          status: 'pending',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        try {
+          await setDoc(doc(db, 'studioInvites', inviteId), cloudInvite);
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `studioInvites/${inviteId}`);
+        }
+      }
+
+      showToast(`Convite enviado para ${cleanEmail}! Link pronto para compartilhar.`);
+      return { inviteId, shareUrl };
     },
-    [activeStudio, updateActiveStudio, showToast]
+    [activeStudio, user, getInviteShareUrl, saveStudioCloud, showToast]
   );
 
   const addMemberDirect = useCallback(
@@ -1599,7 +1899,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           i.id === inviteId ? { ...i, sentAt: 'Reenviado agora' } : i
         ),
       }));
-      showToast('Convite reenviado.');
+      if (auth.currentUser) {
+        void updateDoc(doc(db, 'studioInvites', inviteId), {
+          updatedAt: new Date().toISOString(),
+        }).catch(() => {});
+      }
+      showToast('Convite reenviado na caixa de mensagens.');
     },
     [updateActiveStudio, showToast]
   );
@@ -1610,9 +1915,122 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ...st,
         invites: st.invites.filter((i) => i.id !== inviteId),
       }));
+      if (auth.currentUser) {
+        void updateDoc(doc(db, 'studioInvites', inviteId), {
+          status: 'cancelled',
+          updatedAt: new Date().toISOString(),
+        }).catch(() => {});
+      }
       showToast('Convite cancelado.');
     },
     [updateActiveStudio, showToast]
+  );
+
+  const dismissPendingLinkInvite = useCallback(() => {
+    setPendingLinkInvite(null);
+    setPendingInviteToken(null);
+  }, []);
+
+  const acceptIncomingInvite = useCallback(
+    async (invite: CloudStudioInvite) => {
+      if (!auth.currentUser || !user) {
+        setAuthModalOpen(true);
+        return;
+      }
+      const fbUid = auth.currentUser.uid;
+      const nowIso = new Date().toISOString();
+
+      try {
+        // If user is already participating in the target Studio, mark invite accepted and switch to it
+        if (myStudios.some((st) => st.id === invite.studioId)) {
+          await updateDoc(doc(db, 'studioInvites', invite.id), {
+            status: 'accepted',
+            acceptedByUid: fbUid,
+            updatedAt: nowIso,
+          });
+          setLocal((prev) => ({ ...prev, activeStudioId: invite.studioId }));
+          setIncomingInvites((prev) => prev.filter((x) => x.id !== invite.id));
+          setPendingLinkInvite(null);
+          setPendingInviteToken(null);
+          navigate({ page: 'studio' });
+          showToast(`Você já faz parte do Studio "${invite.studioName}"!`);
+          return;
+        }
+
+        const newMember: StudioMember = {
+          id: `mem-${fbUid}`,
+          uid: fbUid,
+          name: user.name,
+          email: (auth.currentUser.email || user.email || invite.recipientEmail).toLowerCase(),
+          role: invite.role || 'editor',
+          instrument: user.mainInstrument || 'violao',
+          avatarImage:
+            user.avatarImage && user.avatarImage.length <= 50000 ? user.avatarImage : '',
+          initials: user.initials || 'MS',
+          online: true,
+        };
+
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'studioInvites', invite.id), {
+          status: 'accepted',
+          acceptedByUid: fbUid,
+          updatedAt: nowIso,
+        });
+        batch.update(doc(db, 'studios', invite.studioId), {
+          memberUids: arrayUnion(fbUid),
+          members: arrayUnion(newMember),
+          lastInviteId: invite.id,
+          updatedAt: nowIso,
+        });
+        await batch.commit();
+
+        const studioSnap = await getDoc(doc(db, 'studios', invite.studioId));
+        if (studioSnap.exists()) {
+          const joinedStudio = {
+            ...(studioSnap.data() as Studio),
+            id: studioSnap.id,
+          };
+          setLocal((prev) => ({
+            ...prev,
+            studios: [
+              joinedStudio,
+              ...prev.studios.filter((s) => s.id !== joinedStudio.id),
+            ],
+            activeStudioId: joinedStudio.id,
+          }));
+        }
+
+        setIncomingInvites((prev) => prev.filter((x) => x.id !== invite.id));
+        setPendingLinkInvite(null);
+        setPendingInviteToken(null);
+        navigate({ page: 'studio' });
+        showToast(`Convite aceito! Você agora participa de "${invite.studioName}".`);
+      } catch (err) {
+        console.error('Failed to accept invite:', err);
+        showToast('Não foi possível aceitar o convite. Tente novamente.');
+      }
+    },
+    [user, myStudios, navigate, showToast]
+  );
+
+  const declineIncomingInvite = useCallback(
+    async (invite: CloudStudioInvite) => {
+      setIncomingInvites((prev) => prev.filter((x) => x.id !== invite.id));
+      setPendingLinkInvite(null);
+      setPendingInviteToken(null);
+      if (auth.currentUser) {
+        try {
+          await updateDoc(doc(db, 'studioInvites', invite.id), {
+            status: 'declined',
+            updatedAt: new Date().toISOString(),
+          });
+        } catch (err) {
+          console.warn('Decline invite warning:', err);
+        }
+      }
+      showToast(`Convite de "${invite.studioName}" recusado.`);
+    },
+    [showToast]
   );
 
   const updateMemberRole = useCallback(
@@ -1626,7 +2044,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const updateStudioSettings = useCallback(
-    (name: string, description: string) => {
+    (name: string, description: string, coverImage?: string) => {
       updateActiveStudio((st) => {
         const nextName = name.trim() || st.name;
         const initials =
@@ -1635,10 +2053,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             .slice(0, 2)
             .map((w) => w[0]?.toUpperCase() || '')
             .join('') || st.avatarInitials;
+        const nextCover =
+          coverImage !== undefined ? coverImage.trim() || undefined : st.coverImage;
         return {
           ...st,
           name: nextName,
           avatarInitials: initials,
+          coverImage: nextCover,
           description: description.trim(),
         };
       });
@@ -1699,6 +2120,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       muted: boolean,
       transpose: number
     ): { mode: 'youtube' | 'preview' | 'synth'; durationSec: number } => {
+      youtubePlayer.pauseInline();
       const startPreviewOrSynth = (): { mode: 'preview' | 'synth'; durationSec: number } => {
         youtubePlayer.stop();
         if (song.previewUrl) {
@@ -1776,6 +2198,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     ) => {
       const song = getSongById(songId);
       if (!song) return;
+      youtubePlayer.pauseInline();
       const queue = options?.queueIds && options.queueIds.length > 0 ? options.queueIds : [songId];
       const idx = Math.max(0, queue.indexOf(songId));
       const inst = options?.instrument || playerRef.current.activeInstrument || local.preferences.defaultInstrument;
@@ -1871,12 +2294,19 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [local.playlists, playSong, showToast]
   );
 
+  const pausePlayback = useCallback(() => {
+    youtubePlayer.pause();
+    audioEngine.pausePreviewStream();
+    setPlayer((prev) => (prev.isPlaying ? { ...prev, isPlaying: false } : prev));
+  }, []);
+
   const togglePlayPause = useCallback(() => {
     setPlayer((prev) => {
       if (!prev.currentSongId) return prev;
       const song = getSongById(prev.currentSongId);
       const nextPlaying = !prev.isPlaying;
       if (nextPlaying && song) {
+        youtubePlayer.pauseInline();
         if (prev.playbackMode === 'youtube' && youtubePlayer.isActive()) {
           youtubePlayer.play();
           return { ...prev, isPlaying: true };
@@ -2171,10 +2601,18 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     cancelInvite,
     updateMemberRole,
     updateStudioSettings,
+    incomingInvites,
+    pendingLinkInvite,
+    pendingInviteToken,
+    dismissPendingLinkInvite,
+    acceptIncomingInvite,
+    declineIncomingInvite,
+    getInviteShareUrl,
     submitReport,
     playSong,
     playPlaylist,
     togglePlayPause,
+    pausePlayback,
     seekTo,
     nextTrack,
     prevTrack,

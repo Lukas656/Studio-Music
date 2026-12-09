@@ -66,7 +66,7 @@ service cloud.firestore {
         && (!('id' in data) || (data.id is string && data.id.size() <= 128))
         && (!('description' in data) || (data.description is string && data.description.size() <= 500))
         && (!('studioId' in data) || (data.studioId is string && data.studioId.size() <= 128))
-        && (!('coverImage' in data) || (data.coverImage is string && data.coverImage.size() <= 2000))
+        && (!('coverImage' in data) || (data.coverImage is string && data.coverImage.size() <= 350000))
         && (!('accentColor' in data) || (data.accentColor is string && data.accentColor.size() <= 24))
         && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
     }
@@ -95,13 +95,56 @@ service cloud.firestore {
     function isValidStudio(data) {
       return data.keys().hasAll(['ownerId', 'name', 'memberUids'])
         && data.keys().hasOnly([
-          'id', 'ownerId', 'name', 'description', 'avatarInitials', 'accentColor',
+          'id', 'ownerId', 'name', 'description', 'avatarInitials', 'coverImage', 'accentColor',
           'planName', 'maxSessions', 'memberUids', 'members', 'invites',
-          'sessions', 'notes', 'chat', 'updatedAt'
+          'sessions', 'notes', 'chat', 'lastInviteId', 'updatedAt'
         ])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && data.memberUids is list && data.memberUids.size() <= 20
-        && data.ownerId is string && isValidId(data.ownerId);
+        && data.ownerId is string && isValidId(data.ownerId)
+        && (!('coverImage' in data) || (data.coverImage is string && data.coverImage.size() <= 350000))
+        && (!('lastInviteId' in data) || (data.lastInviteId is string && data.lastInviteId.size() <= 128));
+    }
+
+    function isValidStudioInvite(data, inviteId) {
+      return data.keys().hasAll([
+          'id', 'studioId', 'studioName', 'inviterUid', 'inviterName',
+          'recipientEmail', 'role', 'token', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'studioId', 'studioName', 'studioCover', 'inviterUid', 'inviterName',
+          'recipientEmail', 'role', 'token', 'status', 'acceptedByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.id == inviteId
+        && isValidId(data.studioId)
+        && data.studioName is string && data.studioName.size() >= 1 && data.studioName.size() <= 120
+        && data.inviterUid is string && isValidId(data.inviterUid)
+        && data.inviterName is string && data.inviterName.size() >= 1 && data.inviterName.size() <= 120
+        && data.recipientEmail is string && data.recipientEmail.size() >= 3 && data.recipientEmail.size() <= 200
+        && data.role in ['admin', 'editor', 'viewer']
+        && data.token is string && data.token.size() >= 8 && data.token.size() <= 128
+        && data.status in ['pending', 'accepted', 'declined', 'cancelled']
+        && (!('studioCover' in data) || (data.studioCover is string && data.studioCover.size() <= 350000))
+        && (!('acceptedByUid' in data) || (data.acceptedByUid is string && data.acceptedByUid.size() <= 128))
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isAcceptingStudioInvite(studioId) {
+      return ('lastInviteId' in incoming())
+        && incoming().lastInviteId is string
+        && isValidId(incoming().lastInviteId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'members', 'lastInviteId', 'updatedAt'])
+        && incoming().ownerId == existing().ownerId
+        && !(request.auth.uid in existing().memberUids)
+        && request.auth.uid in incoming().memberUids
+        && incoming().memberUids.hasAll(existing().memberUids)
+        && incoming().memberUids.size() == existing().memberUids.size() + 1
+        && exists(/databases/$(database)/documents/studioInvites/$(incoming().lastInviteId))
+        && get(/databases/$(database)/documents/studioInvites/$(incoming().lastInviteId)).data.studioId == studioId
+        && get(/databases/$(database)/documents/studioInvites/$(incoming().lastInviteId)).data.status == 'pending'
+        && getAfter(/databases/$(database)/documents/studioInvites/$(incoming().lastInviteId)).data.status == 'accepted'
+        && getAfter(/databases/$(database)/documents/studioInvites/$(incoming().lastInviteId)).data.acceptedByUid == request.auth.uid;
     }
 
     function isValidReport(data) {
@@ -135,10 +178,18 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isOwner(userId);
     }
 
-    // Playlists: owner-scoped CRUD
+    // Playlists: owner-scoped CRUD + shared Studio read for Studio members
     match /playlists/{playlistId} {
-      allow get: if isValidId(playlistId) && isSignedIn() && existing().ownerId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow get: if isValidId(playlistId) && isSignedIn() && (
+        existing().ownerId == request.auth.uid
+        || (existing().studioId is string && existing().studioId.size() > 0
+            && request.auth.uid in get(/databases/$(database)/documents/studios/$(existing().studioId)).data.memberUids)
+      );
+      allow list: if isSignedIn() && (
+        resource.data.ownerId == request.auth.uid
+        || (resource.data.studioId is string && resource.data.studioId.size() > 0
+            && request.auth.uid in get(/databases/$(database)/documents/studios/$(resource.data.studioId)).data.memberUids)
+      );
       allow create: if isValidId(playlistId) && isSignedIn() && isValidPlaylist(incoming());
       allow update: if isValidId(playlistId) && isSignedIn()
         && existing().ownerId == request.auth.uid
@@ -163,7 +214,7 @@ service cloud.firestore {
       allow delete: if isValidId(songId) && isSignedIn() && existing().authorId == request.auth.uid;
     }
 
-    // Collaborative Studios: accessible to owner or listed memberUids
+    // Collaborative Studios: accessible to owner or listed memberUids, plus atomic join via valid invite
     match /studios/{studioId} {
       allow get: if isValidId(studioId) && isSignedIn()
         && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
@@ -173,10 +224,53 @@ service cloud.firestore {
         && incoming().ownerId == request.auth.uid
         && isValidStudio(incoming());
       allow update: if isValidId(studioId) && isSignedIn()
-        && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids)
         && isValidStudio(incoming())
-        && incoming().ownerId == existing().ownerId;
+        && incoming().ownerId == existing().ownerId
+        && (
+          existing().ownerId == request.auth.uid
+          || request.auth.uid in existing().memberUids
+          || isAcceptingStudioInvite(studioId)
+        );
       allow delete: if isValidId(studioId) && isSignedIn() && existing().ownerId == request.auth.uid;
+    }
+
+    // Studio Invites: targeted in-app inbox + shareable token link lookup
+    match /studioInvites/{inviteId} {
+      allow get: if isValidId(inviteId) && isSignedIn() && (
+        existing().inviterUid == request.auth.uid
+        || (request.auth.token.email is string && existing().recipientEmail == request.auth.token.email.lower())
+        || existing().status == 'pending'
+        || existing().acceptedByUid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        resource.data.inviterUid == request.auth.uid
+        || (request.auth.token.email is string && resource.data.recipientEmail == request.auth.token.email.lower())
+      );
+      allow create: if isValidId(inviteId) && isSignedIn()
+        && isValidStudioInvite(incoming(), inviteId)
+        && incoming().inviterUid == request.auth.uid
+        && incoming().status == 'pending'
+        && exists(/databases/$(database)/documents/studios/$(incoming().studioId))
+        && (
+          get(/databases/$(database)/documents/studios/$(incoming().studioId)).data.ownerId == request.auth.uid
+          || request.auth.uid in get(/databases/$(database)/documents/studios/$(incoming().studioId)).data.memberUids
+        );
+      allow update: if isValidId(inviteId) && isSignedIn()
+        && isValidStudioInvite(incoming(), inviteId)
+        && incoming().studioId == existing().studioId
+        && incoming().inviterUid == existing().inviterUid
+        && incoming().recipientEmail == existing().recipientEmail
+        && incoming().token == existing().token
+        && incoming().createdAt == existing().createdAt
+        && (
+          (existing().inviterUid == request.auth.uid && incoming().status in ['pending', 'cancelled'])
+          || (
+            existing().status == 'pending'
+            && incoming().status in ['accepted', 'declined']
+            && (incoming().status == 'declined' || incoming().acceptedByUid == request.auth.uid)
+          )
+        );
+      allow delete: if isValidId(inviteId) && isSignedIn() && existing().inviterUid == request.auth.uid;
     }
 
     // Moderation Reports: reporter creates and reads own reports

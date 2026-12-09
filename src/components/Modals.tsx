@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Flag, ListPlus, Music, Plus, Users, X } from 'lucide-react';
+import { Check, CheckCircle2, Flag, ListPlus, LogIn, Music, Plus, Users, X } from 'lucide-react';
 import { useStudio } from '../context/StudioContext';
 import { InstrumentType, ModerationReport } from '../types/studio';
+import { SafeArtwork } from './Artwork';
 
 const ALL_INSTRUMENTS: InstrumentType[] = [
   'voz',
@@ -39,6 +40,13 @@ export const StudioModals: React.FC = () => {
     setReportModalSongId,
     submitReport,
     getSongById,
+    user,
+    authReady,
+    pendingLinkInvite,
+    pendingInviteToken,
+    dismissPendingLinkInvite,
+    acceptIncomingInvite,
+    declineIncomingInvite,
   } = useStudio();
 
   // Auth custom form
@@ -499,6 +507,114 @@ export const StudioModals: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Shareable Invite Link Modal (Authenticated User) */}
+      {pendingLinkInvite && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl border border-violet-500/40 bg-white dark:bg-[#151220] p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <SafeArtwork
+                  src={pendingLinkInvite.studioCover}
+                  alt={pendingLinkInvite.studioName}
+                  initials={pendingLinkInvite.studioName.slice(0, 2).toUpperCase()}
+                  variant="artist"
+                  className="w-12 h-12 shrink-0"
+                />
+                <div className="min-w-0">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-violet-500">
+                    Convite para Studio
+                  </div>
+                  <h3 className="font-display font-bold text-lg text-zinc-900 dark:text-white truncate">
+                    {pendingLinkInvite.studioName}
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={dismissPendingLinkInvite}
+                className="p-1.5 rounded-lg text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/5 cursor-pointer"
+                aria-label={t.modals.close}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed">
+              <strong>{pendingLinkInvite.inviterName}</strong> convidou você para participar do Studio{' '}
+              <strong>{pendingLinkInvite.studioName}</strong> como{' '}
+              <span className="font-semibold text-violet-600 dark:text-violet-300">
+                {t.roles[pendingLinkInvite.role]}
+              </span>
+              . Ao aceitar, você terá acesso às sessões, repertório e chat do grupo.
+            </p>
+
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => void declineIncomingInvite(pendingLinkInvite)}
+                className="px-4 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] text-sm text-zinc-600 dark:text-zinc-300 hover:text-rose-500 cursor-pointer"
+              >
+                Recusar
+              </button>
+              <button
+                type="button"
+                onClick={() => void acceptIncomingInvite(pendingLinkInvite)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold cursor-pointer"
+              >
+                <Check className="w-4 h-4" />
+                <span>Aceitar e entrar no Studio</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Shareable Invite Link Prompt (Visitor not yet signed in with Google) */}
+      {authReady && pendingInviteToken && !pendingLinkInvite && (!user || user.provider !== 'google') && !authModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl border border-violet-500/40 bg-white dark:bg-[#151220] p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-violet-600/15 text-violet-500 flex items-center justify-center">
+                  <Users className="w-5 h-5" />
+                </div>
+                <h3 className="font-display font-bold text-base text-zinc-900 dark:text-white">
+                  Você recebeu um convite de Studio
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={dismissPendingLinkInvite}
+                className="p-1.5 rounded-lg text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/5 cursor-pointer"
+                aria-label={t.modals.close}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-sm text-zinc-600 dark:text-zinc-300">
+              Entre com sua conta Google para visualizar os detalhes do grupo e aceitar o convite em tempo real.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={dismissPendingLinkInvite}
+                className="px-4 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] text-sm cursor-pointer"
+              >
+                Agora não
+              </button>
+              <button
+                type="button"
+                onClick={() => void signInWithGoogle()}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold cursor-pointer"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>Entrar com Google</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

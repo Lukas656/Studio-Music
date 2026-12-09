@@ -335,9 +335,19 @@ export const HomePage: React.FC = () => {
               <>
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <div className="w-11 h-11 rounded-xl bg-violet-600/30 border border-violet-400/40 flex items-center justify-center font-display font-bold">
-                      {studio.avatarInitials}
-                    </div>
+                    {studio.coverImage ? (
+                      <SafeArtwork
+                        src={studio.coverImage}
+                        alt={studio.name}
+                        initials={studio.avatarInitials}
+                        variant="artist"
+                        className="w-11 h-11 rounded-xl shrink-0 border border-violet-400/40"
+                      />
+                    ) : (
+                      <div className="w-11 h-11 rounded-xl bg-violet-600/30 border border-violet-400/40 flex items-center justify-center font-display font-bold shrink-0">
+                        {studio.avatarInitials}
+                      </div>
+                    )}
                     <div>
                       <h2 className="font-display font-bold text-lg">
                         {t.home.myStudioTitle} · {studio.name}

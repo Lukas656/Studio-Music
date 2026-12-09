@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
+  Check,
   Compass,
   Heart,
   Home,
@@ -31,6 +32,9 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
     setAuthModalOpen,
     switchToVisitor,
     studio,
+    incomingInvites,
+    acceptIncomingInvite,
+    declineIncomingInvite,
     preferences,
   } = useStudio();
 
@@ -284,14 +288,15 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
                 aria-label={t.settings.notifications}
               >
                 <Bell className="w-4 h-4" />
-                {preferences.notificationsEnabled && studio && studio.invites.length > 0 && (
-                  <span className="w-2 h-2 rounded-full bg-violet-500 absolute top-1.5 right-1.5" />
+                {(incomingInvites.length > 0 ||
+                  (preferences.notificationsEnabled && studio && studio.invites.length > 0)) && (
+                  <span className="w-2.5 h-2.5 rounded-full bg-violet-500 ring-2 ring-white dark:ring-[#15121F] absolute top-1 right-1" />
                 )}
               </button>
 
               {notificationsOpen && (
-                <div className="absolute right-0 mt-2 w-72 rounded-2xl border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#161322] shadow-xl p-3 z-40">
-                  <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#161322] shadow-xl p-3.5 z-40">
+                  <div className="flex items-center justify-between gap-2 mb-2.5">
                     <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
                       {t.settings.notifications}
                     </div>
@@ -305,34 +310,88 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
                       <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                  {studio ? (
-                    <div className="space-y-2 text-xs">
-                      <div className="p-2.5 rounded-xl bg-zinc-50 dark:bg-white/5">
-                        <p className="font-semibold text-zinc-900 dark:text-white">
-                          {studio.name}
-                        </p>
-                        <p className="text-zinc-500 dark:text-zinc-400 mt-0.5">
-                          {studio.sessions[0]
-                            ? `${studio.sessions[0].name}: ${studio.sessions[0].songs.length} ${t.common.songsCount}.`
-                            : 'Nenhuma sessão ativa no momento.'}
-                        </p>
+
+                  <div className="space-y-2.5 max-h-80 overflow-y-auto text-xs">
+                    {incomingInvites.map((inv) => (
+                      <div
+                        key={inv.id}
+                        className="p-3 rounded-xl border border-violet-500/35 bg-violet-500/10 space-y-2.5"
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <SafeArtwork
+                            src={inv.studioCover}
+                            alt={inv.studioName}
+                            initials={inv.studioName.slice(0, 2).toUpperCase()}
+                            variant="artist"
+                            className="w-9 h-9 shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="font-semibold text-zinc-900 dark:text-white truncate">
+                              Convite para Studio: {inv.studioName}
+                            </p>
+                            <p className="text-zinc-600 dark:text-zinc-300 mt-0.5 leading-snug">
+                              {inv.inviterName} convidou você como{' '}
+                              <span className="font-semibold text-violet-600 dark:text-violet-300">
+                                {t.roles[inv.role]}
+                              </span>
+                              .
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void acceptIncomingInvite(inv);
+                              setNotificationsOpen(false);
+                            }}
+                            className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white font-semibold cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Aceitar</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void declineIncomingInvite(inv);
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-[#2E2740] text-zinc-600 dark:text-zinc-300 hover:text-rose-500 cursor-pointer"
+                          >
+                            Recusar
+                          </button>
+                        </div>
                       </div>
-                      {studio.invites.length > 0 && (
+                    ))}
+
+                    {studio ? (
+                      <>
                         <div className="p-2.5 rounded-xl bg-zinc-50 dark:bg-white/5">
-                          <p className="font-semibold text-zinc-900 dark:text-white">
-                            Convite pendente
+                          <p className="font-semibold text-zinc-900 dark:text-white truncate">
+                            {studio.name}
                           </p>
                           <p className="text-zinc-500 dark:text-zinc-400 mt-0.5">
-                            {studio.invites[0].email} aguardando aceite.
+                            {studio.sessions[0]
+                              ? `${studio.sessions[0].name}: ${studio.sessions[0].songs.length} ${t.common.songsCount}.`
+                              : 'Nenhuma sessão ativa no momento.'}
                           </p>
                         </div>
-                      )}
-                    </div>
-                  ) : (
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400 p-2">
-                      Nenhuma notificação de Studio pendente.
-                    </p>
-                  )}
+                        {studio.invites.length > 0 && (
+                          <div className="p-2.5 rounded-xl bg-zinc-50 dark:bg-white/5">
+                            <p className="font-semibold text-zinc-900 dark:text-white">
+                              Convites enviados ({studio.invites.length})
+                            </p>
+                            <p className="text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
+                              {studio.invites[0].email} aguardando aceite.
+                            </p>
+                          </div>
+                        )}
+                      </>
+                    ) : incomingInvites.length === 0 ? (
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 p-2">
+                        Nenhuma notificação de Studio pendente.
+                      </p>
+                    ) : null}
+                  </div>
                 </div>
               )}
             </div>

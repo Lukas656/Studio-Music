@@ -15,7 +15,7 @@ interface YTPlayerInstance {
 
 interface YTGlobal {
   Player: new (
-    elementId: string,
+    element: string | HTMLElement,
     options: {
       width?: string | number;
       height?: string | number;
@@ -50,6 +50,12 @@ export interface YoutubeControllerCallbacks {
   onStateChange?: (state: 'playing' | 'paused' | 'buffering') => void;
 }
 
+export interface InlineYoutubeCallbacks {
+  onPlay?: () => void;
+  onPause?: () => void;
+  onError?: (code: number) => void;
+}
+
 class StudioYoutubePlayer {
   private player: YTPlayerInstance | null = null;
   private apiPromise: Promise<YTGlobal> | null = null;
@@ -58,6 +64,12 @@ class StudioYoutubePlayer {
   private callbacks: YoutubeControllerCallbacks = {};
   private pendingVolume = 75;
   private pendingMuted = false;
+
+  // Inline SongPage YouTube embed controller for mutual play/pause sync
+  private inlinePlayer: YTPlayerInstance | null = null;
+  private inlineReady = false;
+  private inlineMountId = 0;
+  private inlineCallbacks: InlineYoutubeCallbacks = {};
 
   private loadApi(): Promise<YTGlobal> {
     if (typeof window === 'undefined') {
@@ -93,6 +105,7 @@ class StudioYoutubePlayer {
     muted: boolean,
     callbacks: YoutubeControllerCallbacks
   ): Promise<boolean> {
+    this.pauseInline();
     this.callbacks = callbacks;
     this.pendingVolume = Math.round(Math.max(0, Math.min(1, volume)) * 100);
     this.pendingMuted = muted;
@@ -140,6 +153,7 @@ class StudioYoutubePlayer {
           onReady: (ev) => {
             this.isReady = true;
             this.applyVolume();
+            this.pauseInline();
             ev.target.playVideo();
             const dur = ev.target.getDuration();
             if (dur > 0) this.callbacks.onDuration?.(Math.round(dur));
@@ -147,6 +161,7 @@ class StudioYoutubePlayer {
           onStateChange: (ev) => {
             // 0 = ENDED, 1 = PLAYING, 2 = PAUSED, 3 = BUFFERING
             if (ev.data === 1) {
+              this.pauseInline();
               const dur = ev.target.getDuration();
               if (dur > 0) this.callbacks.onDuration?.(Math.round(dur));
               this.callbacks.onStateChange?.('playing');
@@ -170,6 +185,101 @@ class StudioYoutubePlayer {
     }
   }
 
+  public async mountInline(
+    containerEl: HTMLElement,
+    videoId: string,
+    callbacks: InlineYoutubeCallbacks
+  ): Promise<boolean> {
+    const mountId = ++this.inlineMountId;
+    this.inlineCallbacks = callbacks;
+    this.unmountInlineInternal(containerEl);
+
+    try {
+      const YT = await this.loadApi();
+      if (mountId !== this.inlineMountId || !containerEl.isConnected) {
+        return false;
+      }
+
+      const slot = document.createElement('div');
+      slot.style.width = '100%';
+      slot.style.height = '100%';
+      containerEl.innerHTML = '';
+      containerEl.appendChild(slot);
+
+      this.inlineReady = false;
+      this.inlinePlayer = new YT.Player(slot, {
+        width: '100%',
+        height: '100%',
+        videoId,
+        playerVars: {
+          autoplay: 0,
+          controls: 1,
+          modestbranding: 1,
+          rel: 0,
+          playsinline: 1,
+          enablejsapi: 1,
+          origin: window.location.origin,
+        },
+        events: {
+          onReady: () => {
+            if (mountId === this.inlineMountId) {
+              this.inlineReady = true;
+            }
+          },
+          onStateChange: (ev) => {
+            if (mountId !== this.inlineMountId) return;
+            if (ev.data === 1) {
+              // Playing inside SongPage embed must pause integrated player immediately
+              this.pause();
+              this.inlineCallbacks.onPlay?.();
+            } else if (ev.data === 2 || ev.data === 0) {
+              this.inlineCallbacks.onPause?.();
+            }
+          },
+          onError: (ev) => {
+            if (mountId === this.inlineMountId) {
+              this.inlineCallbacks.onError?.(ev.data);
+            }
+          },
+        },
+      });
+
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private unmountInlineInternal(containerEl?: HTMLElement | null) {
+    this.inlineReady = false;
+    if (this.inlinePlayer) {
+      try {
+        this.inlinePlayer.destroy();
+      } catch {
+        // ignore
+      }
+      this.inlinePlayer = null;
+    }
+    if (containerEl) {
+      containerEl.innerHTML = '';
+    }
+  }
+
+  public unmountInline(containerEl?: HTMLElement | null) {
+    this.inlineMountId += 1;
+    this.unmountInlineInternal(containerEl);
+  }
+
+  public pauseInline() {
+    if (this.inlinePlayer && this.inlineReady) {
+      try {
+        this.inlinePlayer.pauseVideo();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   private applyVolume() {
     if (!this.player || !this.isReady) return;
     try {
@@ -185,6 +295,7 @@ class StudioYoutubePlayer {
   }
 
   public play() {
+    this.pauseInline();
     if (this.player && this.isReady && this.activeVideoId) {
       try {
         this.player.playVideo();

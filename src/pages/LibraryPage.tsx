@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useStudio } from '../context/StudioContext';
 import { SafeArtwork } from '../components/Artwork';
+import { CoverPicker } from '../components/CoverPicker';
 import { formatDuration } from '../components/IntegratedPlayer';
 
 export const LibraryPage: React.FC<{
@@ -42,10 +43,12 @@ export const LibraryPage: React.FC<{
   const [creating, setCreating] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newDesc, setNewDesc] = useState('');
+  const [newCover, setNewCover] = useState('');
 
   const [editingPlaylistId, setEditingPlaylistId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editDesc, setEditDesc] = useState('');
+  const [editCover, setEditCover] = useState('');
   const [addTrackPick, setAddTrackPick] = useState<Record<string, string>>({});
 
   return (
@@ -96,13 +99,21 @@ export const LibraryPage: React.FC<{
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!newTitle.trim()) return;
-                createPlaylist(newTitle, newDesc);
+                createPlaylist(newTitle, newDesc, [], undefined, newCover);
                 setNewTitle('');
                 setNewDesc('');
+                setNewCover('');
                 setCreating(false);
               }}
               className="rounded-2xl border border-violet-500/40 bg-white dark:bg-[#14111E] p-5 space-y-3 max-w-xl"
             >
+              <CoverPicker
+                value={newCover}
+                onChange={setNewCover}
+                alt={newTitle || 'Nova Playlist'}
+                variant="playlist"
+                label="Capa da playlist (opcional)"
+              />
               <input
                 type="text"
                 required
@@ -121,7 +132,10 @@ export const LibraryPage: React.FC<{
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setCreating(false)}
+                  onClick={() => {
+                    setCreating(false);
+                    setNewCover('');
+                  }}
                   className="px-4 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] text-sm cursor-pointer"
                 >
                   {t.common.cancel}
@@ -150,16 +164,16 @@ export const LibraryPage: React.FC<{
                     className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 space-y-4"
                   >
                     <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                      <div className="flex items-start gap-3.5 min-w-0 flex-1">
                         <SafeArtwork
-                          src={pl.coverImage}
+                          src={isEditing ? editCover || undefined : pl.coverImage}
                           alt={pl.title}
                           accentColor={pl.accentColor}
                           variant="playlist"
                           className="w-16 h-16 shrink-0"
                         />
                         {isEditing ? (
-                          <div className="space-y-1.5 flex-1">
+                          <div className="space-y-2 flex-1 min-w-0">
                             <input
                               type="text"
                               value={editTitle}
@@ -171,6 +185,14 @@ export const LibraryPage: React.FC<{
                               value={editDesc}
                               onChange={(e) => setEditDesc(e.target.value)}
                               className="w-full px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-xs"
+                            />
+                            <CoverPicker
+                              value={editCover}
+                              onChange={setEditCover}
+                              alt={editTitle || pl.title}
+                              accentColor={pl.accentColor}
+                              variant="playlist"
+                              compact
                             />
                           </div>
                         ) : (
@@ -196,7 +218,11 @@ export const LibraryPage: React.FC<{
                             <button
                               type="button"
                               onClick={() => {
-                                updatePlaylist(pl.id, { title: editTitle, description: editDesc });
+                                updatePlaylist(pl.id, {
+                                  title: editTitle,
+                                  description: editDesc,
+                                  coverImage: editCover,
+                                });
                                 setEditingPlaylistId(null);
                               }}
                               className="p-2 rounded-lg bg-emerald-600 text-white cursor-pointer"
@@ -227,6 +253,7 @@ export const LibraryPage: React.FC<{
                                 setEditingPlaylistId(pl.id);
                                 setEditTitle(pl.title);
                                 setEditDesc(pl.description);
+                                setEditCover(pl.coverImage || '');
                               }}
                               className="p-2 rounded-lg text-zinc-400 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
                               title={t.library.editPlaylist}

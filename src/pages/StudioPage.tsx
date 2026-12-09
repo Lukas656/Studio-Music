@@ -1,10 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  Check,
+  Copy,
   Disc3,
+  Link2,
   LogOut,
   MessageSquare,
   Music,
+  Pencil,
   Play,
   Plus,
   Send,
@@ -17,6 +21,7 @@ import {
 import { useStudio } from '../context/StudioContext';
 import { InstrumentType, StudioRole } from '../types/studio';
 import { SafeArtwork } from '../components/Artwork';
+import { CoverPicker } from '../components/CoverPicker';
 
 const ALL_INSTRUMENTS: InstrumentType[] = [
   'voz',
@@ -61,9 +66,12 @@ export const StudioPage: React.FC<{
     acceptInviteDemo,
     resendInvite,
     cancelInvite,
+    getInviteShareUrl,
     updateMemberRole,
     updateStudioSettings,
     createPlaylist,
+    updatePlaylist,
+    showToast,
   } = useStudio();
 
   const [tab, setTab] = useState<'sessions' | 'playlists' | 'chat' | 'members' | 'settings'>(
@@ -83,32 +91,40 @@ export const StudioPage: React.FC<{
   const [createStudioModalOpen, setCreateStudioModalOpen] = useState(false);
   const [newStudioName, setNewStudioName] = useState('');
   const [newStudioDesc, setNewStudioDesc] = useState('');
+  const [newStudioCover, setNewStudioCover] = useState('');
 
   // Invite modal & direct member add
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<StudioRole>('editor');
+  const [lastInviteShareUrl, setLastInviteShareUrl] = useState<string | null>(null);
   const [directAddOpen, setDirectAddOpen] = useState(false);
   const [memberName, setMemberName] = useState('');
   const [memberEmail, setMemberEmail] = useState('');
   const [memberInst, setMemberInst] = useState<InstrumentType>('violao');
   const [memberRole, setMemberRole] = useState<StudioRole>('editor');
 
-  // Shared playlist creation
+  // Shared playlist creation & cover editing
   const [newPlTitle, setNewPlTitle] = useState('');
+  const [newPlCover, setNewPlCover] = useState('');
+  const [editingPlId, setEditingPlId] = useState<string | null>(null);
+  const [editPlTitle, setEditPlTitle] = useState('');
+  const [editPlCover, setEditPlCover] = useState('');
 
   // Studio settings form
   const [studioName, setStudioName] = useState(studio?.name || '');
   const [studioDesc, setStudioDesc] = useState(studio?.description || '');
+  const [studioCover, setStudioCover] = useState(studio?.coverImage || '');
   const [confirmDeleteStudio, setConfirmDeleteStudio] = useState(false);
 
   useEffect(() => {
     setStudioName(studio?.name || '');
     setStudioDesc(studio?.description || '');
+    setStudioCover(studio?.coverImage || '');
     setActiveSessionId(studio?.sessions[0]?.id || '');
     setConfirmClearChat(false);
     setConfirmDeleteStudio(false);
-  }, [studio?.id, studio?.name, studio?.description]);
+  }, [studio?.id, studio?.name, studio?.description, studio?.coverImage]);
 
   // Empty State: User is NOT participating in any Studio (never show other groups' studios!)
   if (!studio) {
@@ -129,14 +145,23 @@ export const StudioPage: React.FC<{
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            const created = createStudio(newStudioName, newStudioDesc);
+            const created = createStudio(newStudioName, newStudioDesc, newStudioCover);
             if (created) {
               setNewStudioName('');
               setNewStudioDesc('');
+              setNewStudioCover('');
             }
           }}
           className="space-y-4 pt-2 border-t border-zinc-100 dark:border-white/5"
         >
+          <CoverPicker
+            value={newStudioCover}
+            onChange={setNewStudioCover}
+            alt={newStudioName || 'Novo Studio'}
+            initials={(newStudioName || 'ST').slice(0, 2).toUpperCase()}
+            variant="artist"
+            label="Capa do Studio (opcional)"
+          />
           <div>
             <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
               {t.studio.studioNameLabel}
@@ -189,9 +214,19 @@ export const StudioPage: React.FC<{
       <section className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 sm:p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-600 text-white flex items-center justify-center font-display font-extrabold text-xl shrink-0">
-              {studio.avatarInitials}
-            </div>
+            {studio.coverImage ? (
+              <SafeArtwork
+                src={studio.coverImage}
+                alt={studio.name}
+                initials={studio.avatarInitials}
+                variant="artist"
+                className="w-14 h-14 rounded-2xl shrink-0 border border-zinc-200 dark:border-white/10"
+              />
+            ) : (
+              <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-600 text-white flex items-center justify-center font-display font-extrabold text-xl shrink-0">
+                {studio.avatarInitials}
+              </div>
+            )}
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2.5">
                 <h1 className="font-display font-extrabold text-2xl text-zinc-900 dark:text-white truncate">
@@ -629,36 +664,47 @@ export const StudioPage: React.FC<{
       {/* TAB 2: Shared Studio Playlists */}
       {tab === 'playlists' && (
         <section className="space-y-4">
-          <div className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <p className="text-sm text-zinc-600 dark:text-zinc-300">{t.studio.sharedPlaylistsDesc}</p>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!newPlTitle.trim()) return;
-                createPlaylist(
-                  newPlTitle,
-                  `Playlist compartilhada de ${studio.name}`,
-                  visibleSongs[0]?.id ? [visibleSongs[0].id] : [],
-                  studio.id
-                );
-                setNewPlTitle('');
-              }}
-              className="flex gap-2"
-            >
-              <input
-                type="text"
-                value={newPlTitle}
-                onChange={(e) => setNewPlTitle(e.target.value)}
-                placeholder={t.studio.createSharedPlaylist}
-                className="px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm"
-              />
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-xl bg-violet-600 text-white text-sm font-semibold cursor-pointer"
+          <div className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <p className="text-sm text-zinc-600 dark:text-zinc-300">{t.studio.sharedPlaylistsDesc}</p>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!newPlTitle.trim()) return;
+                  createPlaylist(
+                    newPlTitle,
+                    `Playlist compartilhada de ${studio.name}`,
+                    visibleSongs[0]?.id ? [visibleSongs[0].id] : [],
+                    studio.id,
+                    newPlCover
+                  );
+                  setNewPlTitle('');
+                  setNewPlCover('');
+                }}
+                className="flex flex-wrap items-center gap-3"
               >
-                <Plus className="w-4 h-4" />
-              </button>
-            </form>
+                <CoverPicker
+                  value={newPlCover}
+                  onChange={setNewPlCover}
+                  alt={newPlTitle || 'Nova Playlist'}
+                  variant="playlist"
+                  compact
+                />
+                <input
+                  type="text"
+                  value={newPlTitle}
+                  onChange={(e) => setNewPlTitle(e.target.value)}
+                  placeholder={t.studio.createSharedPlaylist}
+                  className="px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm"
+                />
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-violet-600 text-white text-sm font-semibold cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </form>
+            </div>
           </div>
 
           {studioPlaylists.length === 0 ? (
@@ -667,37 +713,103 @@ export const StudioPage: React.FC<{
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {studioPlaylists.map((pl) => (
-                <div
-                  key={pl.id}
-                  className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 flex items-center justify-between gap-4"
-                >
-                  <div className="flex items-center gap-4 min-w-0">
-                    <SafeArtwork
-                      src={pl.coverImage}
-                      alt={pl.title}
-                      accentColor={pl.accentColor}
-                      variant="playlist"
-                      className="w-16 h-16 shrink-0"
-                    />
-                    <div className="min-w-0">
-                      <h3 className="font-display font-bold text-base text-zinc-900 dark:text-white truncate">
-                        {pl.title}
-                      </h3>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                        {pl.songIds.length} {t.common.songsCount} · {pl.description}
-                      </p>
+              {studioPlaylists.map((pl) => {
+                const isEditingPl = editingPlId === pl.id;
+                return (
+                  <div
+                    key={pl.id}
+                    className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 flex items-start justify-between gap-4"
+                  >
+                    <div className="flex items-start gap-4 min-w-0 flex-1">
+                      <SafeArtwork
+                        src={isEditingPl ? editPlCover || undefined : pl.coverImage}
+                        alt={pl.title}
+                        accentColor={pl.accentColor}
+                        variant="playlist"
+                        className="w-16 h-16 shrink-0"
+                      />
+                      {isEditingPl ? (
+                        <div className="space-y-2 flex-1 min-w-0">
+                          <input
+                            type="text"
+                            value={editPlTitle}
+                            onChange={(e) => setEditPlTitle(e.target.value)}
+                            className="w-full px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm font-semibold"
+                          />
+                          <CoverPicker
+                            value={editPlCover}
+                            onChange={setEditPlCover}
+                            alt={editPlTitle || pl.title}
+                            accentColor={pl.accentColor}
+                            variant="playlist"
+                            compact
+                          />
+                        </div>
+                      ) : (
+                        <div className="min-w-0">
+                          <h3 className="font-display font-bold text-base text-zinc-900 dark:text-white truncate">
+                            {pl.title}
+                          </h3>
+                          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 break-words">
+                            {pl.songIds.length} {t.common.songsCount} · {pl.description}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isEditingPl ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updatePlaylist(pl.id, {
+                                title: editPlTitle,
+                                coverImage: editPlCover,
+                              });
+                              setEditingPlId(null);
+                            }}
+                            className="p-2 rounded-lg bg-emerald-600 text-white cursor-pointer"
+                            title={t.common.save}
+                          >
+                            <Check className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingPlId(null)}
+                            className="p-2 rounded-lg border border-zinc-200 dark:border-[#2E2740] text-zinc-500 cursor-pointer"
+                            title={t.common.cancel}
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingPlId(pl.id);
+                              setEditPlTitle(pl.title);
+                              setEditPlCover(pl.coverImage || '');
+                            }}
+                            className="p-2 rounded-lg text-zinc-400 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+                            title={t.library.editPlaylist}
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => playPlaylist(pl.id)}
+                            className="p-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-white shrink-0 cursor-pointer"
+                          >
+                            <Disc3 className="w-4 h-4" />
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => playPlaylist(pl.id)}
-                    className="p-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-white shrink-0 cursor-pointer"
-                  >
-                    <Disc3 className="w-4 h-4" />
-                  </button>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>
@@ -992,7 +1104,19 @@ export const StudioPage: React.FC<{
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
                       <span>{inv.sentAt}</span>
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const url = getInviteShareUrl(inv);
+                            navigator.clipboard?.writeText(url).catch(() => {});
+                            showToast('Link de convite copiado!');
+                          }}
+                          className="inline-flex items-center gap-1 text-sky-500 font-semibold hover:underline cursor-pointer"
+                        >
+                          <Link2 className="w-3 h-3" />
+                          <span>Copiar link</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => acceptInviteDemo(inv.id)}
@@ -1033,10 +1157,18 @@ export const StudioPage: React.FC<{
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              updateStudioSettings(studioName, studioDesc);
+              updateStudioSettings(studioName, studioDesc, studioCover);
             }}
             className="space-y-4"
           >
+            <CoverPicker
+              value={studioCover}
+              onChange={setStudioCover}
+              alt={studioName || studio.name}
+              initials={studio.avatarInitials}
+              variant="artist"
+              label="Capa do Studio (opcional)"
+            />
             <div>
               <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
                 {t.studio.studioNameLabel}
@@ -1114,72 +1246,133 @@ export const StudioPage: React.FC<{
       {/* Invite Modal */}
       {inviteOpen && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-2xl border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#151220] p-6 shadow-2xl">
-            <div className="flex items-center justify-between mb-4">
+          <div className="w-full max-w-md rounded-2xl border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#151220] p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-base text-zinc-900 dark:text-white">
                 {t.studio.inviteModalTitle}
               </h3>
               <button
                 type="button"
-                onClick={() => setInviteOpen(false)}
+                onClick={() => {
+                  setInviteOpen(false);
+                  setLastInviteShareUrl(null);
+                }}
                 className="p-1.5 rounded-lg text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/5 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                sendStudioInvite(inviteEmail, inviteRole);
-                setInviteEmail('');
-                setInviteOpen(false);
-              }}
-              className="space-y-4"
-            >
-              <div>
-                <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
-                  {t.studio.emailLabel}
-                </label>
-                <input
-                  type="email"
-                  required
-                  value={inviteEmail}
-                  onChange={(e) => setInviteEmail(e.target.value)}
-                  placeholder="integrante@banda.com"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm"
-                />
+
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+              O convidado receberá a notificação diretamente na caixa de mensagens (sino) ao entrar com esse e-mail e também poderá acessar pelo link compartilhável.
+            </p>
+
+            {lastInviteShareUrl ? (
+              <div className="space-y-3">
+                <div className="p-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-xs text-emerald-700 dark:text-emerald-300 font-medium">
+                  Convite criado! Se preferir agilizar, copie o link abaixo e envie para o músico:
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={lastInviteShareUrl}
+                    className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-xs font-mono-chord"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(lastInviteShareUrl).catch(() => {});
+                      showToast('Link de convite copiado!');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Copiar</span>
+                  </button>
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setLastInviteShareUrl(null)}
+                    className="px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] text-xs font-semibold cursor-pointer"
+                  >
+                    Enviar outro convite
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInviteOpen(false);
+                      setLastInviteShareUrl(null);
+                    }}
+                    className="px-4 py-2 rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 text-xs font-semibold cursor-pointer"
+                  >
+                    Concluir
+                  </button>
+                </div>
               </div>
-              <div>
-                <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
-                  {t.studio.roleLabel}
-                </label>
-                <select
-                  value={inviteRole}
-                  onChange={(e) => setInviteRole(e.target.value as StudioRole)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm"
-                >
-                  <option value="admin">{t.roles.admin}</option>
-                  <option value="editor">{t.roles.editor}</option>
-                  <option value="viewer">{t.roles.viewer}</option>
-                </select>
-              </div>
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setInviteOpen(false)}
-                  className="px-4 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] text-sm cursor-pointer"
-                >
-                  {t.common.cancel}
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-violet-600 text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Music className="w-4 h-4" />
-                  {t.studio.sendInviteBtn}
-                </button>
-              </div>
-            </form>
+            ) : (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const created = await sendStudioInvite(inviteEmail, inviteRole);
+                  setInviteEmail('');
+                  if (created?.shareUrl) {
+                    setLastInviteShareUrl(created.shareUrl);
+                  } else {
+                    setInviteOpen(false);
+                  }
+                }}
+                className="space-y-4"
+              >
+                <div>
+                  <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                    {t.studio.emailLabel}
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={inviteEmail}
+                    onChange={(e) => setInviteEmail(e.target.value)}
+                    placeholder="integrante@banda.com"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                    {t.studio.roleLabel}
+                  </label>
+                  <select
+                    value={inviteRole}
+                    onChange={(e) => setInviteRole(e.target.value as StudioRole)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm"
+                  >
+                    <option value="admin">{t.roles.admin}</option>
+                    <option value="editor">{t.roles.editor}</option>
+                    <option value="viewer">{t.roles.viewer}</option>
+                  </select>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInviteOpen(false);
+                      setLastInviteShareUrl(null);
+                    }}
+                    className="px-4 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] text-sm cursor-pointer"
+                  >
+                    {t.common.cancel}
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-violet-600 text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Music className="w-4 h-4" />
+                    {t.studio.sendInviteBtn}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}
@@ -1203,15 +1396,24 @@ export const StudioPage: React.FC<{
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                const created = createStudio(newStudioName, newStudioDesc);
+                const created = createStudio(newStudioName, newStudioDesc, newStudioCover);
                 if (created) {
                   setNewStudioName('');
                   setNewStudioDesc('');
+                  setNewStudioCover('');
                   setCreateStudioModalOpen(false);
                 }
               }}
               className="space-y-4"
             >
+              <CoverPicker
+                value={newStudioCover}
+                onChange={setNewStudioCover}
+                alt={newStudioName || 'Novo Studio'}
+                initials={(newStudioName || 'ST').slice(0, 2).toUpperCase()}
+                variant="artist"
+                label="Capa do Studio (opcional)"
+              />
               <div>
                 <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
                   {t.studio.studioNameLabel}
@@ -1239,7 +1441,10 @@ export const StudioPage: React.FC<{
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setCreateStudioModalOpen(false)}
+                  onClick={() => {
+                    setCreateStudioModalOpen(false);
+                    setNewStudioCover('');
+                  }}
                   className="px-4 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] text-sm cursor-pointer"
                 >
                   {t.common.cancel}

@@ -28,6 +28,7 @@ import { audioEngine } from '../utils/audioEngine';
 import { ChordDiagram } from '../components/ChordDiagram';
 import { StaffRenderer, TablatureBlock } from '../components/StaffAndTab';
 import { SafeArtwork } from '../components/Artwork';
+import { youtubePlayer } from '../utils/youtubePlayer';
 
 const CHORD_TOKEN_REGEX =
   /([A-G][#b]?(?:maj|min|dim|aug|sus|add|m|M)?[0-9+#b°]*(?:\/[A-G][#b]?)?)/g;
@@ -92,6 +93,7 @@ export const SongPage: React.FC<{
     toggleFavorite,
     navigate,
     playSong,
+    pausePlayback,
     requireAuth,
     setPlaylistModalSongId,
     setStudioModalSongId,
@@ -112,12 +114,42 @@ export const SongPage: React.FC<{
   const [splitColumns, setSplitColumns] = useState(false);
   const [readingMode, setReadingMode] = useState(false);
   const [lyricsOnly, setLyricsOnly] = useState((initialInstrument || preferences.defaultInstrument) === 'voz');
-  const [showMelodyNotes, setShowMelodyNotes] = useState(true);
+  const [showMelodyNotes, setShowMelodyNotes] = useState(false);
+  const [inlineEmbedBlocked, setInlineEmbedBlocked] = useState(false);
   const lyricsRef = useRef<HTMLDivElement | null>(null);
+  const inlineYtContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    setShowMelodyNotes(false);
+    setInlineEmbedBlocked(false);
     void ensureSongDetails(songId);
   }, [songId, ensureSongDetails]);
+
+  const activeYoutubeId = song?.youtubeId;
+  const isEmbedExplicitlyBlocked = song?.youtubeEmbedAllowed === false;
+
+  useEffect(() => {
+    const el = inlineYtContainerRef.current;
+    if (readingMode || !activeYoutubeId || isEmbedExplicitlyBlocked || inlineEmbedBlocked || !el) {
+      youtubePlayer.unmountInline(el);
+      return;
+    }
+
+    void youtubePlayer.mountInline(el, activeYoutubeId, {
+      onPlay: () => {
+        pausePlayback();
+      },
+      onError: (code) => {
+        if (code === 101 || code === 150) {
+          setInlineEmbedBlocked(true);
+        }
+      },
+    });
+
+    return () => {
+      youtubePlayer.unmountInline(el);
+    };
+  }, [activeYoutubeId, isEmbedExplicitlyBlocked, inlineEmbedBlocked, readingMode, pausePlayback]);
 
   useEffect(() => {
     if (initialInstrument) {
@@ -198,7 +230,7 @@ export const SongPage: React.FC<{
   const arrangement = resolvedArrangements[instrument];
   const isFav = favoriteSongIds.includes(song.id);
   const displayedKey = transposeChord(song.originalKey, effectiveSemitones);
-  const embedBlocked = song.youtubeEmbedAllowed === false;
+  const embedBlocked = song.youtubeEmbedAllowed === false || inlineEmbedBlocked;
   const isSingerMode = instrument === 'voz';
 
   return (
@@ -666,12 +698,10 @@ export const SongPage: React.FC<{
                 <>
                   {!embedBlocked ? (
                     <div className="aspect-video w-full rounded-xl overflow-hidden bg-black border border-zinc-200 dark:border-white/10">
-                      <iframe
-                        src={`https://www.youtube.com/embed/${song.youtubeId}?rel=0`}
-                        title={`${song.title} — YouTube`}
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                        allowFullScreen
+                      <div
+                        ref={inlineYtContainerRef}
                         className="w-full h-full"
+                        aria-label={`${song.title} — YouTube`}
                       />
                     </div>
                   ) : (

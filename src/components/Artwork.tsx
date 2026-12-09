@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Disc3, Music2 } from 'lucide-react';
 
 interface SafeArtworkProps {
@@ -21,6 +21,10 @@ export const SafeArtwork: React.FC<SafeArtworkProps> = ({
   variant = 'music',
 }) => {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
   const radiusClass =
     shape === 'circle' ? 'rounded-full' : shape === 'banner' ? 'rounded-2xl' : 'rounded-xl';

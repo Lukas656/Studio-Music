@@ -152,8 +152,30 @@ export interface StudioInvite {
   id: string;
   email: string;
   role: StudioRole;
-  status: 'pending' | 'accepted';
+  status: 'pending' | 'accepted' | 'declined' | 'cancelled';
   sentAt: string;
+  token?: string;
+  studioId?: string;
+  studioName?: string;
+  inviterUid?: string;
+  inviterName?: string;
+  acceptedByUid?: string;
+}
+
+export interface CloudStudioInvite {
+  id: string;
+  studioId: string;
+  studioName: string;
+  studioCover?: string;
+  inviterUid: string;
+  inviterName: string;
+  recipientEmail: string;
+  role: StudioRole;
+  token: string;
+  status: 'pending' | 'accepted' | 'declined' | 'cancelled';
+  acceptedByUid?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface StudioSessionSong {
@@ -194,6 +216,7 @@ export interface Studio {
   name: string;
   description: string;
   avatarInitials: string;
+  coverImage?: string;
   accentColor: string;
   planName: string;
   maxSessions: number; // V1 rule: 3 active sessions max (0 allowed)
@@ -202,6 +225,7 @@ export interface Studio {
   sessions: StudioSession[];
   notes: SharedNote[];
   chat: ChatMessage[];
+  lastInviteId?: string;
   updatedAt?: string;
 }
 
