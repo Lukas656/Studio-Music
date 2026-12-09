@@ -193,8 +193,6 @@ export const IntegratedPlayer: React.FC = () => {
                   {currentSong.artistName} ·{' '}
                   {player.playbackMode === 'youtube'
                     ? 'Música Completa'
-                    : player.playbackMode === 'preview'
-                    ? 'Prévia Oficial'
                     : t.instruments[player.activeInstrument]}{' '}
                   ·{' '}
                   <span className="font-mono-chord text-violet-600 dark:text-violet-400 font-semibold">

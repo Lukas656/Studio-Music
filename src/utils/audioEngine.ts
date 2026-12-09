@@ -96,8 +96,46 @@ class StudioAudioEngine {
   private masterGain: GainNode | null = null;
   private guitarBus: GainNode | null = null;
   private melodyTimers: number[] = [];
-  private htmlAudio: HTMLAudioElement | null = null;
-  private currentPreviewUrl: string | null = null;
+  private bgKeepAliveAudio: HTMLAudioElement | null = null;
+  private bgKeepAliveUrl: string | null = null;
+
+  private ensureSilentWavUrl(): string | null {
+    if (typeof window === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined') {
+      return null;
+    }
+    if (this.bgKeepAliveUrl) return this.bgKeepAliveUrl;
+
+    // Generate a tiny 1-second 8kHz mono silent PCM WAV to keep mobile/background MediaSession active
+    const sampleRate = 8000;
+    const numSamples = sampleRate;
+    const dataSize = numSamples * 2;
+    const buffer = new ArrayBuffer(44 + dataSize);
+    const view = new DataView(buffer);
+
+    const writeStr = (offset: number, str: string) => {
+      for (let i = 0; i < str.length; i++) {
+        view.setUint8(offset + i, str.charCodeAt(i));
+      }
+    };
+
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + dataSize, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    view.setUint32(40, dataSize, true);
+
+    const blob = new Blob([buffer], { type: 'audio/wav' });
+    this.bgKeepAliveUrl = URL.createObjectURL(blob);
+    return this.bgKeepAliveUrl;
+  }
 
   private ensureContext() {
     if (typeof window === 'undefined') return null;
@@ -172,53 +210,41 @@ class StudioAudioEngine {
 
   public setVolume(volume: number, muted = false) {
     const safeVol = muted ? 0 : Math.max(0, Math.min(1, volume));
-    if (this.htmlAudio) {
-      this.htmlAudio.volume = safeVol;
-      this.htmlAudio.muted = muted;
-    }
     if (!this.masterGain || !this.ctx) return;
     this.masterGain.gain.setTargetAtTime(Math.max(0.0001, safeVol * 0.85), this.ctx.currentTime, 0.03);
   }
 
-  public playPreviewStream(url: string, volume = 0.75, muted = false): boolean {
-    if (typeof window === 'undefined' || !url) return false;
-    if (!this.htmlAudio) {
-      this.htmlAudio = new Audio();
-      this.htmlAudio.crossOrigin = 'anonymous';
+  public startBackgroundSession() {
+    if (typeof window === 'undefined') return;
+    if (this.ctx && this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
     }
-    if (this.currentPreviewUrl !== url) {
-      this.currentPreviewUrl = url;
-      this.htmlAudio.src = url;
-      this.htmlAudio.currentTime = 0;
+    const url = this.ensureSilentWavUrl();
+    if (!url) return;
+    if (!this.bgKeepAliveAudio) {
+      const audio = new Audio(url);
+      audio.loop = true;
+      audio.volume = 0.001;
+      audio.setAttribute('playsinline', 'true');
+      audio.setAttribute('webkit-playsinline', 'true');
+      this.bgKeepAliveAudio = audio;
     }
-    this.htmlAudio.volume = muted ? 0 : Math.max(0, Math.min(1, volume));
-    this.htmlAudio.muted = muted;
-    void this.htmlAudio.play().catch(() => {});
-    return true;
-  }
-
-  public pausePreviewStream() {
-    if (this.htmlAudio && !this.htmlAudio.paused) {
-      this.htmlAudio.pause();
+    if (this.bgKeepAliveAudio.paused) {
+      void this.bgKeepAliveAudio.play().catch(() => {});
     }
   }
 
-  public stopPreviewStream() {
-    if (this.htmlAudio) {
-      this.htmlAudio.pause();
-      this.htmlAudio.currentTime = 0;
-    }
-    this.currentPreviewUrl = null;
-  }
-
-  public seekPreviewStream(sec: number) {
-    if (this.htmlAudio && this.htmlAudio.duration && !Number.isNaN(this.htmlAudio.duration)) {
-      this.htmlAudio.currentTime = Math.min(sec, Math.max(0, this.htmlAudio.duration - 0.5));
+  public pauseBackgroundSession() {
+    if (this.bgKeepAliveAudio && !this.bgKeepAliveAudio.paused) {
+      this.bgKeepAliveAudio.pause();
     }
   }
 
-  public isPlayingStream(): boolean {
-    return Boolean(this.htmlAudio && !this.htmlAudio.paused && this.currentPreviewUrl);
+  public stopBackgroundSession() {
+    if (this.bgKeepAliveAudio) {
+      this.bgKeepAliveAudio.pause();
+      this.bgKeepAliveAudio.currentTime = 0;
+    }
   }
 
   /**

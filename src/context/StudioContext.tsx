@@ -281,6 +281,7 @@ interface StudioContextValue {
   addSongToPlaylist: (playlistId: string, songId: string) => void;
   removeSongFromPlaylist: (playlistId: string, songId: string) => void;
   moveSongInPlaylist: (playlistId: string, index: number, direction: -1 | 1) => void;
+  reorderPlaylistSongs: (playlistId: string, fromIndex: number, toIndex: number) => void;
 
   // Authorial songs
   saveAuthorialSong: (song: Omit<Song, 'id' | 'createdAt' | 'accessCount'>, existingId?: string) => Song | null;
@@ -295,6 +296,7 @@ interface StudioContextValue {
   deleteSession: (sessionId: string) => void;
   addSongToSession: (sessionId: string, songId: string, targetKey?: string) => void;
   removeSongFromSession: (sessionId: string, songId: string) => void;
+  moveSongInSession: (sessionId: string, index: number, direction: -1 | 1) => void;
   addStudioNote: (sessionId: string, content: string, songId?: string) => void;
   deleteStudioNote: (noteId: string) => void;
   sendChatMessage: (text: string) => void;
@@ -871,12 +873,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       sharedPlQuery,
       (snapshot) => {
         const shared = snapshot.docs.map((d) => d.data() as Playlist);
-        if (shared.length === 0) return;
         setLocal((prev) => ({
           ...prev,
           playlists: [
             ...shared,
-            ...prev.playlists.filter((p) => !shared.some((sp) => sp.id === p.id)),
+            ...prev.playlists.filter(
+              (p) => p.studioId !== targetStudioId && !shared.some((sp) => sp.id === p.id)
+            ),
           ],
         }));
       },
@@ -958,9 +961,31 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     );
 
+    const studioSongsQuery = query(
+      collection(db, 'authorialSongs'),
+      where('sharedStudioId', '==', targetStudioId),
+      where('visibility', '==', 'studio'),
+      limit(50)
+    );
+    const unsubStudioSongs = onSnapshot(
+      studioSongsQuery,
+      (snapshot) => {
+        const sharedSongs = snapshot.docs.map((d) => d.data() as Song);
+        if (sharedSongs.length === 0) return;
+        setAuthorialSongs((prev) => [
+          ...sharedSongs,
+          ...prev.filter((s) => !sharedSongs.some((ss) => ss.id === s.id)),
+        ]);
+      },
+      () => {
+        // ignore if studio not yet flushed or permission transient
+      }
+    );
+
     return () => {
       unsubPlaylists();
       unsubStudioInvites();
+      unsubStudioSongs();
     };
   }, [authReady, activeStudio?.id, user]);
 
@@ -1021,7 +1046,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (songId: string): Promise<Song | undefined> => {
       const existing = allSongs.find((s) => s.id === songId);
       if (!existing || existing.isAuthorial) return existing;
-      if (enrichedSongsRef.current.has(songId) && existing.youtubeId) {
+      if (enrichedSongsRef.current.has(songId)) {
         return existing;
       }
 
@@ -1364,14 +1389,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       await setDoc(doc(db, 'playlists', pl.id), {
         id: pl.id,
         ownerId: pl.ownerId || auth.currentUser.uid,
-        ownerName: pl.ownerName,
-        title: pl.title,
-        description: pl.description,
-        songIds: pl.songIds.slice(0, 100),
-        studioId: pl.studioId || '',
-        coverImage: pl.coverImage || '',
-        accentColor: pl.accentColor,
-        updatedAt: pl.updatedAt,
+        ownerName: (pl.ownerName || 'Músico').slice(0, 120),
+        title: (pl.title || 'Playlist').slice(0, 140),
+        description: (pl.description || '').slice(0, 500),
+        songIds: (pl.songIds || []).slice(0, 100),
+        studioId: (pl.studioId || '').slice(0, 128),
+        coverImage: pl.coverImage && pl.coverImage.length <= 350000 ? pl.coverImage : '',
+        accentColor: (pl.accentColor || '#7C3AED').slice(0, 24),
+        updatedAt: (pl.updatedAt || new Date().toISOString().slice(0, 10)).slice(0, 40),
       });
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `playlists/${pl.id}`);
@@ -1527,7 +1552,39 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const copy = [...pl.songIds];
           const [item] = copy.splice(index, 1);
           copy.splice(target, 0, item);
-          return { ...pl, songIds: copy };
+          return { ...pl, songIds: copy, updatedAt: new Date().toISOString().slice(0, 10) };
+        });
+        const updated = next.find((p) => p.id === playlistId);
+        if (updated) void savePlaylistCloud(updated);
+        return { ...prev, playlists: next };
+      });
+    },
+    [local.playlists, getUserRoleInStudio, savePlaylistCloud, showToast]
+  );
+
+  const reorderPlaylistSongs = useCallback(
+    (playlistId: string, fromIndex: number, toIndex: number) => {
+      if (fromIndex === toIndex) return;
+      const targetPl = local.playlists.find((p) => p.id === playlistId);
+      if (targetPl?.studioId && getUserRoleInStudio(targetPl.studioId) === 'viewer') {
+        showToast('Visualizadores não podem editar playlists do Studio.');
+        return;
+      }
+      setLocal((prev) => {
+        const next = prev.playlists.map((pl) => {
+          if (pl.id !== playlistId) return pl;
+          if (
+            fromIndex < 0 ||
+            fromIndex >= pl.songIds.length ||
+            toIndex < 0 ||
+            toIndex >= pl.songIds.length
+          ) {
+            return pl;
+          }
+          const copy = [...pl.songIds];
+          const [moved] = copy.splice(fromIndex, 1);
+          copy.splice(toIndex, 0, moved);
+          return { ...pl, songIds: copy, updatedAt: new Date().toISOString().slice(0, 10) };
         });
         const updated = next.find((p) => p.id === playlistId);
         if (updated) void savePlaylistCloud(updated);
@@ -1559,11 +1616,44 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
 
       if (auth.currentUser) {
-        void setDoc(doc(db, 'authorialSongs', created.id), {
-          ...created,
+        const cleanPayload: Record<string, unknown> = {
+          id: created.id,
           authorId: auth.currentUser.uid,
+          artistId: auth.currentUser.uid,
+          title: created.title.slice(0, 160),
+          artistName: created.artistName.slice(0, 120),
+          album: (created.album || 'Composições Autorais').slice(0, 120),
+          genre: created.genre,
+          originalKey: created.originalKey.slice(0, 16),
+          bpm: created.bpm,
+          durationSec: created.durationSec,
+          coverAccent: created.coverAccent,
+          isAuthorial: true,
+          visibility: created.visibility || 'private',
+          youtubeEmbedAllowed: created.youtubeEmbedAllowed ?? true,
+          accessCount: created.accessCount,
+          sections: (created.sections || []).slice(0, 30),
+          arrangements: created.arrangements || {},
+          createdAt: created.createdAt,
           updatedAt: new Date().toISOString(),
-        }).catch((err) =>
+        };
+        if (created.collaborators && created.collaborators.length > 0) {
+          cleanPayload.collaborators = created.collaborators.slice(0, 20);
+        }
+        if (created.visibility === 'studio' && created.sharedStudioId) {
+          cleanPayload.sharedStudioId = created.sharedStudioId;
+        }
+        if (created.description) {
+          cleanPayload.description = created.description.slice(0, 1000);
+        }
+        if (created.youtubeId) {
+          cleanPayload.youtubeId = created.youtubeId.slice(0, 64);
+        }
+        if (created.audioDemoPattern && created.audioDemoPattern.length > 0) {
+          cleanPayload.audioDemoPattern = created.audioDemoPattern.slice(0, 16);
+        }
+
+        void setDoc(doc(db, 'authorialSongs', created.id), cleanPayload).catch((err) =>
           handleFirestoreError(err, OperationType.WRITE, `authorialSongs/${created.id}`)
         );
       }
@@ -1606,6 +1696,23 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const isEditor = memberRoles[fbUid] === 'editor';
     const nowIso = new Date().toISOString();
 
+    const boundedMembers = (st.members || []).slice(0, 20).map((m) => ({
+      id: m.id,
+      uid: m.uid || '',
+      name: m.name.slice(0, 120),
+      email: (m.email || '').slice(0, 200),
+      role: m.role,
+      instrument: m.instrument,
+      avatarImage: m.avatarImage && m.avatarImage.length <= 50000 ? m.avatarImage : '',
+      initials: (m.initials || 'MS').slice(0, 6),
+      online: Boolean(m.online),
+      ...(m.viewingSongId ? { viewingSongId: m.viewingSongId.slice(0, 128) } : {}),
+    }));
+    const boundedSessions = (st.sessions || []).slice(0, 10);
+    const boundedNotes = (st.notes || []).slice(0, 100);
+    const boundedChat = (st.chat || []).slice(-200);
+    const boundedInvites = (st.invites || []).slice(0, 50);
+
     try {
       if (isAdmin) {
         await setDoc(
@@ -1613,44 +1720,33 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           {
             id: st.id,
             ownerId,
-            name: st.name,
-            description: st.description || '',
-            avatarInitials: st.avatarInitials || 'ST',
-            coverImage: st.coverImage || '',
-            accentColor: st.accentColor || '#7C3AED',
-            planName: st.planName || 'Plano V1',
-            maxSessions: st.maxSessions ?? 3,
+            name: (st.name || 'Studio').slice(0, 120),
+            description: (st.description || '').slice(0, 500),
+            avatarInitials: (st.avatarInitials || 'ST').slice(0, 10),
+            coverImage: st.coverImage && st.coverImage.length <= 350000 ? st.coverImage : '',
+            accentColor: (st.accentColor || '#7C3AED').slice(0, 24),
+            planName: (st.planName || 'Plano V1').slice(0, 40),
+            maxSessions: Math.min(10, Math.max(0, Number(st.maxSessions ?? 3))),
             memberUids,
             memberRoles,
-            members: st.members.map((m) => ({
-              id: m.id,
-              uid: m.uid || '',
-              name: m.name,
-              email: m.email,
-              role: m.role,
-              instrument: m.instrument,
-              avatarImage: m.avatarImage && m.avatarImage.length <= 50000 ? m.avatarImage : '',
-              initials: m.initials,
-              online: m.online,
-              ...(m.viewingSongId ? { viewingSongId: m.viewingSongId } : {}),
-            })),
-            invites: st.invites,
-            sessions: st.sessions,
-            notes: st.notes,
-            chat: st.chat,
+            members: boundedMembers,
+            invites: boundedInvites,
+            sessions: boundedSessions,
+            notes: boundedNotes,
+            chat: boundedChat,
             updatedAt: nowIso,
           },
           { merge: true }
         );
       } else if (isEditor) {
         await updateDoc(doc(db, 'studios', st.id), {
-          name: st.name,
-          description: st.description || '',
-          avatarInitials: st.avatarInitials || 'ST',
-          coverImage: st.coverImage || '',
-          sessions: st.sessions,
-          notes: st.notes,
-          chat: st.chat,
+          name: (st.name || 'Studio').slice(0, 120),
+          description: (st.description || '').slice(0, 500),
+          avatarInitials: (st.avatarInitials || 'ST').slice(0, 10),
+          coverImage: st.coverImage && st.coverImage.length <= 350000 ? st.coverImage : '',
+          sessions: boundedSessions,
+          notes: boundedNotes,
+          chat: boundedChat,
           updatedAt: nowIso,
         });
       }
@@ -1912,6 +2008,28 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [activeStudioRole, updateActiveStudio, showToast]
   );
 
+  const moveSongInSession = useCallback(
+    (sessionId: string, index: number, direction: -1 | 1) => {
+      if (activeStudioRole === 'viewer') {
+        showToast('Visualizadores têm acesso apenas de leitura neste Studio.');
+        return;
+      }
+      updateActiveStudio((st) => ({
+        ...st,
+        sessions: st.sessions.map((sess) => {
+          if (sess.id !== sessionId) return sess;
+          const target = index + direction;
+          if (target < 0 || target >= sess.songs.length) return sess;
+          const copy = [...sess.songs];
+          const [moved] = copy.splice(index, 1);
+          copy.splice(target, 0, moved);
+          return { ...sess, songs: copy };
+        }),
+      }));
+    },
+    [activeStudioRole, updateActiveStudio, showToast]
+  );
+
   const addStudioNote = useCallback(
     (sessionId: string, content: string, songId?: string) => {
       if (!user || !content.trim() || !activeStudio) return;
@@ -2041,8 +2159,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       }
 
-      const randomSuffix = Math.random().toString(36).slice(2, 10);
-      const inviteId = `inv-${Date.now()}-${randomSuffix}`;
+      const randomToken =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : Array.from(crypto.getRandomValues(new Uint8Array(16)))
+              .map((b) => b.toString(16).padStart(2, '0'))
+              .join('');
+      const inviteId = `inv-${randomToken}`;
       const nowIso = new Date().toISOString();
       const shareUrl = getInviteShareUrl({ id: inviteId, token: inviteId });
 
@@ -2393,10 +2516,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ...(studioSnap.data() as Studio),
             id: studioSnap.id,
           };
-          const cleanedInvites = stripResolvedStudioInvites(
-            rawJoined,
-            resolvedInviteIdsRef.current
-          ).filter((i) => i.id !== invite.id);
+          const isJoinedAdmin =
+            rawJoined.ownerId === fbUid || rawJoined.memberRoles?.[fbUid] === 'admin';
+          const cleanedInvites = isJoinedAdmin
+            ? stripResolvedStudioInvites(rawJoined, resolvedInviteIdsRef.current).filter(
+                (i) => i.id !== invite.id
+              )
+            : (rawJoined.invites || []).filter((i) => i.id !== invite.id);
 
           if (cleanedInvites.length < (rawJoined.invites || []).length) {
             await updateDoc(doc(db, 'studios', invite.studioId), {
@@ -2439,7 +2565,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setIncomingInvites((prev) => prev.filter((x) => x.id !== invite.id));
       setPendingLinkInvite(null);
       setPendingInviteToken(null);
-      if (auth.currentUser) {
+      const currentEmail = (auth.currentUser?.email || user?.email || '').trim().toLowerCase();
+      if (auth.currentUser && currentEmail && currentEmail === invite.recipientEmail.trim().toLowerCase()) {
         try {
           await updateDoc(doc(db, 'studioInvites', invite.id), {
             status: 'declined',
@@ -2451,7 +2578,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       showToast(`Convite de "${invite.studioName}" recusado.`);
     },
-    [showToast]
+    [user?.email, showToast]
   );
 
   const updateMemberRole = useCallback(
@@ -2560,28 +2687,19 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       volume: number,
       muted: boolean,
       transpose: number
-    ): { mode: 'youtube' | 'preview' | 'synth'; durationSec: number } => {
+    ): { mode: 'youtube' | 'synth'; durationSec: number } => {
       youtubePlayer.pauseInline();
-      const startPreviewOrSynth = (): { mode: 'preview' | 'synth'; durationSec: number } => {
+      audioEngine.startBackgroundSession();
+
+      const startSynthFallback = (): { mode: 'synth'; durationSec: number } => {
         youtubePlayer.stop();
-        if (song.previewUrl) {
-          audioEngine.playPreviewStream(song.previewUrl, volume, muted);
-          return { mode: 'preview', durationSec: 30 };
-        }
-        audioEngine.stopPreviewStream();
         audioEngine.setVolume(volume, muted);
         const firstChord = song.audioDemoPattern?.[0] || song.originalKey || 'G';
         audioEngine.playChord(transposeChord(firstChord, transpose), 1.6);
         return { mode: 'synth', durationSec: song.durationSec || 240 };
       };
 
-      const ytCandidates = [
-        ...(song.youtubeId && song.youtubeEmbedAllowed !== false ? [song.youtubeId] : []),
-        ...(song.youtubeFallbackIds || []),
-      ].filter((id, idx, arr) => Boolean(id) && arr.indexOf(id) === idx);
-
-      if (ytCandidates.length > 0) {
-        audioEngine.stopPreviewStream();
+      const launchYoutubeCandidates = (ytCandidates: string[]) => {
         ytFallbackRef.current = { songId: song.id, candidates: ytCandidates, index: 0 };
 
         const launchCandidate = (vid: string) => {
@@ -2611,7 +2729,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 ytFallbackRef.current.index = nextIdx;
                 launchCandidate(ytFallbackRef.current.candidates[nextIdx]);
               } else {
-                const fallback = startPreviewOrSynth();
+                const fallback = startSynthFallback();
                 setPlayer((prev) => ({
                   ...prev,
                   playbackMode: fallback.mode,
@@ -2624,12 +2742,64 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         };
 
         launchCandidate(ytCandidates[0]);
+      };
+
+      const ytCandidates = [
+        ...(song.youtubeId && song.youtubeEmbedAllowed !== false ? [song.youtubeId] : []),
+        ...(song.youtubeFallbackIds || []),
+      ].filter((id, idx, arr) => Boolean(id) && arr.indexOf(id) === idx);
+
+      if (ytCandidates.length > 0) {
+        launchYoutubeCandidates(ytCandidates);
         return { mode: 'youtube', durationSec: song.durationSec || 240 };
       }
 
-      return startPreviewOrSynth();
+      // Never play a 30s preview before YouTube loads: wait for full-song YouTube lookup first
+      if (!song.isAuthorial && !enrichedSongsRef.current.has(song.id)) {
+        youtubePlayer.stop();
+        void ensureSongDetails(song.id).then((enriched) => {
+          if (playerRef.current.currentSongId !== song.id || !playerRef.current.isPlaying) {
+            return;
+          }
+          const resolvedCandidates = [
+            ...(enriched?.youtubeId && enriched.youtubeEmbedAllowed !== false
+              ? [enriched.youtubeId]
+              : []),
+            ...(enriched?.youtubeFallbackIds || []),
+          ].filter((id, idx, arr) => Boolean(id) && arr.indexOf(id) === idx);
+
+          if (resolvedCandidates.length > 0) {
+            launchYoutubeCandidates(resolvedCandidates);
+            setPlayer((prev) =>
+              prev.currentSongId === song.id
+                ? {
+                    ...prev,
+                    playbackMode: 'youtube',
+                    durationSec: enriched?.durationSec || prev.durationSec,
+                    currentTimeSec: 0,
+                  }
+                : prev
+            );
+          } else {
+            const fallback = startSynthFallback();
+            setPlayer((prev) =>
+              prev.currentSongId === song.id
+                ? {
+                    ...prev,
+                    playbackMode: fallback.mode,
+                    durationSec: fallback.durationSec,
+                    currentTimeSec: 0,
+                  }
+                : prev
+            );
+          }
+        });
+        return { mode: 'youtube', durationSec: song.durationSec || 240 };
+      }
+
+      return startSynthFallback();
     },
-    []
+    [ensureSongDetails]
   );
 
   const playSong = useCallback(
@@ -2666,61 +2836,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         songId,
         1,
         started.durationSec,
-        started.mode === 'youtube' ? 'Música Completa' : started.mode === 'preview' ? 'Prévia Oficial' : 'Cifra'
+        started.mode === 'youtube' ? 'Música Completa' : 'Cifra'
       );
-
-      // Enrich full YouTube track + lyrics + preview in background if song doesn't yet have youtubeId
-      if (!song.youtubeId && !song.isAuthorial) {
-        void ensureSongDetails(songId).then((enriched) => {
-          if (
-            !enriched ||
-            playerRef.current.currentSongId !== songId ||
-            !playerRef.current.isPlaying
-          ) {
-            return;
-          }
-          if (
-            (enriched.youtubeId && enriched.youtubeEmbedAllowed !== false) ||
-            (enriched.youtubeFallbackIds && enriched.youtubeFallbackIds.length > 0)
-          ) {
-            const upgraded = startTrackAudio(
-              enriched,
-              playerRef.current.volume,
-              playerRef.current.muted,
-              playerRef.current.transposeSteps
-            );
-            setPlayer((prev) =>
-              prev.currentSongId === songId
-                ? {
-                    ...prev,
-                    durationSec: upgraded.durationSec,
-                    currentTimeSec: 0,
-                    playbackMode: upgraded.mode,
-                  }
-                : prev
-            );
-          } else if (enriched.previewUrl && started.mode === 'synth') {
-            audioEngine.playPreviewStream(
-              enriched.previewUrl,
-              playerRef.current.volume,
-              playerRef.current.muted
-            );
-            setPlayer((prev) =>
-              prev.currentSongId === songId
-                ? { ...prev, durationSec: 30, currentTimeSec: 0, playbackMode: 'preview' }
-                : prev
-            );
-          }
-        });
-      }
     },
-    [
-      getSongById,
-      local.preferences.defaultInstrument,
-      startTrackAudio,
-      recordListeningProgress,
-      ensureSongDetails,
-    ]
+    [getSongById, local.preferences.defaultInstrument, startTrackAudio, recordListeningProgress]
   );
 
   const playPlaylist = useCallback(
@@ -2737,7 +2856,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const pausePlayback = useCallback(() => {
     youtubePlayer.pause();
-    audioEngine.pausePreviewStream();
+    audioEngine.pauseBackgroundSession();
     setPlayer((prev) => (prev.isPlaying ? { ...prev, isPlaying: false } : prev));
   }, []);
 
@@ -2748,12 +2867,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const nextPlaying = !prev.isPlaying;
       if (nextPlaying && song) {
         youtubePlayer.pauseInline();
+        audioEngine.startBackgroundSession();
         if (prev.playbackMode === 'youtube' && youtubePlayer.isActive()) {
           youtubePlayer.play();
-          return { ...prev, isPlaying: true };
-        }
-        if (prev.playbackMode === 'preview' && song.previewUrl) {
-          audioEngine.playPreviewStream(song.previewUrl, prev.volume, prev.muted);
           return { ...prev, isPlaying: true };
         }
         const started = startTrackAudio(song, prev.volume, prev.muted, prev.transposeSteps);
@@ -2765,7 +2881,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         };
       } else {
         youtubePlayer.pause();
-        audioEngine.pausePreviewStream();
+        audioEngine.pauseBackgroundSession();
         return { ...prev, isPlaying: false };
       }
     });
@@ -2773,7 +2889,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const seekTo = useCallback((sec: number) => {
     youtubePlayer.seekTo(sec);
-    audioEngine.seekPreviewStream(sec);
     setPlayer((prev) => ({
       ...prev,
       currentTimeSec: Math.max(0, Math.min(sec, prev.durationSec)),
@@ -2790,7 +2905,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (prev.repeat === 'all') nextIdx = 0;
         else {
           youtubePlayer.stop();
-          audioEngine.stopPreviewStream();
+          audioEngine.stopBackgroundSession();
           return { ...prev, isPlaying: false, currentTimeSec: 0 };
         }
       }
@@ -2816,7 +2931,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setPlayer((prev) => {
       if (prev.currentTimeSec > 4) {
         youtubePlayer.seekTo(0);
-        audioEngine.seekPreviewStream(0);
         return { ...prev, currentTimeSec: 0 };
       }
       if (prev.queueSongIds.length === 0) return prev;
@@ -2873,7 +2987,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setPlayer((prev) => ({ ...prev, transposeSteps: steps }));
   }, []);
 
-  // Playback progress sync (YouTube full-song clock / preview stream / guitar synth fallback)
+  // Playback progress sync (YouTube full-song clock / guitar synth fallback)
   useEffect(() => {
     if (!player.isPlaying || !player.currentSongId) return;
     const song = getSongById(player.currentSongId);
@@ -2898,7 +3012,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (nextTime >= prev.durationSec) {
           if (prev.repeat === 'one') {
             youtubePlayer.seekTo(0);
-            audioEngine.seekPreviewStream(0);
             return { ...prev, currentTimeSec: 0 };
           }
           const hasNext = prev.queueIndex + 1 < prev.queueSongIds.length || prev.repeat === 'all';
@@ -2919,14 +3032,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             }
           }
           youtubePlayer.stop();
-          audioEngine.stopPreviewStream();
+          audioEngine.stopBackgroundSession();
           return { ...prev, isPlaying: false, currentTimeSec: 0 };
         }
 
-        // Only synthesize acoustic guitar chord pulses if neither YouTube nor preview stream is playing
+        // Synthesize acoustic guitar chord pulses in pure chord-sheet mode
         if (
           prev.playbackMode === 'synth' &&
-          !audioEngine.isPlayingStream() &&
           nextTime % 3 === 0 &&
           song.audioDemoPattern &&
           song.audioDemoPattern.length > 0
@@ -2944,6 +3056,97 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => window.clearInterval(tick);
   }, [player.isPlaying, player.currentSongId, getSongById, startTrackAudio]);
 
+  // Background & Lock-Screen Media Session integration (available free to all users)
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    const ms = navigator.mediaSession;
+    const song = player.currentSongId ? getSongById(player.currentSongId) : undefined;
+
+    if (song && typeof MediaMetadata !== 'undefined') {
+      const artworkSrc = song.coverImage || '/assets/aistudio/synora_simbolo_d2ceaddb.png';
+      ms.metadata = new MediaMetadata({
+        title: song.title,
+        artist: song.artistName,
+        album: player.queueLabel || song.album || 'Synora',
+        artwork: [
+          { src: artworkSrc, sizes: '512x512', type: 'image/png' },
+        ],
+      });
+    }
+
+    ms.playbackState = player.isPlaying ? 'playing' : player.currentSongId ? 'paused' : 'none';
+
+    if (typeof ms.setPositionState === 'function' && player.durationSec > 0) {
+      try {
+        ms.setPositionState({
+          duration: Math.max(1, player.durationSec),
+          playbackRate: 1,
+          position: Math.min(Math.max(0, player.currentTimeSec), Math.max(1, player.durationSec)),
+        });
+      } catch {
+        // ignore unsupported duration ranges
+      }
+    }
+  }, [
+    player.currentSongId,
+    player.isPlaying,
+    player.queueLabel,
+    player.durationSec,
+    player.currentTimeSec,
+    getSongById,
+  ]);
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    const ms = navigator.mediaSession;
+    const safeHandle = (
+      action: MediaSessionAction,
+      handler: MediaSessionActionHandler | null
+    ) => {
+      try {
+        ms.setActionHandler(action, handler);
+      } catch {
+        // ignore unsupported browser action
+      }
+    };
+
+    safeHandle('play', () => {
+      if (!playerRef.current.isPlaying) {
+        togglePlayPause();
+      }
+    });
+    safeHandle('pause', () => {
+      if (playerRef.current.isPlaying) {
+        pausePlayback();
+      }
+    });
+    safeHandle('previoustrack', () => prevTrack());
+    safeHandle('nexttrack', () => nextTrack());
+    safeHandle('seekto', (details) => {
+      if (typeof details.seekTime === 'number') {
+        seekTo(details.seekTime);
+      }
+    });
+    safeHandle('seekbackward', (details) => {
+      const offset = details.seekOffset ?? 10;
+      seekTo(Math.max(0, playerRef.current.currentTimeSec - offset));
+    });
+    safeHandle('seekforward', (details) => {
+      const offset = details.seekOffset ?? 10;
+      seekTo(Math.min(playerRef.current.durationSec, playerRef.current.currentTimeSec + offset));
+    });
+
+    const handleVisibility = () => {
+      if (playerRef.current.isPlaying) {
+        audioEngine.startBackgroundSession();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [togglePlayPause, pausePlayback, prevTrack, nextTrack, seekTo]);
+
   useEffect(() => {
     if (!player.currentSongId || player.currentTimeSec === 0) return;
     if (player.currentTimeSec % 5 === 0) {
@@ -2953,11 +3156,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           player.currentSongId,
           player.currentTimeSec,
           player.durationSec,
-          player.playbackMode === 'youtube'
-            ? 'Música Completa'
-            : song.previewUrl
-            ? 'Prévia Oficial'
-            : 'Cifra'
+          player.playbackMode === 'youtube' ? 'Música Completa' : 'Cifra'
         );
       }
     }
@@ -3021,6 +3220,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     addSongToPlaylist,
     removeSongFromPlaylist,
     moveSongInPlaylist,
+    reorderPlaylistSongs,
     saveAuthorialSong,
     deleteAuthorialSong,
     selectStudio,
@@ -3031,6 +3231,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     deleteSession,
     addSongToSession,
     removeSongFromSession,
+    moveSongInSession,
     addStudioNote,
     deleteStudioNote,
     sendChatMessage,

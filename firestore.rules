@@ -48,11 +48,11 @@ service cloud.firestore {
         && data.keys().hasOnly(['uid', 'favoriteSongIds', 'followedArtistIds', 'history', 'savedTracks', 'preferences', 'updatedAt'])
         && data.uid == userId
         && data.uid == request.auth.uid
-        && (!('favoriteSongIds' in data) || (data.favoriteSongIds is list && data.favoriteSongIds.size() <= 100))
-        && (!('followedArtistIds' in data) || (data.followedArtistIds is list && data.followedArtistIds.size() <= 100))
+        && (!('favoriteSongIds' in data) || (data.favoriteSongIds is list && data.favoriteSongIds.size() <= 100 && (data.favoriteSongIds.size() == 0 || data.favoriteSongIds[0] is string)))
+        && (!('followedArtistIds' in data) || (data.followedArtistIds is list && data.followedArtistIds.size() <= 100 && (data.followedArtistIds.size() == 0 || data.followedArtistIds[0] is string)))
         && (!('history' in data) || (data.history is list && data.history.size() <= 30))
-        && (!('savedTracks' in data) || (data.savedTracks is list && data.savedTracks.size() <= 100))
-        && (!('preferences' in data) || data.preferences is map)
+        && (!('savedTracks' in data) || (data.savedTracks is list && data.savedTracks.size() <= 100 && (data.savedTracks.size() == 0 || data.savedTracks[0] is string)))
+        && (!('preferences' in data) || (data.preferences is map && data.preferences.size() <= 20))
         && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
     }
 
@@ -63,7 +63,8 @@ service cloud.firestore {
         && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 120
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
         && data.songIds is list && data.songIds.size() <= 100
-        && (!('id' in data) || (data.id is string && data.id.size() <= 128))
+        && (data.songIds.size() == 0 || data.songIds[0] is string)
+        && (!('id' in data) || isValidId(data.id))
         && (!('description' in data) || (data.description is string && data.description.size() <= 500))
         && (!('studioId' in data) || (data.studioId is string && data.studioId.size() <= 128))
         && (!('coverImage' in data) || (data.coverImage is string && data.coverImage.size() <= 350000))
@@ -85,11 +86,25 @@ service cloud.firestore {
         && data.artistName is string && data.artistName.size() >= 1 && data.artistName.size() <= 120
         && data.originalKey is string && data.originalKey.size() >= 1 && data.originalKey.size() <= 16
         && data.visibility in ['private', 'studio', 'public']
+        && (!('id' in data) || isValidId(data.id))
+        && (!('artistId' in data) || isValidId(data.artistId))
+        && (!('album' in data) || (data.album is string && data.album.size() <= 120))
+        && (!('genre' in data) || (data.genre is string && data.genre.size() <= 40))
+        && (!('bpm' in data) || (data.bpm is number && data.bpm >= 1 && data.bpm <= 500))
+        && (!('durationSec' in data) || (data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 7200))
+        && (!('coverAccent' in data) || (data.coverAccent is string && data.coverAccent.size() <= 24))
+        && (!('isAuthorial' in data) || data.isAuthorial is bool)
+        && (!('youtubeEmbedAllowed' in data) || data.youtubeEmbedAllowed is bool)
+        && (!('accessCount' in data) || (data.accessCount is number && data.accessCount >= 0))
+        && (!('audioDemoPattern' in data) || (data.audioDemoPattern is list && data.audioDemoPattern.size() <= 16 && (data.audioDemoPattern.size() == 0 || data.audioDemoPattern[0] is string)))
         && (!('sections' in data) || (data.sections is list && data.sections.size() <= 30))
-        && (!('collaborators' in data) || (data.collaborators is list && data.collaborators.size() <= 20))
+        && (!('arrangements' in data) || (data.arrangements is map && data.arrangements.size() <= 10))
+        && (!('collaborators' in data) || (data.collaborators is list && data.collaborators.size() <= 20 && (data.collaborators.size() == 0 || data.collaborators[0] is string)))
+        && (!('sharedStudioId' in data) || (data.sharedStudioId is string && data.sharedStudioId.size() <= 128))
         && (!('description' in data) || (data.description is string && data.description.size() <= 1000))
         && (!('youtubeId' in data) || (data.youtubeId is string && data.youtubeId.size() <= 64))
-        && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40));
+        && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40))
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
     }
 
     function isValidStudio(data) {
@@ -99,12 +114,25 @@ service cloud.firestore {
           'planName', 'maxSessions', 'memberUids', 'memberRoles', 'members', 'invites',
           'sessions', 'notes', 'chat', 'lastInviteId', 'updatedAt'
         ])
-        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
-        && data.memberUids is list && data.memberUids.size() <= 20
-        && (!('memberRoles' in data) || (data.memberRoles is map && data.memberRoles.size() <= 20))
+        && (!('id' in data) || isValidId(data.id))
         && data.ownerId is string && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && (!('description' in data) || (data.description is string && data.description.size() <= 500))
+        && (!('avatarInitials' in data) || (data.avatarInitials is string && data.avatarInitials.size() <= 10))
         && (!('coverImage' in data) || (data.coverImage is string && data.coverImage.size() <= 350000))
-        && (!('lastInviteId' in data) || (data.lastInviteId is string && data.lastInviteId.size() <= 128));
+        && (!('accentColor' in data) || (data.accentColor is string && data.accentColor.size() <= 24))
+        && (!('planName' in data) || (data.planName is string && data.planName.size() <= 40))
+        && (!('maxSessions' in data) || (data.maxSessions is number && data.maxSessions >= 0 && data.maxSessions <= 10))
+        && data.memberUids is list && data.memberUids.size() <= 20
+        && (data.memberUids.size() == 0 || data.memberUids[0] is string)
+        && (!('memberRoles' in data) || (data.memberRoles is map && data.memberRoles.size() <= 20))
+        && (!('members' in data) || (data.members is list && data.members.size() <= 20))
+        && (!('invites' in data) || (data.invites is list && data.invites.size() <= 50))
+        && (!('sessions' in data) || (data.sessions is list && data.sessions.size() <= 10))
+        && (!('notes' in data) || (data.notes is list && data.notes.size() <= 100))
+        && (!('chat' in data) || (data.chat is list && data.chat.size() <= 200))
+        && (!('lastInviteId' in data) || isValidId(data.lastInviteId))
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
     }
 
     function studioRole(studioData) {
@@ -144,7 +172,7 @@ service cloud.firestore {
         && data.token is string && data.token.size() >= 8 && data.token.size() <= 128
         && data.status in ['pending', 'accepted', 'declined', 'cancelled']
         && (!('studioCover' in data) || (data.studioCover is string && data.studioCover.size() <= 350000))
-        && (!('acceptedByUid' in data) || (data.acceptedByUid is string && data.acceptedByUid.size() <= 128))
+        && (!('acceptedByUid' in data) || (data.acceptedByUid is string && isValidId(data.acceptedByUid)))
         && data.createdAt is string && data.createdAt.size() <= 40
         && data.updatedAt is string && data.updatedAt.size() <= 40;
     }
@@ -162,6 +190,10 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/studioInvites/$(incoming().lastInviteId))
         && get(/databases/$(database)/documents/studioInvites/$(incoming().lastInviteId)).data.studioId == studioId
         && get(/databases/$(database)/documents/studioInvites/$(incoming().lastInviteId)).data.status == 'pending'
+        && (
+          (request.auth.token.email is string && get(/databases/$(database)/documents/studioInvites/$(incoming().lastInviteId)).data.recipientEmail == request.auth.token.email.lower())
+          || get(/databases/$(database)/documents/studioInvites/$(incoming().lastInviteId)).data.token.size() >= 32
+        )
         && getAfter(/databases/$(database)/documents/studioInvites/$(incoming().lastInviteId)).data.status == 'accepted'
         && getAfter(/databases/$(database)/documents/studioInvites/$(incoming().lastInviteId)).data.acceptedByUid == request.auth.uid
         && (
@@ -188,22 +220,31 @@ service cloud.firestore {
         && (!('memberRoles' in incoming()) || !(request.auth.uid in incoming().memberRoles));
     }
 
+    // Only the user who just accepted lastInviteId may strip their own single invite entry from studios.invites
     function isResolvingStudioInviteCleanup() {
       return request.auth.uid in existing().memberUids
         && incoming().diff(existing()).affectedKeys().hasOnly(['invites', 'updatedAt'])
         && incoming().ownerId == existing().ownerId
+        && ('lastInviteId' in existing())
+        && existing().lastInviteId is string
+        && isValidId(existing().lastInviteId)
+        && exists(/databases/$(database)/documents/studioInvites/$(existing().lastInviteId))
+        && get(/databases/$(database)/documents/studioInvites/$(existing().lastInviteId)).data.acceptedByUid == request.auth.uid
         && ('invites' in existing()) && existing().invites is list
         && ('invites' in incoming()) && incoming().invites is list
-        && incoming().invites.size() < existing().invites.size();
+        && incoming().invites.size() == existing().invites.size() - 1;
     }
 
     function isValidReport(data) {
       return data.keys().hasAll(['reporterId', 'songId', 'reason', 'details'])
         && data.keys().hasOnly(['id', 'reporterId', 'songId', 'songTitle', 'reason', 'details', 'createdAt'])
+        && (!('id' in data) || isValidId(data.id))
         && data.reporterId == request.auth.uid
-        && data.songId is string && data.songId.size() <= 128
+        && data.songId is string && data.songId.size() >= 1 && data.songId.size() <= 128
+        && (!('songTitle' in data) || (data.songTitle is string && data.songTitle.size() <= 160))
         && data.reason in ['copyright', 'chords_error', 'inappropriate', 'other']
-        && data.details is string && data.details.size() >= 1 && data.details.size() <= 1500;
+        && data.details is string && data.details.size() >= 1 && data.details.size() <= 1500
+        && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40));
     }
 
     // Users: strict owner-only read/write (protects email PII and custom avatar)
@@ -232,12 +273,14 @@ service cloud.firestore {
     match /playlists/{playlistId} {
       allow get: if isValidId(playlistId) && isSignedIn() && (
         existing().ownerId == request.auth.uid
-        || (existing().studioId is string && existing().studioId.size() > 0
+        || (existing().studioId is string && isValidId(existing().studioId)
+            && exists(/databases/$(database)/documents/studios/$(existing().studioId))
             && request.auth.uid in get(/databases/$(database)/documents/studios/$(existing().studioId)).data.memberUids)
       );
       allow list: if isSignedIn() && (
         resource.data.ownerId == request.auth.uid
-        || (resource.data.studioId is string && resource.data.studioId.size() > 0
+        || (resource.data.studioId is string && isValidId(resource.data.studioId)
+            && exists(/databases/$(database)/documents/studios/$(resource.data.studioId))
             && request.auth.uid in get(/databases/$(database)/documents/studios/$(resource.data.studioId)).data.memberUids)
       );
       allow create: if isValidId(playlistId) && isSignedIn()
@@ -256,9 +299,19 @@ service cloud.firestore {
         && isValidPlaylist(incoming())
         && incoming().ownerId == existing().ownerId
         && (
+          !('studioId' in incoming())
+          || incoming().studioId == ''
+          || (('studioId' in existing()) && incoming().studioId == existing().studioId)
+          || (
+            isValidId(incoming().studioId)
+            && exists(/databases/$(database)/documents/studios/$(incoming().studioId))
+            && isStudioEditorOrAdmin(get(/databases/$(database)/documents/studios/$(incoming().studioId)).data)
+          )
+        )
+        && (
           existing().ownerId == request.auth.uid
           || (
-            existing().studioId is string && existing().studioId.size() > 0
+            existing().studioId is string && isValidId(existing().studioId)
             && ('studioId' in incoming()) && incoming().studioId == existing().studioId
             && exists(/databases/$(database)/documents/studios/$(existing().studioId))
             && isStudioEditorOrAdmin(get(/databases/$(database)/documents/studios/$(existing().studioId)).data)
@@ -267,26 +320,61 @@ service cloud.firestore {
       allow delete: if isValidId(playlistId) && isSignedIn() && (
         existing().ownerId == request.auth.uid
         || (
-          existing().studioId is string && existing().studioId.size() > 0
+          existing().studioId is string && isValidId(existing().studioId)
           && exists(/databases/$(database)/documents/studios/$(existing().studioId))
           && isStudioEditorOrAdmin(get(/databases/$(database)/documents/studios/$(existing().studioId)).data)
         )
       );
     }
 
-    // Authorial Songs: public readable by everyone; private/studio readable by author
+    // Authorial Songs: public readable by everyone; studio readable by Studio members; private readable only by author
     match /authorialSongs/{songId} {
       allow get: if isValidId(songId) && (
         existing().visibility == 'public'
         || (isSignedIn() && existing().authorId == request.auth.uid)
+        || (
+          isSignedIn()
+          && existing().visibility == 'studio'
+          && ('sharedStudioId' in existing())
+          && isValidId(existing().sharedStudioId)
+          && exists(/databases/$(database)/documents/studios/$(existing().sharedStudioId))
+          && request.auth.uid in get(/databases/$(database)/documents/studios/$(existing().sharedStudioId)).data.memberUids
+        )
       );
       allow list: if resource.data.visibility == 'public'
-        || (isSignedIn() && resource.data.authorId == request.auth.uid);
-      allow create: if isValidId(songId) && isSignedIn() && isValidAuthorialSong(incoming());
+        || (isSignedIn() && resource.data.authorId == request.auth.uid)
+        || (
+          isSignedIn()
+          && resource.data.visibility == 'studio'
+          && ('sharedStudioId' in resource.data)
+          && isValidId(resource.data.sharedStudioId)
+          && exists(/databases/$(database)/documents/studios/$(resource.data.sharedStudioId))
+          && request.auth.uid in get(/databases/$(database)/documents/studios/$(resource.data.sharedStudioId)).data.memberUids
+        );
+      allow create: if isValidId(songId) && isSignedIn()
+        && isValidAuthorialSong(incoming())
+        && (
+          incoming().visibility != 'studio'
+          || (
+            ('sharedStudioId' in incoming())
+            && isValidId(incoming().sharedStudioId)
+            && exists(/databases/$(database)/documents/studios/$(incoming().sharedStudioId))
+            && isStudioEditorOrAdmin(get(/databases/$(database)/documents/studios/$(incoming().sharedStudioId)).data)
+          )
+        );
       allow update: if isValidId(songId) && isSignedIn()
         && existing().authorId == request.auth.uid
         && isValidAuthorialSong(incoming())
-        && incoming().authorId == existing().authorId;
+        && incoming().authorId == existing().authorId
+        && (
+          incoming().visibility != 'studio'
+          || (
+            ('sharedStudioId' in incoming())
+            && isValidId(incoming().sharedStudioId)
+            && exists(/databases/$(database)/documents/studios/$(incoming().sharedStudioId))
+            && isStudioEditorOrAdmin(get(/databases/$(database)/documents/studios/$(incoming().sharedStudioId)).data)
+          )
+        );
       allow delete: if isValidId(songId) && isSignedIn() && existing().authorId == request.auth.uid;
     }
 
@@ -298,7 +386,8 @@ service cloud.firestore {
         && (resource.data.ownerId == request.auth.uid || request.auth.uid in resource.data.memberUids);
       allow create: if isValidId(studioId) && isSignedIn()
         && incoming().ownerId == request.auth.uid
-        && isValidStudio(incoming());
+        && isValidStudio(incoming())
+        && request.auth.uid in incoming().memberUids;
       allow update: if isValidId(studioId) && isSignedIn()
         && isValidStudio(incoming())
         && incoming().ownerId == existing().ownerId
@@ -321,13 +410,21 @@ service cloud.firestore {
       allow delete: if isValidId(studioId) && isSignedIn() && existing().ownerId == request.auth.uid;
     }
 
-    // Studio Invites: targeted in-app inbox + shareable token link lookup; creation/cancellation restricted to Studio Admins
+    // Studio Invites: targeted inbox + unguessable shareable token link lookup; mutual batch atomicity on accept
     match /studioInvites/{inviteId} {
       allow get: if isValidId(inviteId) && isSignedIn() && (
         existing().inviterUid == request.auth.uid
         || (request.auth.token.email is string && existing().recipientEmail == request.auth.token.email.lower())
-        || existing().status == 'pending'
         || existing().acceptedByUid == request.auth.uid
+        || (
+          existing().status == 'pending'
+          && existing().token.size() >= 32
+        )
+        || (
+          isValidId(existing().studioId)
+          && exists(/databases/$(database)/documents/studios/$(existing().studioId))
+          && request.auth.uid in get(/databases/$(database)/documents/studios/$(existing().studioId)).data.memberUids
+        )
       );
       allow list: if isSignedIn() && (
         resource.data.inviterUid == request.auth.uid
@@ -342,6 +439,7 @@ service cloud.firestore {
         && isValidStudioInvite(incoming(), inviteId)
         && incoming().inviterUid == request.auth.uid
         && incoming().status == 'pending'
+        && incoming().token.size() >= 32
         && exists(/databases/$(database)/documents/studios/$(incoming().studioId))
         && isStudioAdmin(get(/databases/$(database)/documents/studios/$(incoming().studioId)).data);
       allow update: if isValidId(inviteId) && isSignedIn()
@@ -364,8 +462,19 @@ service cloud.firestore {
           )
           || (
             existing().status == 'pending'
-            && incoming().status in ['accepted', 'declined']
-            && (incoming().status == 'declined' || incoming().acceptedByUid == request.auth.uid)
+            && incoming().status == 'accepted'
+            && incoming().acceptedByUid == request.auth.uid
+            && (
+              (request.auth.token.email is string && existing().recipientEmail == request.auth.token.email.lower())
+              || existing().token.size() >= 32
+            )
+            && request.auth.uid in getAfter(/databases/$(database)/documents/studios/$(existing().studioId)).data.memberUids
+          )
+          || (
+            existing().status == 'pending'
+            && incoming().status == 'declined'
+            && request.auth.token.email is string
+            && existing().recipientEmail == request.auth.token.email.lower()
           )
         );
       allow delete: if isValidId(inviteId) && isSignedIn() && (

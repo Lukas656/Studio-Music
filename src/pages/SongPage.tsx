@@ -736,7 +736,7 @@ export const SongPage: React.FC<{
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
 
-                    {(song.youtubeId || song.previewUrl) && (
+                    {song.youtubeId && (
                       <span className="text-[11px] font-medium text-violet-500">
                         Música completa disponível no Player Integrado
                       </span>

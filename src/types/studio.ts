@@ -284,5 +284,5 @@ export interface PlayerState {
   repeat: 'off' | 'all' | 'one';
   activeInstrument: InstrumentType;
   transposeSteps: number;
-  playbackMode?: 'youtube' | 'preview' | 'synth';
+  playbackMode?: 'youtube' | 'synth';
 }
