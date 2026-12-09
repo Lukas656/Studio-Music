@@ -192,7 +192,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
   );
 
   return (
-    <div className="min-h-screen flex bg-[#F7F7FA] dark:bg-[#0B0A10] text-[#111018] dark:text-[#F4F3F8]">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip flex bg-[#F7F7FA] dark:bg-[#0B0A10] text-[#111018] dark:text-[#F4F3F8]">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:block w-60 shrink-0 border-r border-zinc-200 dark:border-[#1E1A2B] bg-white dark:bg-[#110F19] fixed inset-y-0 left-0 pb-20 z-20">
         {SidebarContent}
@@ -220,32 +220,32 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 lg:pl-60 flex flex-col min-h-screen pb-24 min-w-0">
+      <div className="flex-1 lg:pl-60 flex flex-col min-h-screen pb-24 min-w-0 max-w-full">
         {/* Top Bar */}
-        <header className="sticky top-0 z-20 h-16 border-b border-zinc-200 dark:border-[#1E1A2B] bg-[#F7F7FA]/90 dark:bg-[#0B0A10]/90 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 flex-1 max-w-xl">
+        <header className="sticky top-0 z-20 h-16 border-b border-zinc-200 dark:border-[#1E1A2B] bg-[#F7F7FA]/90 dark:bg-[#0B0A10]/90 backdrop-blur-md px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-3 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0 max-w-xl">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 rounded-xl border border-zinc-200 dark:border-[#2A2438] text-zinc-700 dark:text-zinc-200 cursor-pointer"
+              className="lg:hidden p-2 rounded-xl border border-zinc-200 dark:border-[#2A2438] text-zinc-700 dark:text-zinc-200 shrink-0 cursor-pointer"
               aria-label="Menu"
             >
               <Menu className="w-5 h-5" />
             </button>
 
-            <form onSubmit={handleSearchSubmit} className="relative flex-1">
-              <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <form onSubmit={handleSearchSubmit} className="relative flex-1 min-w-0">
+              <Search className="w-4 h-4 text-zinc-400 absolute left-3 sm:left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="search"
                 value={searchText}
                 onChange={(e) => setSearchText(e.target.value)}
                 placeholder={t.nav.searchPlaceholder}
-                className="w-full pl-10 pr-4 py-2 rounded-xl border border-zinc-200 dark:border-[#262038] bg-white dark:bg-[#15121F] text-sm placeholder:text-zinc-400 focus:outline-none focus:border-violet-500"
+                className="w-full pl-9 sm:pl-10 pr-3 sm:pr-4 py-2 rounded-xl border border-zinc-200 dark:border-[#262038] bg-white dark:bg-[#15121F] text-sm placeholder:text-zinc-400 focus:outline-none focus:border-violet-500"
               />
             </form>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             {/* Notifications */}
             <div className="relative">
               <button
@@ -325,16 +325,19 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
               <button
                 type="button"
                 onClick={() => setAuthModalOpen(true)}
-                className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold transition-colors cursor-pointer"
+                className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold shrink-0 cursor-pointer"
               >
                 <LogIn className="w-3.5 h-3.5" />
-                <span>{t.nav.visitorMode} · {t.nav.signIn}</span>
+                <span>
+                  <span className="hidden sm:inline">{t.nav.visitorMode} · </span>
+                  {t.nav.signIn}
+                </span>
               </button>
             )}
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        <main className="flex-1 w-full max-w-[1380px] mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-6 min-w-0 overflow-x-clip">
           {children}
         </main>
       </div>

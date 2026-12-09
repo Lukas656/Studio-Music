@@ -227,11 +227,11 @@ export const HomePage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => navigate({ page: 'song', songId: song.id })}
-                        className="text-sm font-display font-semibold text-zinc-900 dark:text-white hover:text-violet-600 dark:hover:text-violet-400 truncate block text-left cursor-pointer"
+                        className="w-full text-sm font-display font-semibold text-zinc-900 dark:text-white hover:text-violet-600 dark:hover:text-violet-400 text-left break-words line-clamp-2 leading-snug cursor-pointer"
                       >
                         {song.title}
                       </button>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
                         {song.artistName} · {song.genre} ·{' '}
                         <span className="font-mono-chord">{song.originalKey}</span>
                       </p>
@@ -296,19 +296,19 @@ export const HomePage: React.FC = () => {
                       className="w-12 h-12 shrink-0"
                     />
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-start justify-between gap-2 min-w-0">
                         <button
                           type="button"
                           onClick={() => navigate({ page: 'song', songId: song.id })}
-                          className="text-sm font-semibold text-zinc-900 dark:text-white hover:text-violet-500 truncate text-left cursor-pointer"
+                          className="flex-1 min-w-0 text-sm font-semibold text-zinc-900 dark:text-white hover:text-violet-500 text-left break-words line-clamp-2 leading-snug cursor-pointer"
                         >
                           {song.title}
                         </button>
-                        <span className="text-[11px] font-mono-chord text-zinc-500 dark:text-zinc-400 shrink-0">
+                        <span className="text-[11px] font-mono-chord text-zinc-500 dark:text-zinc-400 shrink-0 pt-0.5">
                           {formatDuration(entry.progressSec)} / {formatDuration(entry.durationSec)}
                         </span>
                       </div>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
                         {song.artistName} · {entry.formatLabel} · {t.home.progressLabel} {pct}%
                       </p>
                       <div className="mt-2 h-1.5 w-full rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">

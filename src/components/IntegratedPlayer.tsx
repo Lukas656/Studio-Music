@@ -151,9 +151,9 @@ export const IntegratedPlayer: React.FC = () => {
       )}
 
       {/* Persistent Bottom Integrated Player Bar */}
-      <footer className="fixed bottom-0 inset-x-0 z-30 h-20 border-t border-zinc-200 dark:border-[#252035] bg-white/95 dark:bg-[#100E17]/95 backdrop-blur-md px-3 sm:px-6 flex items-center justify-between gap-3">
+      <footer className="fixed bottom-0 inset-x-0 z-30 h-20 border-t border-zinc-200 dark:border-[#252035] bg-white/95 dark:bg-[#100E17]/95 backdrop-blur-md px-2.5 sm:px-6 flex items-center justify-between gap-2 sm:gap-3">
         {/* Track Info */}
-        <div className="flex items-center gap-3 min-w-0 w-1/3 sm:w-72">
+        <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0 sm:flex-none sm:w-64 lg:w-72">
           {currentSong ? (
             <>
               <button
@@ -172,10 +172,10 @@ export const IntegratedPlayer: React.FC = () => {
                   src={currentSong.coverImage}
                   alt={currentSong.title}
                   accentColor={currentSong.coverAccent}
-                  className="w-11 h-11 sm:w-12 sm:h-12"
+                  className="w-10 h-10 sm:w-12 sm:h-12"
                 />
               </button>
-              <div className="min-w-0">
+              <div className="flex-1 min-w-0">
                 <button
                   type="button"
                   onClick={() =>
@@ -185,7 +185,7 @@ export const IntegratedPlayer: React.FC = () => {
                       instrument: player.activeInstrument,
                     })
                   }
-                  className="text-sm font-display font-semibold text-zinc-900 dark:text-white hover:text-violet-600 dark:hover:text-violet-400 truncate block text-left cursor-pointer"
+                  className="w-full text-xs sm:text-sm font-display font-semibold text-zinc-900 dark:text-white hover:text-violet-600 dark:hover:text-violet-400 truncate block text-left cursor-pointer"
                 >
                   {currentSong.title}
                 </button>
@@ -216,7 +216,7 @@ export const IntegratedPlayer: React.FC = () => {
         </div>
 
         {/* Center Controls + Scrub */}
-        <div className="flex-1 max-w-xl flex flex-col items-center justify-center gap-1">
+        <div className="flex-1 min-w-0 max-w-xl flex flex-col items-center justify-center gap-1">
           <div className="flex items-center gap-2 sm:gap-4">
             <button
               type="button"
@@ -309,7 +309,7 @@ export const IntegratedPlayer: React.FC = () => {
         </div>
 
         {/* Right Volume, Open Song & Queue */}
-        <div className="flex items-center justify-end gap-2 sm:w-64">
+        <div className="flex items-center justify-end gap-1 sm:gap-2 shrink-0 sm:w-64">
           {currentSong && (
             <button
               type="button"

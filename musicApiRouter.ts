@@ -170,10 +170,72 @@ function mapGenreToCategory(raw?: string): string {
   return raw;
 }
 
+function stripLrcTimestamps(syncedLyrics: string): string {
+  return syncedLyrics
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]/g, '').trim())
+    .filter(Boolean)
+    .join('\n');
+}
+
+function cleanTrackTitle(rawTitle: string): string {
+  return rawTitle
+    .replace(/\s*[\(\[](?:Ao Vivo|Live|Remastered|Acoustic|Acústico|Deluxe|Version|Versão|Pot-Pourri|feat\.?|ft\.?)[^)\]]*[\)\]]/gi, '')
+    .replace(/\s*[-–—]\s*(?:Ao Vivo|Live|Acoustic|Acústico|Remastered|Radio Edit).*$/gi, '')
+    .replace(/\s+(?:feat\.?|ft\.?)\s+.*$/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function pickBestLrcLyrics(
+  items: Array<{
+    plainLyrics?: string;
+    syncedLyrics?: string;
+    trackName?: string;
+    artistName?: string;
+  }> | null,
+  targetArtist: string
+): string {
+  if (!items || items.length === 0) return '';
+  const artistLow = targetArtist.toLowerCase().trim();
+  const scored = items
+    .map((item) => {
+      const text =
+        item.plainLyrics?.trim() ||
+        (item.syncedLyrics ? stripLrcTimestamps(item.syncedLyrics) : '');
+      if (!text) return null;
+      const itemArtist = (item.artistName || '').toLowerCase();
+      let score = item.plainLyrics?.trim() ? 2 : 1;
+      if (artistLow && (itemArtist.includes(artistLow) || artistLow.includes(itemArtist))) {
+        score += 10;
+      }
+      return { text, score };
+    })
+    .filter((x): x is { text: string; score: number } => Boolean(x))
+    .sort((a, b) => b.score - a.score);
+
+  return scored[0]?.text || '';
+}
+
 function parsePlainLyricsToSections(plainLyrics: string) {
   const clean = plainLyrics.replace(/\r\n/g, '\n').trim();
   if (!clean) return [];
-  const blocks = clean.split(/\n{2,}/).filter((b) => b.trim().length > 0);
+  let blocks = clean.split(/\n{2,}/).filter((b) => b.trim().length > 0);
+
+  // If the whole song came back as one giant single block, split into clean 4-line stanzas
+  if (blocks.length === 1) {
+    const singleLines = blocks[0]
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (singleLines.length > 8) {
+      blocks = [];
+      for (let i = 0; i < singleLines.length; i += 4) {
+        blocks.push(singleLines.slice(i, i + 4).join('\n'));
+      }
+    }
+  }
 
   return blocks.map((block, idx) => {
     const rawLines = block
@@ -423,10 +485,10 @@ export function createMusicApiRouter() {
 
     const [topRes, albumsRes, mbRes] = await Promise.all([
       fetchJson<{ data?: Array<Record<string, unknown>> }>(
-        `https://api.deezer.com/artist/${dzId}/top?limit=20`
+        `https://api.deezer.com/artist/${dzId}/top?limit=40`
       ),
       fetchJson<{ data?: Array<Record<string, unknown>> }>(
-        `https://api.deezer.com/artist/${dzId}/albums?limit=12`
+        `https://api.deezer.com/artist/${dzId}/albums?limit=16`
       ),
       fetchJson<{ artists?: Array<Record<string, unknown>> }>(
         `https://musicbrainz.org/ws/2/artist/?query=artist:${encodeURIComponent(
@@ -543,58 +605,94 @@ export function createMusicApiRouter() {
     });
   });
 
-  // 5. Complete Real Song Details: Deezer Track + Real Lyrics (LRCLIB) + Verified Real YouTube Video
+  // 5. Complete Real Song Details: Deezer Track + Real Lyrics (LRCLIB + lyrics.ovh) + Verified Real YouTube Video
   router.get('/music/song-details', async (req: Request, res: Response) => {
     const title = String(req.query.title || '').trim();
     const artist = String(req.query.artist || '').trim();
     const deezerId = String(req.query.deezerId || '').trim();
 
-    const cleanTitle = title
-      .replace(/\s*\((Ao Vivo|Live|Remastered|Acoustic|Acústico)[^)]*\)/gi, '')
-      .trim();
+    const cleanTitle = cleanTrackTitle(title);
+    const medleyFirstPart = cleanTitle.includes('/')
+      ? cleanTitle.split('/')[0].trim()
+      : '';
 
-    const [dzTrack, lrcDirect, lrcSearch, ytResult] = await Promise.all([
-      /^\d+$/.test(deezerId)
-        ? fetchJson<Record<string, unknown>>(`https://api.deezer.com/track/${deezerId}`)
-        : Promise.resolve(null),
-      title && artist
-        ? fetchJson<{
-            plainLyrics?: string;
-            syncedLyrics?: string;
-            albumName?: string;
-            duration?: number;
-          }>(
-            `https://lrclib.net/api/get?artist_name=${encodeURIComponent(
-              artist
-            )}&track_name=${encodeURIComponent(cleanTitle || title)}`
-          )
-        : Promise.resolve(null),
-      title
-        ? fetchJson<
-            Array<{
+    const [dzTrackDirect, dzTrackFallbackSearch, lrcDirect, lrcSearch, lyricsOvh, ytResult] =
+      await Promise.all([
+        /^\d+$/.test(deezerId)
+          ? fetchJson<Record<string, unknown>>(`https://api.deezer.com/track/${deezerId}`)
+          : Promise.resolve(null),
+        !/^\d+$/.test(deezerId) && title && artist
+          ? fetchJson<{ data?: Array<Record<string, unknown>> }>(
+              `https://api.deezer.com/search/track?q=${encodeURIComponent(
+                `${artist} ${cleanTitle || title}`
+              )}&limit=1`
+            )
+          : Promise.resolve(null),
+        title && artist
+          ? fetchJson<{
               plainLyrics?: string;
               syncedLyrics?: string;
-              trackName?: string;
-              artistName?: string;
-            }>
-          >(
-            `https://lrclib.net/api/search?q=${encodeURIComponent(
-              `${cleanTitle || title} ${artist}`
-            )}`
-          )
-        : Promise.resolve(null),
-      title
-        ? findVerifiedYoutubeVideo(
-            `${artist} ${cleanTitle || title} oficial`,
-            `${artist} ${cleanTitle || title} audio`
-          )
-        : Promise.resolve(null),
-    ]);
+            }>(
+              `https://lrclib.net/api/get?artist_name=${encodeURIComponent(
+                artist
+              )}&track_name=${encodeURIComponent(cleanTitle || title)}`
+            )
+          : Promise.resolve(null),
+        title
+          ? fetchJson<
+              Array<{
+                plainLyrics?: string;
+                syncedLyrics?: string;
+                trackName?: string;
+                artistName?: string;
+              }>
+            >(
+              `https://lrclib.net/api/search?q=${encodeURIComponent(
+                `${cleanTitle || title} ${artist}`
+              )}`
+            )
+          : Promise.resolve(null),
+        title && artist
+          ? fetchJson<{ lyrics?: string }>(
+              `https://api.lyrics.ovh/v1/${encodeURIComponent(artist)}/${encodeURIComponent(
+                cleanTitle || title
+              )}`,
+              4500
+            )
+          : Promise.resolve(null),
+        title
+          ? findVerifiedYoutubeVideo(
+              `${artist} ${cleanTitle || title} oficial`,
+              `${artist} ${cleanTitle || title} audio`
+            )
+          : Promise.resolve(null),
+      ]);
 
-    const plainLyrics =
-      lrcDirect?.plainLyrics ||
-      lrcSearch?.find((item) => item.plainLyrics)?.plainLyrics ||
+    const dzTrack = dzTrackDirect || dzTrackFallbackSearch?.data?.[0] || null;
+
+    let plainLyrics =
+      lrcDirect?.plainLyrics?.trim() ||
+      (lrcDirect?.syncedLyrics ? stripLrcTimestamps(lrcDirect.syncedLyrics) : '') ||
+      pickBestLrcLyrics(lrcSearch, artist) ||
+      lyricsOvh?.lyrics?.trim() ||
       '';
+
+    // Retry for medleys (e.g. "Tributo a Iehovah / Santo, Santo, Santo") using first song name
+    if (!plainLyrics && medleyFirstPart && medleyFirstPart.length >= 3) {
+      const medleyRes = await fetchJson<
+        Array<{
+          plainLyrics?: string;
+          syncedLyrics?: string;
+          trackName?: string;
+          artistName?: string;
+        }>
+      >(
+        `https://lrclib.net/api/search?q=${encodeURIComponent(
+          `${medleyFirstPart} ${artist}`
+        )}`
+      );
+      plainLyrics = pickBestLrcLyrics(medleyRes, artist);
+    }
 
     const sections = parsePlainLyricsToSections(plainLyrics);
 

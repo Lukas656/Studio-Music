@@ -21,6 +21,7 @@ import {
   Youtube,
 } from 'lucide-react';
 import { useStudio } from '../context/StudioContext';
+import { buildCompleteArrangements } from '../services/musicApi';
 import { InstrumentType } from '../types/studio';
 import { extractUniqueChords, transposeChord, transposeChordLine } from '../utils/chords';
 import { audioEngine } from '../utils/audioEngine';
@@ -150,22 +151,41 @@ export const SongPage: React.FC<{
     return extractUniqueChords(allLines, effectiveSemitones);
   }, [song, effectiveSemitones]);
 
+  const resolvedArrangements = useMemo(() => {
+    if (!song) return {};
+    return buildCompleteArrangements({
+      title: song.title,
+      key: song.originalKey,
+      bpm: song.bpm,
+      lyricsFound: song.sections.length > 2,
+      existingArrangements: song.arrangements,
+    });
+  }, [song]);
+
   // Collect best available melody/staff notes for this instrument or fall back to song's main vocal/keyboard/violin melody so users can inspect complete song notes
   const melodyStaffData = useMemo(() => {
     if (!song) return null;
-    const currentArr = song.arrangements[instrument];
+    const currentArr = resolvedArrangements[instrument];
     if (currentArr?.staffNotes && currentArr.staffNotes.length > 0) {
       return { title: currentArr.staffTitle || t.song.sheetTitle, notes: currentArr.staffNotes };
     }
-    const fallbackOrder: InstrumentType[] = ['voz', 'violino', 'teclado', 'violao'];
+    const fallbackOrder: InstrumentType[] = [
+      'voz',
+      'violino',
+      'teclado',
+      'violao',
+      'guitarra',
+      'baixo',
+      'cavaquinho',
+    ];
     for (const key of fallbackOrder) {
-      const candidate = song.arrangements[key];
+      const candidate = resolvedArrangements[key];
       if (candidate?.staffNotes && candidate.staffNotes.length > 0) {
         return { title: candidate.staffTitle || t.song.sheetTitle, notes: candidate.staffNotes };
       }
     }
     return null;
-  }, [song, instrument, t.song.sheetTitle]);
+  }, [song, resolvedArrangements, instrument, t.song.sheetTitle]);
 
   if (!song) {
     return (
@@ -175,7 +195,7 @@ export const SongPage: React.FC<{
     );
   }
 
-  const arrangement = song.arrangements[instrument];
+  const arrangement = resolvedArrangements[instrument];
   const isFav = favoriteSongIds.includes(song.id);
   const displayedKey = transposeChord(song.originalKey, effectiveSemitones);
   const embedBlocked = song.youtubeEmbedAllowed === false;
@@ -221,16 +241,16 @@ export const SongPage: React.FC<{
           </div>
         </div>
 
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-center gap-4 min-w-0">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 min-w-0">
+          <div className="flex items-start sm:items-center gap-3.5 sm:gap-4 flex-1 min-w-0">
             <SafeArtwork
               src={song.coverImage}
               alt={song.title}
               accentColor={song.coverAccent}
               className="w-16 h-16 sm:w-20 sm:h-20 shrink-0"
             />
-            <div className="min-w-0">
-              <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-zinc-900 dark:text-white truncate">
+            <div className="flex-1 min-w-0">
+              <h1 className="font-display font-extrabold text-xl sm:text-3xl text-zinc-900 dark:text-white break-words leading-tight">
                 {song.title}
               </h1>
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-zinc-500 dark:text-zinc-400 mt-1">
@@ -318,7 +338,7 @@ export const SongPage: React.FC<{
         {/* Instrument Selector Tabs (Includes Voz / Cantor for lyrics-only & vocal notes!) */}
         <div className="pt-3 border-t border-zinc-100 dark:border-white/5 flex flex-wrap gap-2">
           {INSTRUMENTS.map((inst) => {
-            const hasArr = Boolean(song.arrangements[inst]) || inst === 'voz';
+            const hasArr = Boolean(resolvedArrangements[inst]) || inst === 'voz';
             return (
               <button
                 key={inst}
@@ -487,7 +507,7 @@ export const SongPage: React.FC<{
       {/* Main Song Workspace Grid */}
       <div className={`grid grid-cols-1 ${readingMode ? '' : 'xl:grid-cols-12'} gap-6 items-start`}>
         {/* Left / Main Sheet */}
-        <div className={`${readingMode ? 'max-w-4xl mx-auto w-full' : 'xl:col-span-8'} space-y-6`}>
+        <div className={`${readingMode ? 'max-w-4xl mx-auto w-full' : 'xl:col-span-8'} min-w-0 space-y-6`}>
           {/* Vocal Guide Banner when Voz / Cantor is selected */}
           {isSingerMode && (
             <section className="rounded-2xl border border-violet-500/35 bg-violet-500/10 p-4 sm:p-5 space-y-1.5">
@@ -623,7 +643,7 @@ export const SongPage: React.FC<{
 
         {/* Right Sticky Panel: Public YouTube Embed (Always accessible to Visitors!) */}
         {!readingMode && (
-          <aside className="xl:col-span-4 space-y-4 xl:sticky xl:top-22">
+          <aside className="xl:col-span-4 min-w-0 space-y-4 xl:sticky xl:top-22">
             <section className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-4 sm:p-5 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">

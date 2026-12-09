@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Globe, Lock, Plus, Save, Trash2, Users } from 'lucide-react';
 import { useStudio } from '../context/StudioContext';
+import { buildCompleteArrangements } from '../services/musicApi';
 import { GenreType, SongSection, VisibilityType } from '../types/studio';
 
 const GENRES: GenreType[] = ['Gospel', 'Rock', 'Pop', 'Reggae', 'MPB', 'Outro'];
@@ -129,19 +130,14 @@ export const CreateSongPage: React.FC<{ editSongId?: string }> = ({ editSongId }
         youtubeEmbedAllowed: true,
         audioDemoPattern: [originalKey.trim() || 'G', 'D', 'Em', 'C'],
         sections,
-        arrangements: {
-          voz: { instrument: 'voz', availableFormats: ['letra'] },
-          violao: { instrument: 'violao', availableFormats: ['cifra', 'letra'] },
-          ...(guitarTab.trim()
-            ? {
-                guitarra: {
-                  instrument: 'guitarra',
-                  availableFormats: ['cifra', 'tablatura'],
-                  tablature: guitarTab.trim(),
-                },
-              }
-            : {}),
-        },
+        arrangements: buildCompleteArrangements({
+          title: title.trim() || 'Nova Composição',
+          key: originalKey.trim() || 'G',
+          bpm: Number(bpm) || 80,
+          lyricsFound: true,
+          existingArrangements: existing?.arrangements,
+          existingGuitarTab: guitarTab,
+        }),
       },
       existing?.id
     );

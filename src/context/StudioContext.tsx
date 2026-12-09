@@ -42,7 +42,14 @@ import { TRANSLATIONS, TranslationDictionary } from '../i18n/translations';
 import { audioEngine } from '../utils/audioEngine';
 import { transposeChord } from '../utils/chords';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
-import { apiSongToSong, fetchCharts, fetchRealSongDetails } from '../services/musicApi';
+import {
+  apiSongToSong,
+  applyHarmonicChordsToSections,
+  buildCompleteArrangements,
+  fetchCharts,
+  fetchRealSongDetails,
+  getTemplateForKey,
+} from '../services/musicApi';
 import { youtubePlayer } from '../utils/youtubePlayer';
 
 const STORAGE_KEY = 'studio_app_state_v4';
@@ -651,10 +658,32 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           details
         );
 
-        // Preserve richer curated chords/tabs if this is one of our initial real curated songs and LRCLIB didn't return fuller lines
+        const existingLineCount = existing.sections.reduce((sum, sec) => sum + sec.lines.length, 0);
+        const fetchedLineCount = details.sections.reduce((sum, sec) => sum + sec.lines.length, 0);
+        const hasRealFetchedLyrics = details.lyricsFound && details.sections.length > 0;
+
+        const targetKey = existing.originalKey || merged.originalKey;
+        const tpl = getTemplateForKey(targetKey, existing.title);
+
+        const resolvedSections = hasRealFetchedLyrics
+          ? !existing.id.startsWith('song-') || fetchedLineCount > existingLineCount + 2 || existing.sections.length < 4
+            ? applyHarmonicChordsToSections(details.sections, tpl)
+            : existing.sections
+          : existing.sections;
+
+        const resolvedBpm = details.bpm || existing.bpm;
+        const resolvedArrangements = buildCompleteArrangements({
+          title: existing.title,
+          key: targetKey,
+          bpm: resolvedBpm,
+          lyricsFound: hasRealFetchedLyrics || resolvedSections.length > 2,
+          existingArrangements: existing.arrangements,
+        });
+
         const finalSong: Song = {
           ...existing,
-          bpm: details.bpm || existing.bpm,
+          originalKey: targetKey,
+          bpm: resolvedBpm,
           durationSec: details.durationSec || existing.durationSec,
           previewUrl: details.previewUrl || existing.previewUrl,
           coverImage: details.coverImage || existing.coverImage,
@@ -662,14 +691,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           youtubeId: details.youtube?.videoId || existing.youtubeId,
           youtubeEmbedAllowed: details.youtube ? details.youtube.embedAllowed : existing.youtubeEmbedAllowed,
           youtubeFallbackIds: details.youtube?.fallbackIds || existing.youtubeFallbackIds,
-          sections:
-            existing.sections.length >= 4 && existing.id.startsWith('song-')
-              ? existing.sections
-              : merged.sections,
-          arrangements:
-            Object.keys(existing.arrangements).length >= 3 && existing.id.startsWith('song-')
-              ? existing.arrangements
-              : merged.arrangements,
+          sections: resolvedSections,
+          arrangements: resolvedArrangements,
         };
 
         enrichedSongsRef.current.add(songId);

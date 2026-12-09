@@ -373,16 +373,16 @@ export const ExplorePage: React.FC<{
                   {albumTracks.map((track, idx) => (
                     <div
                       key={track.id}
-                      className="py-2.5 flex items-center justify-between gap-3"
+                      className="py-2.5 flex items-center justify-between gap-3 min-w-0"
                     >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span className="w-5 text-xs font-mono-chord text-zinc-400 text-center">
+                      <div className="flex items-center gap-3 flex-1 min-w-0">
+                        <span className="w-5 text-xs font-mono-chord text-zinc-400 text-center shrink-0">
                           {idx + 1}
                         </span>
                         <button
                           type="button"
                           onClick={() => navigate({ page: 'song', songId: track.id })}
-                          className="text-sm font-semibold text-zinc-900 dark:text-white hover:text-violet-500 truncate text-left cursor-pointer"
+                          className="w-full text-sm font-semibold text-zinc-900 dark:text-white hover:text-violet-500 text-left break-words line-clamp-2 leading-snug cursor-pointer"
                         >
                           {track.title}
                         </button>
@@ -432,9 +432,9 @@ export const ExplorePage: React.FC<{
               return (
                 <div
                   key={song.id}
-                  className="p-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="p-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0"
                 >
-                  <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="flex items-center gap-3.5 flex-1 min-w-0">
                     <button
                       type="button"
                       onClick={() => navigate({ page: 'song', songId: song.id })}
@@ -447,15 +447,15 @@ export const ExplorePage: React.FC<{
                         className="w-12 h-12"
                       />
                     </button>
-                    <div className="min-w-0">
+                    <div className="flex-1 min-w-0">
                       <button
                         type="button"
                         onClick={() => navigate({ page: 'song', songId: song.id })}
-                        className="font-display font-semibold text-sm sm:text-base text-zinc-900 dark:text-white hover:text-violet-600 dark:hover:text-violet-400 truncate block text-left cursor-pointer"
+                        className="w-full font-display font-semibold text-sm sm:text-base text-zinc-900 dark:text-white hover:text-violet-600 dark:hover:text-violet-400 text-left break-words line-clamp-2 leading-snug cursor-pointer"
                       >
                         {song.title}
                       </button>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
                         {song.artistName} · {song.album} ·{' '}
                         <span className="font-mono-chord">{song.originalKey}</span> · {song.bpm} BPM
                         {song.isAuthorial ? ` · ${t.visibility[song.visibility || 'public']}` : ''}

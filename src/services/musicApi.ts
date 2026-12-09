@@ -1,4 +1,12 @@
-import { Artist, GenreType, Song, SongSection, StaffNote } from '../types/studio';
+import {
+  Artist,
+  GenreType,
+  InstrumentArrangement,
+  InstrumentType,
+  Song,
+  SongSection,
+  StaffNote,
+} from '../types/studio';
 
 export interface ApiArtistResult {
   id: string;
@@ -65,88 +73,335 @@ export interface SongDetailsResponse {
   } | null;
 }
 
-const KEY_PROGRESSIONS: Array<{
+interface HarmonicTemplate {
   key: string;
-  chords: string[];
+  verseChords: string[];
+  chorusChords: string[];
+  bridgeChords: string[];
   notes: StaffNote[];
-}> = [
+  guitarTab: string;
+  bassTab: string;
+}
+
+const KEY_PROGRESSIONS: HarmonicTemplate[] = [
   {
     key: 'G',
-    chords: ['G', 'D/F#', 'Em7', 'C9'],
+    verseChords: ['G', 'D/F#', 'Em7', 'C9'],
+    chorusChords: ['C9', 'D', 'Em7', 'G/B'],
+    bridgeChords: ['Am7', 'G/B', 'C9', 'D'],
     notes: [
-      { pitch: 'G4', duration: 'q' },
-      { pitch: 'A4', duration: 'q' },
-      { pitch: 'B4', duration: 'h' },
-      { pitch: 'D5', duration: 'q' },
-      { pitch: 'C5', duration: 'q' },
-      { pitch: 'B4', duration: 'h' },
-      { pitch: 'A4', duration: 'q' },
-      { pitch: 'G4', duration: 'w' },
+      { pitch: 'G4', duration: 'q', lyric: '1' },
+      { pitch: 'A4', duration: 'q', lyric: '2' },
+      { pitch: 'B4', duration: 'h', lyric: '3' },
+      { pitch: 'D5', duration: 'q', lyric: '5' },
+      { pitch: 'C5', duration: 'q', lyric: '4' },
+      { pitch: 'B4', duration: 'h', lyric: '3' },
+      { pitch: 'A4', duration: 'q', lyric: '2' },
+      { pitch: 'B4', duration: 'q', lyric: '3' },
+      { pitch: 'D5', duration: 'h', lyric: '5' },
+      { pitch: 'E5', duration: 'q', lyric: '6' },
+      { pitch: 'D5', duration: 'q', lyric: '5' },
+      { pitch: 'G4', duration: 'w', lyric: '1' },
     ],
+    guitarTab: `Arpejo Base em G (Clean / Dedilhado)\ne|------3----------2----------3----------3------|\nB|----3---3------3---3------3---3------3---3----|\nG|--0----------2----------0----------0----------|\nD|-----------------------------------2----------|\nA|------------------------2----------3----------|\nE|--3----------2--------------------------------|`,
+    bassTab: `Tônicas e Passagens em G\nG|---------------------------------------------|\nD|---------------------------------------------|\nA|-------------------2--3--5---3--3--2--0------|\nE|--3---3---2---2------------------------------|`,
   },
   {
     key: 'C',
-    chords: ['C', 'G/B', 'Am7', 'F7M'],
+    verseChords: ['C', 'G/B', 'Am7', 'F7M'],
+    chorusChords: ['F7M', 'G', 'Am7', 'C/E'],
+    bridgeChords: ['Dm7', 'F7M', 'C', 'G'],
     notes: [
-      { pitch: 'C5', duration: 'q' },
-      { pitch: 'B4', duration: 'q' },
-      { pitch: 'A4', duration: 'h' },
-      { pitch: 'G4', duration: 'q' },
-      { pitch: 'F4', duration: 'q' },
-      { pitch: 'E4', duration: 'h' },
-      { pitch: 'D4', duration: 'q' },
-      { pitch: 'C4', duration: 'w' },
+      { pitch: 'C4', duration: 'q', lyric: '1' },
+      { pitch: 'D4', duration: 'q', lyric: '2' },
+      { pitch: 'E4', duration: 'h', lyric: '3' },
+      { pitch: 'G4', duration: 'q', lyric: '5' },
+      { pitch: 'A4', duration: 'q', lyric: '6' },
+      { pitch: 'G4', duration: 'h', lyric: '5' },
+      { pitch: 'F4', duration: 'q', lyric: '4' },
+      { pitch: 'E4', duration: 'q', lyric: '3' },
+      { pitch: 'D4', duration: 'h', lyric: '2' },
+      { pitch: 'G4', duration: 'q', lyric: '5' },
+      { pitch: 'B4', duration: 'q', lyric: '7' },
+      { pitch: 'C5', duration: 'w', lyric: '8' },
     ],
+    guitarTab: `Arpejo Base em C (Clean / Dedilhado)\ne|------0----------3----------0----------0------|\nB|----1---1------3---3------1---1------1---1----|\nG|--0----------0----------0----------2----------|\nD|--2----------0----------2----------3----------|\nA|--3----------2----------0---------------------|\nE|----------------------------------------------|`,
+    bassTab: `Tônicas e Passagens em C\nG|---------------------------------------------|\nD|--------------------------3---3--------------|\nA|--3---3---2---2---0---0----------3--2--0-----|\nE|---------------------------------------------|`,
   },
   {
     key: 'D',
-    chords: ['D', 'A', 'Bm7', 'G'],
+    verseChords: ['D', 'A', 'Bm7', 'G'],
+    chorusChords: ['G', 'A', 'Bm7', 'D/F#'],
+    bridgeChords: ['Em7', 'G', 'D', 'A'],
     notes: [
-      { pitch: 'D4', duration: 'q' },
-      { pitch: 'F#4', duration: 'q' },
-      { pitch: 'A4', duration: 'h' },
-      { pitch: 'B4', duration: 'q' },
-      { pitch: 'A4', duration: 'q' },
-      { pitch: 'G4', duration: 'h' },
-      { pitch: 'F#4', duration: 'q' },
-      { pitch: 'D4', duration: 'w' },
+      { pitch: 'D4', duration: 'q', lyric: '1' },
+      { pitch: 'E4', duration: 'q', lyric: '2' },
+      { pitch: 'F#4', duration: 'h', lyric: '3' },
+      { pitch: 'A4', duration: 'q', lyric: '5' },
+      { pitch: 'B4', duration: 'q', lyric: '6' },
+      { pitch: 'A4', duration: 'h', lyric: '5' },
+      { pitch: 'G4', duration: 'q', lyric: '4' },
+      { pitch: 'F#4', duration: 'q', lyric: '3' },
+      { pitch: 'E4', duration: 'h', lyric: '2' },
+      { pitch: 'F#4', duration: 'q', lyric: '3' },
+      { pitch: 'A4', duration: 'q', lyric: '5' },
+      { pitch: 'D5', duration: 'w', lyric: '8' },
     ],
+    guitarTab: `Arpejo Base em D (Clean / Dedilhado)\ne|------2----------0----------2----------3------|\nB|----3---3------2---2------3---3------3---3----|\nG|--2----------2----------2----------0----------|\nD|--0-------------------------------------------|\nA|-------------0----------2---------------------|\nE|-----------------------------------3----------|`,
+    bassTab: `Tônicas e Passagens em D\nG|---------------------------------------------|\nD|--0---0--------------------------------------|\nA|----------0---0---2---2----------------------|\nE|--------------------------3---3---5---5------|`,
   },
   {
     key: 'A',
-    chords: ['A', 'E', 'F#m7', 'D'],
+    verseChords: ['A', 'E', 'F#m7', 'D'],
+    chorusChords: ['D', 'E', 'F#m7', 'A'],
+    bridgeChords: ['Bm7', 'D', 'A', 'E'],
     notes: [
-      { pitch: 'A4', duration: 'q' },
-      { pitch: 'B4', duration: 'q' },
-      { pitch: 'C#5', duration: 'h' },
-      { pitch: 'E5', duration: 'q' },
-      { pitch: 'D5', duration: 'q' },
-      { pitch: 'C#5', duration: 'h' },
-      { pitch: 'B4', duration: 'q' },
-      { pitch: 'A4', duration: 'w' },
+      { pitch: 'A4', duration: 'q', lyric: '1' },
+      { pitch: 'B4', duration: 'q', lyric: '2' },
+      { pitch: 'C#5', duration: 'h', lyric: '3' },
+      { pitch: 'E5', duration: 'q', lyric: '5' },
+      { pitch: 'D5', duration: 'q', lyric: '4' },
+      { pitch: 'C#5', duration: 'h', lyric: '3' },
+      { pitch: 'B4', duration: 'q', lyric: '2' },
+      { pitch: 'C#5', duration: 'q', lyric: '3' },
+      { pitch: 'E5', duration: 'h', lyric: '5' },
+      { pitch: 'F#5', duration: 'q', lyric: '6' },
+      { pitch: 'E5', duration: 'q', lyric: '5' },
+      { pitch: 'A4', duration: 'w', lyric: '1' },
     ],
+    guitarTab: `Arpejo Base em A (Clean / Dedilhado)\ne|------0----------0----------2----------2------|\nB|----2---2------0---0------2---2------3---3----|\nG|--2----------1----------2----------2----------|\nD|-----------------------------------0----------|\nA|--0-------------------------------------------|\nE|-------------0----------2---------------------|`,
+    bassTab: `Tônicas e Passagens em A\nG|---------------------------------------------|\nD|--------------------------0---0--------------|\nA|--0---0--------------------------------------|\nE|----------0---0---2---2----------0---2---4---|`,
+  },
+  {
+    key: 'E',
+    verseChords: ['E', 'B', 'C#m7', 'A'],
+    chorusChords: ['A', 'B', 'C#m7', 'E'],
+    bridgeChords: ['F#m7', 'A', 'E', 'B'],
+    notes: [
+      { pitch: 'E4', duration: 'q', lyric: '1' },
+      { pitch: 'F#4', duration: 'q', lyric: '2' },
+      { pitch: 'G#4', duration: 'h', lyric: '3' },
+      { pitch: 'B4', duration: 'q', lyric: '5' },
+      { pitch: 'C#5', duration: 'q', lyric: '6' },
+      { pitch: 'B4', duration: 'h', lyric: '5' },
+      { pitch: 'A4', duration: 'q', lyric: '4' },
+      { pitch: 'G#4', duration: 'q', lyric: '3' },
+      { pitch: 'F#4', duration: 'h', lyric: '2' },
+      { pitch: 'B4', duration: 'q', lyric: '5' },
+      { pitch: 'D#5', duration: 'q', lyric: '7' },
+      { pitch: 'E5', duration: 'w', lyric: '8' },
+    ],
+    guitarTab: `Arpejo Base em E (Clean / Dedilhado)\ne|------0----------2----------4----------0------|\nB|----0---0------4---4------5---5------2---2----|\nG|--1----------4----------4----------2----------|\nD|----------------------------------------------|\nA|-------------2----------4----------0----------|\nE|--0-------------------------------------------|`,
+    bassTab: `Tônicas e Passagens em E\nG|---------------------------------------------|\nD|---------------------------------------------|\nA|----------2---2---4---4---0---0--------------|\nE|--0---0--------------------------0---2---4---|`,
+  },
+  {
+    key: 'F',
+    verseChords: ['F', 'C/E', 'Dm7', 'Bb'],
+    chorusChords: ['Bb', 'C', 'Dm7', 'F'],
+    bridgeChords: ['Gm7', 'Bb', 'F', 'C'],
+    notes: [
+      { pitch: 'F4', duration: 'q', lyric: '1' },
+      { pitch: 'G4', duration: 'q', lyric: '2' },
+      { pitch: 'A4', duration: 'h', lyric: '3' },
+      { pitch: 'C5', duration: 'q', lyric: '5' },
+      { pitch: 'D5', duration: 'q', lyric: '6' },
+      { pitch: 'C5', duration: 'h', lyric: '5' },
+      { pitch: 'Bb4', duration: 'q', lyric: '4' },
+      { pitch: 'A4', duration: 'q', lyric: '3' },
+      { pitch: 'G4', duration: 'h', lyric: '2' },
+      { pitch: 'C5', duration: 'q', lyric: '5' },
+      { pitch: 'E5', duration: 'q', lyric: '7' },
+      { pitch: 'F5', duration: 'w', lyric: '8' },
+    ],
+    guitarTab: `Arpejo Base em F (Dedilhado / Pestana leve)\ne|------1----------0----------1----------1------|\nB|----1---1------1---1------1---1------3---3----|\nG|--2----------0----------2----------3----------|\nD|--3----------2----------0----------3----------|\nA|-------------3---------------------1----------|\nE|--1-------------------------------------------|`,
+    bassTab: `Tônicas e Passagens em F\nG|---------------------------------------------|\nD|--3---3---2---2---0---0----------------------|\nA|--------------------------1---1---3---3------|\nE|---------------------------------------------|`,
   },
   {
     key: 'Em',
-    chords: ['Em7', 'C', 'G', 'D'],
+    verseChords: ['Em7', 'C9', 'G', 'D'],
+    chorusChords: ['C9', 'D', 'Em7', 'G'],
+    bridgeChords: ['Am7', 'C9', 'G', 'D'],
     notes: [
-      { pitch: 'E4', duration: 'q' },
-      { pitch: 'G4', duration: 'q' },
-      { pitch: 'B4', duration: 'h' },
-      { pitch: 'A4', duration: 'q' },
-      { pitch: 'G4', duration: 'q' },
-      { pitch: 'F#4', duration: 'h' },
-      { pitch: 'E4', duration: 'w' },
+      { pitch: 'E4', duration: 'q', lyric: '1' },
+      { pitch: 'F#4', duration: 'q', lyric: '2' },
+      { pitch: 'G4', duration: 'h', lyric: '3' },
+      { pitch: 'B4', duration: 'q', lyric: '5' },
+      { pitch: 'C5', duration: 'q', lyric: '6' },
+      { pitch: 'B4', duration: 'h', lyric: '5' },
+      { pitch: 'A4', duration: 'q', lyric: '4' },
+      { pitch: 'G4', duration: 'q', lyric: '3' },
+      { pitch: 'F#4', duration: 'h', lyric: '2' },
+      { pitch: 'G4', duration: 'q', lyric: '3' },
+      { pitch: 'B4', duration: 'q', lyric: '5' },
+      { pitch: 'E5', duration: 'w', lyric: '8' },
     ],
+    guitarTab: `Arpejo Base em Em (Clean / Ambiente)\ne|------0----------3----------3----------2------|\nB|----3---3------3---3------3---3------3---3----|\nG|--0----------0----------0----------2----------|\nD|--2----------2----------0----------0----------|\nA|--2----------3----------2---------------------|\nE|--0---------------------3---------------------|`,
+    bassTab: `Tônicas e Passagens em Em\nG|---------------------------------------------|\nD|----------------------------------0---0------|\nA|----------3---3------------------------------|\nE|--0---0-----------3---3---2---0--------------|`,
+  },
+  {
+    key: 'Am',
+    verseChords: ['Am7', 'F7M', 'C', 'G'],
+    chorusChords: ['F7M', 'G', 'Am7', 'C'],
+    bridgeChords: ['Dm7', 'F7M', 'Am7', 'G'],
+    notes: [
+      { pitch: 'A4', duration: 'q', lyric: '1' },
+      { pitch: 'B4', duration: 'q', lyric: '2' },
+      { pitch: 'C5', duration: 'h', lyric: '3' },
+      { pitch: 'E5', duration: 'q', lyric: '5' },
+      { pitch: 'F5', duration: 'q', lyric: '6' },
+      { pitch: 'E5', duration: 'h', lyric: '5' },
+      { pitch: 'D5', duration: 'q', lyric: '4' },
+      { pitch: 'C5', duration: 'q', lyric: '3' },
+      { pitch: 'B4', duration: 'h', lyric: '2' },
+      { pitch: 'C5', duration: 'q', lyric: '3' },
+      { pitch: 'E5', duration: 'q', lyric: '5' },
+      { pitch: 'A4', duration: 'w', lyric: '1' },
+    ],
+    guitarTab: `Arpejo Base em Am (Clean / Dedilhado)\ne|------0----------0----------0----------3------|\nB|----1---1------1---1------1---1------3---3----|\nG|--0----------2----------0----------0----------|\nD|--2----------3----------2----------0----------|\nA|--0---------------------3----------2----------|\nE|-----------------------------------3----------|`,
+    bassTab: `Tônicas e Passagens em Am\nG|---------------------------------------------|\nD|---------------------------------------------|\nA|--0---0-----------3---3----------------------|\nE|----------1---1-----------3---3---0---0------|`,
   },
 ];
 
-function pickHarmonicTemplate(seedStr: string) {
+export function getTemplateForKey(key?: string, seedStr = ''): HarmonicTemplate {
+  if (key) {
+    const normalized = key.trim().toLowerCase();
+    const found = KEY_PROGRESSIONS.find((t) => t.key.toLowerCase() === normalized);
+    if (found) return found;
+  }
   let hash = 0;
   for (let i = 0; i < seedStr.length; i++) {
     hash = (hash * 31 + seedStr.charCodeAt(i)) >>> 0;
   }
   return KEY_PROGRESSIONS[hash % KEY_PROGRESSIONS.length];
+}
+
+export function applyHarmonicChordsToSections(
+  sections: SongSection[],
+  tpl: HarmonicTemplate
+): SongSection[] {
+  const verseLine = tpl.verseChords.join('      ');
+  const chorusLine = tpl.chorusChords.join('      ');
+  const bridgeLine = tpl.bridgeChords.join('      ');
+
+  return sections.map((sec, sIdx) => {
+    const lowLabel = sec.label.toLowerCase();
+    const isChorus = lowLabel.includes('refr') || sIdx % 3 === 1;
+    const isBridge = lowLabel.includes('ponte') || lowLabel.includes('bridge');
+    const secChordLine = isBridge ? bridgeLine : isChorus ? chorusLine : verseLine;
+
+    return {
+      ...sec,
+      lines: sec.lines.map((ln, lIdx) => ({
+        ...ln,
+        chords:
+          ln.chords && ln.chords.trim().length > 0
+            ? ln.chords
+            : lIdx % 2 === 0
+            ? secChordLine
+            : (isChorus ? tpl.verseChords : tpl.chorusChords).slice(0, 2).join('        '),
+      })),
+    };
+  });
+}
+
+export function buildCompleteArrangements(params: {
+  title: string;
+  key?: string;
+  bpm?: number;
+  lyricsFound?: boolean;
+  existingArrangements?: Partial<Record<InstrumentType, InstrumentArrangement>>;
+  existingGuitarTab?: string;
+}): Partial<Record<InstrumentType, InstrumentArrangement>> {
+  const { title, key, bpm = 84, lyricsFound = false, existingArrangements = {}, existingGuitarTab } =
+    params;
+  const tpl = getTemplateForKey(key, title);
+  const staffNotes = tpl.notes;
+
+  const base: Record<InstrumentType, InstrumentArrangement> = {
+    voz: {
+      instrument: 'voz',
+      availableFormats: ['letra', 'partitura', 'video'],
+      vocalRange: `Tom de referência: ${tpl.key}`,
+      vocalTips: lyricsFound
+        ? 'Letra completa carregada via catálogo lírico. Clique nas notas abaixo para conferir afinação da escala e melodia.'
+        : 'Acompanhe a referência no Player Integrado e use as notas abaixo para estudar a afinação do tom.',
+      staffTitle: `Notas da Escala & Voz (${tpl.key}) — ${title}`,
+      staffNotes,
+    },
+    violao: {
+      instrument: 'violao',
+      availableFormats: ['cifra', 'letra', 'partitura', 'video'],
+      tuning: 'Padrão (E A D G B e)',
+      summary: `Progressão base em ${tpl.key} (${bpm} BPM): Verso (${tpl.verseChords.join(
+        ' · '
+      )}) | Refrão (${tpl.chorusChords.join(' · ')}).`,
+      staffTitle: `Notas de Referência no Violão (${tpl.key}) — ${title}`,
+      staffNotes,
+    },
+    guitarra: {
+      instrument: 'guitarra',
+      availableFormats: ['cifra', 'tablatura', 'partitura', 'video'],
+      tuning: 'Padrão · Clean / Overdrive leve',
+      tablature: existingGuitarTab?.trim() || tpl.guitarTab,
+      staffTitle: `Escala & Melodia da Guitarra (${tpl.key}) — ${title}`,
+      staffNotes,
+    },
+    teclado: {
+      instrument: 'teclado',
+      availableFormats: ['cifra', 'partitura', 'video'],
+      keyboardTips: `Acordes base em ${tpl.key}: Verso (${tpl.verseChords.join(
+        ' - '
+      )}) · Refrão (${tpl.chorusChords.join(' - ')}). Mão esquerda em oitavas/quintas abertas.`,
+      staffTitle: `Motivo Harmônico & Melodia (${tpl.key}) — ${title}`,
+      staffNotes,
+    },
+    baixo: {
+      instrument: 'baixo',
+      availableFormats: ['cifra', 'linha_baixo', 'partitura'],
+      tuning: 'Padrão 4 cordas (E A D G)',
+      basslineTab: tpl.bassTab,
+      staffTitle: `Notas Fundamentais & Tônicas (${tpl.key}) — ${title}`,
+      staffNotes,
+    },
+    violino: {
+      instrument: 'violino',
+      availableFormats: ['partitura'],
+      staffTitle: `Melodia na Clave de Sol (${tpl.key}) — ${title}`,
+      staffNotes,
+    },
+    cavaquinho: {
+      instrument: 'cavaquinho',
+      availableFormats: ['cifra', 'letra', 'partitura'],
+      tuning: 'Padrão (D G B d)',
+      summary: `Batida e condução em ${tpl.key}: use os desenhos de ${tpl.verseChords
+        .slice(0, 4)
+        .join(', ')} com acento rítmico no contratempo.`,
+      staffTitle: `Notas de Referência no Cavaco (${tpl.key}) — ${title}`,
+      staffNotes,
+    },
+  };
+
+  const merged: Partial<Record<InstrumentType, InstrumentArrangement>> = {};
+  (Object.keys(base) as InstrumentType[]).forEach((inst) => {
+    const custom = existingArrangements[inst];
+    const fallback = base[inst];
+    if (custom) {
+      merged[inst] = {
+        ...fallback,
+        ...custom,
+        staffNotes: custom.staffNotes && custom.staffNotes.length > 0 ? custom.staffNotes : fallback.staffNotes,
+        staffTitle: custom.staffTitle || fallback.staffTitle,
+        availableFormats:
+          custom.availableFormats && custom.availableFormats.length > 0
+            ? custom.availableFormats
+            : fallback.availableFormats,
+      };
+    } else {
+      merged[inst] = fallback;
+    }
+  });
+
+  return merged;
 }
 
 function normalizeGenre(g?: string): GenreType {
@@ -190,26 +445,21 @@ export function apiSongToSong(
   s: ApiSongResult,
   details?: SongDetailsResponse | null
 ): Song {
-  const tpl = pickHarmonicTemplate(`${s.title}-${s.artistName}`);
-  const chordLine = tpl.chords.join('    ');
+  const tpl = getTemplateForKey(undefined, `${s.title}-${s.artistName}`);
+  const bpm = details?.bpm || s.bpm || 88;
+  const verseLine = tpl.verseChords.join('      ');
 
   const baseSections: SongSection[] =
     details?.sections && details.sections.length > 0
-      ? details.sections.map((sec, sIdx) => ({
-          ...sec,
-          lines: sec.lines.map((ln, lIdx) => ({
-            ...ln,
-            chords: lIdx % 2 === 0 ? chordLine : undefined,
-          })),
-        }))
+      ? applyHarmonicChordsToSections(details.sections, tpl)
       : [
           {
             id: 'api-intro',
             label: '[Intro]',
             lines: [
               {
-                chords: chordLine,
-                lyrics: `Base harmônica sugerida em ${tpl.key} (${details?.bpm || s.bpm || 84} BPM)`,
+                chords: verseLine,
+                lyrics: `Base harmônica em ${tpl.key} (${bpm} BPM) — carregando letra completa...`,
               },
             ],
           },
@@ -218,16 +468,13 @@ export function apiSongToSong(
             label: 'Letra & Acompanhamento',
             lines: [
               {
-                chords: chordLine,
+                chords: tpl.chorusChords.join('      '),
                 lyrics:
-                  'Ouça a prévia oficial ou assista no YouTube ao lado enquanto acompanha a progressão e as notas da escala.',
+                  'Ouça a música completa no Player Integrado ou acompanhe a escala e os acordes clicáveis em todos os instrumentos.',
               },
             ],
           },
         ];
-
-  const bpm = details?.bpm || s.bpm || 88;
-  const staffNotes = tpl.notes;
 
   return {
     id: s.id,
@@ -247,53 +494,16 @@ export function apiSongToSong(
     youtubeId: details?.youtube?.videoId,
     youtubeEmbedAllowed: details?.youtube ? details.youtube.embedAllowed : true,
     youtubeFallbackIds: details?.youtube?.fallbackIds,
-    audioDemoPattern: tpl.chords,
+    audioDemoPattern: tpl.verseChords,
     accessCount: s.rank || 1000,
     createdAt: details?.releaseDate || s.releaseDate || '2025-01-01',
     sections: baseSections,
-    arrangements: {
-      voz: {
-        instrument: 'voz',
-        availableFormats: details?.lyricsFound ? ['letra', 'partitura', 'video'] : ['letra', 'video'],
-        vocalRange: `Tom de referência: ${tpl.key}`,
-        vocalTips: details?.lyricsFound
-          ? 'Letra oficial carregada em tempo real via LRCLIB. Use o botão Ouvir notas para conferir a afinação da escala.'
-          : 'Acompanhe a referência no YouTube ou no Player Integrado.',
-        staffTitle: `Notas da Escala de ${tpl.key} — ${s.title}`,
-        staffNotes,
-      },
-      violao: {
-        instrument: 'violao',
-        availableFormats: ['cifra', 'letra', 'partitura', 'video'],
-        tuning: 'Padrão (E A D G B e)',
-        summary: `Progressão base sugerida em ${tpl.key} (${bpm} BPM). Transponha livremente acima se preferir outro tom.`,
-        staffTitle: `Notas de Referência — ${s.title}`,
-        staffNotes,
-      },
-      guitarra: {
-        instrument: 'guitarra',
-        availableFormats: ['cifra', 'tablatura', 'video'],
-        tablature: `Escala Base em ${tpl.key} (Referência melódica)\ne|--0--2--3--5--7--8--10--12--|\nB|--0--1--3--5--7--8--10--12--|`,
-      },
-      teclado: {
-        instrument: 'teclado',
-        availableFormats: ['cifra', 'partitura', 'video'],
-        keyboardTips: `Acordes principais em ${tpl.key}: ${tpl.chords.join(' - ')}.`,
-        staffTitle: `Motivo Harmônico — ${s.title}`,
-        staffNotes,
-      },
-      baixo: {
-        instrument: 'baixo',
-        availableFormats: ['cifra', 'linha_baixo'],
-        basslineTab: `Tônicas em ${tpl.key}\nG|-------------------------|\nD|-------------------------|\nA|--------2---3---5--------|\nE|--3--3-------------------|`,
-      },
-      violino: {
-        instrument: 'violino',
-        availableFormats: ['partitura'],
-        staffTitle: `Melodia na Clave de Sol (${tpl.key})`,
-        staffNotes,
-      },
-    },
+    arrangements: buildCompleteArrangements({
+      title: s.title,
+      key: tpl.key,
+      bpm,
+      lyricsFound: Boolean(details?.lyricsFound),
+    }),
   };
 }
 

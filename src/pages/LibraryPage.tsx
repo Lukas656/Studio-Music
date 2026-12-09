@@ -256,16 +256,16 @@ export const LibraryPage: React.FC<{
                             key={`${pl.id}-${songId}-${idx}`}
                             className="py-2 flex items-center justify-between gap-2 text-xs"
                           >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <span className="w-4 font-mono-chord text-zinc-400">{idx + 1}</span>
+                            <div className="flex items-center gap-2.5 flex-1 min-w-0">
+                              <span className="w-4 font-mono-chord text-zinc-400 shrink-0">{idx + 1}</span>
                               <button
                                 type="button"
                                 onClick={() => navigate({ page: 'song', songId: s.id })}
-                                className="font-semibold text-zinc-800 dark:text-zinc-200 hover:text-violet-500 truncate text-left cursor-pointer"
+                                className="flex-1 min-w-0 font-semibold text-zinc-800 dark:text-zinc-200 hover:text-violet-500 text-left break-words line-clamp-2 leading-snug cursor-pointer"
                               >
                                 {s.title}
                               </button>
-                              <span className="text-zinc-400 hidden sm:inline truncate">
+                              <span className="text-zinc-400 hidden sm:inline truncate shrink-0 max-w-[110px]">
                                 · {s.artistName}
                               </span>
                             </div>
@@ -364,28 +364,28 @@ export const LibraryPage: React.FC<{
               const s = getSongById(songId);
               if (!s) return null;
               return (
-                <div key={s.id} className="p-4 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
+                <div key={s.id} className="p-3.5 sm:p-4 flex items-center justify-between gap-3 min-w-0">
+                  <div className="flex items-center gap-3 flex-1 min-w-0">
                     <SafeArtwork
                       src={s.coverImage}
                       alt={s.title}
                       accentColor={s.coverAccent}
                       className="w-11 h-11 shrink-0"
                     />
-                    <div className="min-w-0">
+                    <div className="flex-1 min-w-0">
                       <button
                         type="button"
                         onClick={() => navigate({ page: 'song', songId: s.id })}
-                        className="font-display font-semibold text-sm text-zinc-900 dark:text-white hover:text-violet-500 truncate block text-left cursor-pointer"
+                        className="w-full font-display font-semibold text-sm text-zinc-900 dark:text-white hover:text-violet-500 text-left break-words line-clamp-2 leading-snug cursor-pointer"
                       >
                         {s.title}
                       </button>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
                         {s.artistName} · <span className="font-mono-chord">{s.originalKey}</span>
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => toggleFavorite(s.id)}
@@ -427,18 +427,18 @@ export const LibraryPage: React.FC<{
                 Math.round((entry.progressSec / (entry.durationSec || s.durationSec)) * 100)
               );
               return (
-                <div key={entry.songId} className="p-4 flex items-center justify-between gap-4">
+                <div key={entry.songId} className="p-3.5 sm:p-4 flex items-center justify-between gap-3 sm:gap-4 min-w-0">
                   <div className="flex items-center gap-3 min-w-0 flex-1">
                     <Clock className="w-4 h-4 text-zinc-400 shrink-0" />
                     <div className="min-w-0 flex-1">
                       <button
                         type="button"
                         onClick={() => navigate({ page: 'song', songId: s.id })}
-                        className="font-display font-semibold text-sm text-zinc-900 dark:text-white hover:text-violet-500 truncate block text-left cursor-pointer"
+                        className="w-full font-display font-semibold text-sm text-zinc-900 dark:text-white hover:text-violet-500 text-left break-words line-clamp-2 leading-snug cursor-pointer"
                       >
                         {s.title}
                       </button>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
                         {s.artistName} · {entry.formatLabel} · {entry.lastPlayedAt} ·{' '}
                         <span className="font-mono-chord">
                           {formatDuration(entry.progressSec)} / {formatDuration(entry.durationSec)}

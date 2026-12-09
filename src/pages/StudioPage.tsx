@@ -405,12 +405,12 @@ export const StudioPage: React.FC<{
                             return (
                               <div
                                 key={item.songId}
-                                className="flex items-center justify-between gap-2 text-xs py-1"
+                                className="flex items-center justify-between gap-2 text-xs py-1 min-w-0"
                               >
                                 <button
                                   type="button"
                                   onClick={() => navigate({ page: 'song', songId: s.id })}
-                                  className="font-semibold text-zinc-800 dark:text-zinc-200 hover:text-violet-500 truncate text-left cursor-pointer"
+                                  className="flex-1 min-w-0 font-semibold text-zinc-800 dark:text-zinc-200 hover:text-violet-500 text-left break-words line-clamp-2 leading-snug cursor-pointer"
                                 >
                                   {s.title}
                                 </button>

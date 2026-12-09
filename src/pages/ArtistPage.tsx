@@ -98,11 +98,27 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
         s.artistId === artistId ||
         (artistLower && s.artistName.toLowerCase() === artistLower)
     );
-    return [...list].sort((a, b) => {
+    const sorted = [...list].sort((a, b) => {
+      // Prioritize real Deezer/iTunes catalog tracks when sorting duplicates, then by richness/accessCount
+      const aReal = a.deezerId || a.itunesId ? 1 : 0;
+      const bReal = b.deezerId || b.itunesId ? 1 : 0;
       const aCount = Object.keys(a.arrangements).length;
       const bCount = Object.keys(b.arrangements).length;
-      return bCount - aCount || b.accessCount - a.accessCount;
+      return bReal - aReal || bCount - aCount || b.accessCount - a.accessCount;
     });
+
+    const deduped = new Map<string, Song>();
+    for (const s of sorted) {
+      const normTitle = s.title
+        .toLowerCase()
+        .replace(/\s*[\(\[](?:ao vivo|live|acústico|acoustic)[^)\]]*[\)\]]/gi, '')
+        .replace(/\s*[-–—]\s*(?:ao vivo|live).*$/gi, '')
+        .trim();
+      if (!deduped.has(normTitle)) {
+        deduped.set(normTitle, s);
+      }
+    }
+    return Array.from(deduped.values());
   }, [visibleSongs, artistId, artist?.name]);
 
   const artistPlaylists = useMemo(
@@ -151,9 +167,9 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
           <div className="absolute inset-0 bg-gradient-to-t from-[#110E1A] via-[#110E1A]/40 to-transparent" />
         </div>
 
-        <div className="px-5 sm:px-8 pb-6 -mt-10 relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div className="flex items-end gap-4">
-            <div className="p-1 rounded-full bg-white dark:bg-[#14111E]">
+        <div className="px-4 sm:px-8 pb-6 -mt-10 relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-4 min-w-0">
+          <div className="flex items-end gap-3.5 sm:gap-4 min-w-0">
+            <div className="p-1 rounded-full bg-white dark:bg-[#14111E] shrink-0">
               <SafeArtwork
                 src={artist.avatarImage}
                 alt={artist.name}
@@ -164,9 +180,9 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
                 className="w-20 h-20 sm:w-24 sm:h-24"
               />
             </div>
-            <div className="pb-1">
-              <div className="flex items-center gap-2">
-                <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-zinc-900 dark:text-white">
+            <div className="pb-1 min-w-0 flex-1">
+              <div className="flex items-center gap-2 min-w-0">
+                <h1 className="font-display font-extrabold text-xl sm:text-3xl text-zinc-900 dark:text-white break-words">
                   {artist.name}
                 </h1>
                 {artist.verified && (
@@ -176,7 +192,7 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
                   />
                 )}
               </div>
-              <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
+              <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-0.5 break-words">
                 {artist.genres.join(' · ')} · {artist.monthlyListeners}
               </p>
             </div>
@@ -241,42 +257,51 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
 
       {/* Songs Tab */}
       {tab === 'songs' && (
-        <section className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] divide-y divide-zinc-100 dark:divide-white/5">
+        <section className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] divide-y divide-zinc-100 dark:divide-white/5 overflow-hidden">
           {artistSongs.map((song, idx) => {
             const isFav = favoriteSongIds.includes(song.id);
             const formats = Array.from(
               new Set(
                 Object.values(song.arrangements).flatMap((a) => a?.availableFormats || [])
               )
-            );
+            ).slice(0, 4);
             return (
-              <div key={song.id} className="p-4 sm:px-6 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <span className="w-5 text-xs font-mono-chord text-zinc-400 text-center">
+              <div
+                key={song.id}
+                className="p-3.5 sm:px-6 flex items-center justify-between gap-2.5 sm:gap-3 min-w-0"
+              >
+                <div className="flex items-center gap-2.5 sm:gap-3.5 flex-1 min-w-0">
+                  <span className="w-5 text-xs font-mono-chord text-zinc-400 text-center shrink-0">
                     {idx + 1}
                   </span>
-                  <SafeArtwork
-                    src={song.coverImage}
-                    alt={song.title}
-                    accentColor={song.coverAccent}
-                    className="w-11 h-11 shrink-0"
-                  />
-                  <div className="min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => navigate({ page: 'song', songId: song.id })}
+                    className="shrink-0 cursor-pointer"
+                  >
+                    <SafeArtwork
+                      src={song.coverImage}
+                      alt={song.title}
+                      accentColor={song.coverAccent}
+                      className="w-11 h-11 shrink-0"
+                    />
+                  </button>
+                  <div className="flex-1 min-w-0">
                     <button
                       type="button"
                       onClick={() => navigate({ page: 'song', songId: song.id })}
-                      className="font-display font-semibold text-sm sm:text-base text-zinc-900 dark:text-white hover:text-violet-500 truncate block text-left cursor-pointer"
+                      className="w-full font-display font-semibold text-sm sm:text-base text-zinc-900 dark:text-white hover:text-violet-500 text-left break-words line-clamp-2 leading-snug cursor-pointer"
                     >
                       {song.title}
                     </button>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
                       {song.album} · <span className="font-mono-chord">{song.originalKey}</span> ·{' '}
                       {formats.map((f) => t.formats[f]).join(' · ')}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                   <span className="hidden sm:inline text-xs font-mono-chord text-zinc-400">
                     {formatDuration(song.durationSec)}
                   </span>
@@ -374,15 +399,15 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
               ) : (
                 <div className="divide-y divide-zinc-100 dark:divide-white/5">
                   {albumTracks.map((tr, idx) => (
-                    <div key={tr.id} className="py-2.5 flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span className="w-5 text-xs font-mono-chord text-zinc-400 text-center">
+                    <div key={tr.id} className="py-2.5 flex items-center justify-between gap-3 min-w-0">
+                      <div className="flex items-center gap-3 flex-1 min-w-0">
+                        <span className="w-5 text-xs font-mono-chord text-zinc-400 text-center shrink-0">
                           {idx + 1}
                         </span>
                         <button
                           type="button"
                           onClick={() => navigate({ page: 'song', songId: tr.id })}
-                          className="text-sm font-semibold text-zinc-900 dark:text-white hover:text-violet-500 truncate text-left cursor-pointer"
+                          className="w-full text-sm font-semibold text-zinc-900 dark:text-white hover:text-violet-500 text-left break-words line-clamp-2 leading-snug cursor-pointer"
                         >
                           {tr.title}
                         </button>
