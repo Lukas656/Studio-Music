@@ -14,9 +14,12 @@ function extractYoutubeId(input: string): string | undefined {
 }
 
 export const CreateSongPage: React.FC<{ editSongId?: string }> = ({ editSongId }) => {
-  const { t, user, studio, getSongById, saveAuthorialSong, navigate } = useStudio();
+  const { t, user, studios, studio, getSongById, saveAuthorialSong, navigate } = useStudio();
 
   const existing = editSongId ? getSongById(editSongId) : undefined;
+  const [targetStudioId, setTargetStudioId] = useState(
+    existing?.sharedStudioId || studio?.id || studios[0]?.id || ''
+  );
 
   const [title, setTitle] = useState(existing?.title || '');
   const [description, setDescription] = useState(existing?.description || '');
@@ -118,8 +121,9 @@ export const CreateSongPage: React.FC<{ editSongId?: string }> = ({ editSongId }
           .split(',')
           .map((c) => c.trim())
           .filter(Boolean),
-        visibility,
-        sharedStudioId: visibility === 'studio' ? studio.id : undefined,
+        visibility: visibility === 'studio' && !targetStudioId && !studio ? 'private' : visibility,
+        sharedStudioId:
+          visibility === 'studio' ? targetStudioId || studio?.id || undefined : undefined,
         description: description.trim(),
         youtubeId: ytId,
         youtubeEmbedAllowed: true,
@@ -426,8 +430,27 @@ export const CreateSongPage: React.FC<{ editSongId?: string }> = ({ editSongId }
                       {t.create.visibilityHelp[opt.id]}
                     </div>
                     {opt.id === 'studio' && visibility === 'studio' && (
-                      <div className="text-xs font-semibold text-violet-500 mt-1">
-                        {t.create.targetStudio}: {studio.name}
+                      <div className="text-xs font-semibold text-violet-500 mt-1.5">
+                        {studios.length > 0 ? (
+                          <div onClick={(e) => e.stopPropagation()} className="flex items-center gap-2">
+                            <span>{t.create.targetStudio}:</span>
+                            <select
+                              value={targetStudioId || studio?.id || studios[0].id}
+                              onChange={(e) => setTargetStudioId(e.target.value)}
+                              className="px-2 py-1 rounded-lg border border-violet-500/40 bg-white dark:bg-[#0E0C15] text-xs"
+                            >
+                              {studios.map((st) => (
+                                <option key={st.id} value={st.id}>
+                                  {st.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        ) : (
+                          <span className="text-amber-500">
+                            Você ainda não participa de um Studio (será salva como privada até criar/entrar em um).
+                          </span>
+                        )}
                       </div>
                     )}
                   </div>

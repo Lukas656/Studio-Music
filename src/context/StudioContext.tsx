@@ -30,7 +30,6 @@ import {
   INITIAL_HISTORY,
   INITIAL_PLAYLISTS,
   INITIAL_SONGS,
-  INITIAL_STUDIO,
 } from '../data/catalogData';
 import { TRANSLATIONS, TranslationDictionary } from '../i18n/translations';
 import { audioEngine } from '../utils/audioEngine';
@@ -38,7 +37,8 @@ import { transposeChord } from '../utils/chords';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
 import { apiSongToSong, fetchCharts, fetchRealSongDetails } from '../services/musicApi';
 
-const STORAGE_KEY = 'studio_app_state_v3';
+const STORAGE_KEY = 'studio_app_state_v4';
+const LEGACY_STORAGE_KEY = 'studio_app_state_v3';
 
 interface PersistedLocalState {
   preferences: AppPreferences;
@@ -48,7 +48,8 @@ interface PersistedLocalState {
   favoriteSongIds: string[];
   followedArtistIds: string[];
   history: ListeningEntry[];
-  studio: Studio;
+  studios: Studio[];
+  activeStudioId: string | null;
   reports: ModerationReport[];
   localUserOverride: UserProfile | null;
 }
@@ -61,6 +62,19 @@ const DEFAULT_PREFERENCES: AppPreferences = {
   fontScale: 'normal',
   highContrast: false,
 };
+
+function userParticipatesInStudio(studio: Studio, user: UserProfile | null): boolean {
+  if (!user) return false;
+  if (studio.ownerId === user.id) return true;
+  if (Array.isArray(studio.memberUids) && studio.memberUids.includes(user.id)) return true;
+  const userEmail = user.email?.trim().toLowerCase();
+  return studio.members.some(
+    (m) =>
+      m.uid === user.id ||
+      m.id === user.id ||
+      (userEmail && m.email?.trim().toLowerCase() === userEmail)
+  );
+}
 
 function loadLocalState(): PersistedLocalState {
   try {
@@ -75,7 +89,30 @@ function loadLocalState(): PersistedLocalState {
         favoriteSongIds: parsed.favoriteSongIds || ['song-emaus', 'song-tempo-perdido'],
         followedArtistIds: parsed.followedArtistIds || ['artist-morada', 'artist-legiao'],
         history: parsed.history || INITIAL_HISTORY,
-        studio: parsed.studio || INITIAL_STUDIO,
+        studios: Array.isArray(parsed.studios) ? parsed.studios : [],
+        activeStudioId: parsed.activeStudioId || null,
+        reports: parsed.reports || [],
+        localUserOverride: parsed.localUserOverride || null,
+      };
+    }
+
+    // One-time migration from v3: preserve user library/preferences while dropping unowned demo studio
+    const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (legacyRaw) {
+      const parsed = JSON.parse(legacyRaw) as Partial<PersistedLocalState> & { studio?: Studio };
+      const cleanedPlaylists = (parsed.playlists || INITIAL_PLAYLISTS).filter(
+        (p) => p.studioId !== 'studio-louvor' && p.id !== 'pl-studio-set'
+      );
+      return {
+        preferences: { ...DEFAULT_PREFERENCES, ...(parsed.preferences || {}) },
+        savedSongs: parsed.savedSongs || {},
+        savedArtists: parsed.savedArtists || {},
+        playlists: cleanedPlaylists,
+        favoriteSongIds: parsed.favoriteSongIds || ['song-emaus', 'song-tempo-perdido'],
+        followedArtistIds: parsed.followedArtistIds || ['artist-morada', 'artist-legiao'],
+        history: parsed.history || INITIAL_HISTORY,
+        studios: [],
+        activeStudioId: null,
         reports: parsed.reports || [],
         localUserOverride: parsed.localUserOverride || null,
       };
@@ -91,7 +128,8 @@ function loadLocalState(): PersistedLocalState {
     favoriteSongIds: ['song-emaus', 'song-tempo-perdido'],
     followedArtistIds: ['artist-morada', 'artist-legiao'],
     history: INITIAL_HISTORY,
-    studio: INITIAL_STUDIO,
+    studios: [],
+    activeStudioId: null,
     reports: [],
     localUserOverride: null,
   };
@@ -116,7 +154,8 @@ interface StudioContextValue {
   favoriteSongIds: string[];
   followedArtistIds: string[];
   history: ListeningEntry[];
-  studio: Studio;
+  studios: Studio[];
+  studio: Studio | null;
   reports: ModerationReport[];
   player: PlayerState;
   toastMessage: string | null;
@@ -164,14 +203,23 @@ interface StudioContextValue {
   saveAuthorialSong: (song: Omit<Song, 'id' | 'createdAt' | 'accessCount'>, existingId?: string) => Song | null;
   deleteAuthorialSong: (songId: string) => void;
 
-  // Studio actions
+  // Studio actions (strictly scoped to user's studios)
+  selectStudio: (studioId: string) => void;
+  createStudio: (name: string, description?: string) => Studio | null;
+  deleteStudio: (studioId: string) => void;
+  leaveStudio: (studioId: string) => void;
   createSession: (name: string, dateLabel: string) => { ok: boolean; error?: string };
   deleteSession: (sessionId: string) => void;
   addSongToSession: (sessionId: string, songId: string, targetKey?: string) => void;
   removeSongFromSession: (sessionId: string, songId: string) => void;
   addStudioNote: (sessionId: string, content: string, songId?: string) => void;
+  deleteStudioNote: (noteId: string) => void;
   sendChatMessage: (text: string) => void;
+  deleteChatMessage: (messageId: string) => void;
+  clearStudioChat: () => void;
   sendStudioInvite: (email: string, role: StudioRole) => void;
+  addMemberDirect: (name: string, email: string, instrument: InstrumentType, role: StudioRole) => void;
+  removeStudioMember: (memberId: string) => void;
   acceptInviteDemo: (inviteId: string) => void;
   resendInvite: (inviteId: string) => void;
   cancelInvite: (inviteId: string) => void;
@@ -322,11 +370,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           });
         }
 
-        // Load persisted playlists & user library
-        const [plSnap, libSnap, authSongsSnap] = await Promise.all([
+        // Load persisted playlists, user library, authorial songs & studios where user participates
+        const [plSnap, libSnap, authSongsSnap, ownedStudiosSnap, memberStudiosSnap] = await Promise.all([
           getDocs(query(collection(db, 'playlists'), where('ownerId', '==', fbUser.uid), limit(50))),
           getDoc(doc(db, 'userLibrary', fbUser.uid)),
           getDocs(query(collection(db, 'authorialSongs'), where('authorId', '==', fbUser.uid), limit(50))),
+          getDocs(query(collection(db, 'studios'), where('ownerId', '==', fbUser.uid), limit(20))),
+          getDocs(query(collection(db, 'studios'), where('memberUids', 'array-contains', fbUser.uid), limit(20))),
         ]);
 
         if (!plSnap.empty) {
@@ -355,6 +405,31 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ...cloudSongs,
             ...prev.filter((s) => !cloudSongs.some((cs) => cs.id === s.id)),
           ]);
+        }
+
+        const cloudStudioMap = new Map<string, Studio>();
+        for (const docSnap of [...ownedStudiosSnap.docs, ...memberStudiosSnap.docs]) {
+          const data = docSnap.data() as Studio;
+          cloudStudioMap.set(docSnap.id, { ...data, id: data.id || docSnap.id });
+        }
+        const cloudStudios = Array.from(cloudStudioMap.values());
+        if (cloudStudios.length > 0) {
+          setLocal((prev) => {
+            const merged = [...cloudStudios];
+            for (const locSt of prev.studios) {
+              if (!merged.some((cs) => cs.id === locSt.id) && userParticipatesInStudio(locSt, profile)) {
+                merged.push(locSt);
+              }
+            }
+            return {
+              ...prev,
+              studios: merged,
+              activeStudioId:
+                prev.activeStudioId && merged.some((s) => s.id === prev.activeStudioId)
+                  ? prev.activeStudioId
+                  : merged[0]?.id || null,
+            };
+          });
         }
       } catch (err) {
         console.warn('Firestore profile load notice:', err);
@@ -423,17 +498,44 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return Array.from(map.values());
   }, [chartSongs, externalSongs, authorialSongs]);
 
+  // Strictly show ONLY Studios the active user created or participates in
+  const myStudios = useMemo(
+    () => (user ? local.studios.filter((st) => userParticipatesInStudio(st, user)) : []),
+    [local.studios, user]
+  );
+
+  const activeStudio = useMemo(() => {
+    if (myStudios.length === 0) return null;
+    if (local.activeStudioId) {
+      const found = myStudios.find((st) => st.id === local.activeStudioId);
+      if (found) return found;
+    }
+    return myStudios[0];
+  }, [myStudios, local.activeStudioId]);
+
   const visibleSongs = useMemo(() => {
     return allSongs.filter((song) => {
       if (!song.isAuthorial || !song.visibility || song.visibility === 'public') return true;
       if (!user) return false;
       if (song.visibility === 'private') return song.authorId === user.id;
       if (song.visibility === 'studio') {
-        return song.sharedStudioId === local.studio.id || song.authorId === user.id;
+        return (
+          song.authorId === user.id ||
+          (Boolean(song.sharedStudioId) && myStudios.some((st) => st.id === song.sharedStudioId))
+        );
       }
       return false;
     });
-  }, [allSongs, user, local.studio.id]);
+  }, [allSongs, user, myStudios]);
+
+  const visiblePlaylists = useMemo(
+    () =>
+      local.playlists.filter((p) => {
+        if (!p.studioId) return true;
+        return myStudios.some((st) => st.id === p.studioId);
+      }),
+    [local.playlists, myStudios]
+  );
 
   const personalPlaylists = useMemo(
     () => (user ? local.playlists.filter((p) => !p.studioId) : []),
@@ -441,8 +543,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const studioPlaylists = useMemo(
-    () => local.playlists.filter((p) => p.studioId === local.studio.id),
-    [local.playlists, local.studio.id]
+    () => (activeStudio ? local.playlists.filter((p) => p.studioId === activeStudio.id) : []),
+    [local.playlists, activeStudio]
   );
 
   const registerExternalArtist = useCallback((artist: Artist) => {
@@ -872,14 +974,202 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [showToast]
   );
 
+  // Sync Studio document cleanly adhering strictly to firestore.rules allowed keys
+  const saveStudioCloud = useCallback(async (st: Studio) => {
+    if (!auth.currentUser) return;
+    const ownerId = st.ownerId || auth.currentUser.uid;
+    const memberUids = Array.from(
+      new Set([
+        ownerId,
+        ...(st.memberUids || []),
+        ...st.members.map((m) => m.uid).filter((u): u is string => Boolean(u)),
+      ])
+    )
+      .filter((u) => /^[a-zA-Z0-9_\-]+$/.test(u))
+      .slice(0, 20);
+
+    try {
+      await setDoc(doc(db, 'studios', st.id), {
+        id: st.id,
+        ownerId,
+        name: st.name,
+        description: st.description || '',
+        avatarInitials: st.avatarInitials || 'ST',
+        accentColor: st.accentColor || '#7C3AED',
+        planName: st.planName || 'Plano V1',
+        maxSessions: st.maxSessions ?? 3,
+        memberUids,
+        members: st.members.map((m) => ({
+          id: m.id,
+          uid: m.uid || '',
+          name: m.name,
+          email: m.email,
+          role: m.role,
+          instrument: m.instrument,
+          avatarImage: m.avatarImage && m.avatarImage.length <= 50000 ? m.avatarImage : '',
+          initials: m.initials,
+          online: m.online,
+          ...(m.viewingSongId ? { viewingSongId: m.viewingSongId } : {}),
+        })),
+        invites: st.invites,
+        sessions: st.sessions,
+        notes: st.notes,
+        chat: st.chat,
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `studios/${st.id}`);
+    }
+  }, []);
+
+  const updateActiveStudio = useCallback(
+    (updater: (current: Studio) => Studio) => {
+      if (!activeStudio) return;
+      const targetId = activeStudio.id;
+      setLocal((prev) => {
+        const nextStudios = prev.studios.map((st) => {
+          if (st.id !== targetId) return st;
+          const updated = { ...updater(st), updatedAt: new Date().toISOString() };
+          void saveStudioCloud(updated);
+          return updated;
+        });
+        return { ...prev, studios: nextStudios };
+      });
+    },
+    [activeStudio, saveStudioCloud]
+  );
+
   // Studio actions
+  const selectStudio = useCallback((studioId: string) => {
+    setLocal((prev) => ({ ...prev, activeStudioId: studioId }));
+  }, []);
+
+  const createStudio = useCallback(
+    (name: string, description = ''): Studio | null => {
+      if (!user) {
+        setAuthModalOpen(true);
+        return null;
+      }
+      const cleanName = name.trim() || `Studio de ${user.name.split(' ')[0]}`;
+      const initials = cleanName
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((w) => w[0]?.toUpperCase() || '')
+        .join('') || 'ST';
+      const studioId = `studio-${Date.now()}`;
+      const newStudio: Studio = {
+        id: studioId,
+        ownerId: user.id,
+        memberUids: [user.id],
+        name: cleanName,
+        description:
+          description.trim() ||
+          'Workspace colaborativo para alinhar repertório, cifras, letras e ensaios.',
+        avatarInitials: initials,
+        accentColor: '#7C3AED',
+        planName: 'Plano V1',
+        maxSessions: 3,
+        members: [
+          {
+            id: `mem-${user.id}`,
+            uid: user.id,
+            name: user.name,
+            email: user.email,
+            role: 'admin',
+            instrument: user.mainInstrument,
+            avatarImage: user.avatarImage,
+            initials: user.initials,
+            online: true,
+          },
+        ],
+        invites: [],
+        sessions: [],
+        notes: [],
+        chat: [],
+        updatedAt: new Date().toISOString(),
+      };
+
+      setLocal((prev) => ({
+        ...prev,
+        studios: [newStudio, ...prev.studios],
+        activeStudioId: newStudio.id,
+      }));
+      void saveStudioCloud(newStudio);
+      showToast(`Studio "${cleanName}" criado.`);
+      return newStudio;
+    },
+    [user, saveStudioCloud, showToast]
+  );
+
+  const deleteStudio = useCallback(
+    (studioId: string) => {
+      if (!user) return;
+      setLocal((prev) => {
+        const remaining = prev.studios.filter((st) => st.id !== studioId);
+        return {
+          ...prev,
+          studios: remaining,
+          activeStudioId:
+            prev.activeStudioId === studioId ? remaining[0]?.id || null : prev.activeStudioId,
+        };
+      });
+      if (auth.currentUser) {
+        void deleteDoc(doc(db, 'studios', studioId)).catch((err) =>
+          handleFirestoreError(err, OperationType.DELETE, `studios/${studioId}`)
+        );
+      }
+      showToast('Studio excluído.');
+    },
+    [user, showToast]
+  );
+
+  const leaveStudio = useCallback(
+    (studioId: string) => {
+      if (!user) return;
+      const target = local.studios.find((st) => st.id === studioId);
+      if (!target) return;
+      if (target.ownerId === user.id) {
+        deleteStudio(studioId);
+        return;
+      }
+      const userEmail = user.email?.trim().toLowerCase();
+      const updated: Studio = {
+        ...target,
+        memberUids: target.memberUids.filter((id) => id !== user.id),
+        members: target.members.filter(
+          (m) =>
+            m.uid !== user.id &&
+            m.id !== user.id &&
+            !(userEmail && m.email?.trim().toLowerCase() === userEmail)
+        ),
+        updatedAt: new Date().toISOString(),
+      };
+      void saveStudioCloud(updated);
+      setLocal((prev) => {
+        const remaining = prev.studios.filter((st) => st.id !== studioId);
+        return {
+          ...prev,
+          studios: remaining,
+          activeStudioId:
+            prev.activeStudioId === studioId ? remaining[0]?.id || null : prev.activeStudioId,
+        };
+      });
+      showToast(`Você saiu de "${target.name}".`);
+    },
+    [user, local.studios, deleteStudio, saveStudioCloud, showToast]
+  );
+
   const createSession = useCallback(
     (name: string, dateLabel: string): { ok: boolean; error?: string } => {
       if (!user) {
         setAuthModalOpen(true);
         return { ok: false };
       }
-      if (local.studio.sessions.length >= local.studio.maxSessions) {
+      if (!activeStudio) {
+        showToast('Crie ou participe de um Studio primeiro.');
+        return { ok: false };
+      }
+      if (activeStudio.sessions.length >= activeStudio.maxSessions) {
         showToast(t.studio.limitReachedTitle);
         return { ok: false, error: t.studio.limitReachedTitle };
       }
@@ -889,68 +1179,62 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         dateLabel: dateLabel.trim() || 'Ensaio agendado',
         songs: [],
       };
-      setLocal((prev) => ({
-        ...prev,
-        studio: {
-          ...prev.studio,
-          sessions: [...prev.studio.sessions, newSess],
-        },
+      updateActiveStudio((st) => ({
+        ...st,
+        sessions: [...st.sessions, newSess],
       }));
       showToast(`Sessão "${newSess.name}" criada.`);
       return { ok: true };
     },
-    [user, local.studio.sessions.length, local.studio.maxSessions, showToast, t.studio.limitReachedTitle]
+    [user, activeStudio, updateActiveStudio, showToast, t.studio.limitReachedTitle]
   );
 
   const deleteSession = useCallback(
     (sessionId: string) => {
-      setLocal((prev) => ({
-        ...prev,
-        studio: {
-          ...prev.studio,
-          sessions: prev.studio.sessions.filter((s) => s.id !== sessionId),
-        },
+      updateActiveStudio((st) => ({
+        ...st,
+        sessions: st.sessions.filter((s) => s.id !== sessionId),
+        notes: st.notes.filter((n) => n.sessionId !== sessionId),
       }));
       showToast('Sessão removida.');
     },
-    [showToast]
+    [updateActiveStudio, showToast]
   );
 
   const addSongToSession = useCallback(
     (sessionId: string, songId: string, targetKey?: string) => {
       requireAuth(() => {
-        setLocal((prev) => ({
-          ...prev,
-          studio: {
-            ...prev.studio,
-            sessions: prev.studio.sessions.map((sess) => {
-              if (sess.id !== sessionId) return sess;
-              if (sess.songs.some((item) => item.songId === songId)) return sess;
-              return { ...sess, songs: [...sess.songs, { songId, targetKey }] };
-            }),
-          },
+        updateActiveStudio((st) => ({
+          ...st,
+          sessions: st.sessions.map((sess) => {
+            if (sess.id !== sessionId) return sess;
+            if (sess.songs.some((item) => item.songId === songId)) return sess;
+            return { ...sess, songs: [...sess.songs, { songId, targetKey }] };
+          }),
         }));
         showToast('Música adicionada à sessão do Studio.');
       });
     },
-    [requireAuth, showToast]
+    [requireAuth, updateActiveStudio, showToast]
   );
 
-  const removeSongFromSession = useCallback((sessionId: string, songId: string) => {
-    setLocal((prev) => ({
-      ...prev,
-      studio: {
-        ...prev.studio,
-        sessions: prev.studio.sessions.map((sess) =>
-          sess.id === sessionId ? { ...sess, songs: sess.songs.filter((s) => s.songId !== songId) } : sess
+  const removeSongFromSession = useCallback(
+    (sessionId: string, songId: string) => {
+      updateActiveStudio((st) => ({
+        ...st,
+        sessions: st.sessions.map((sess) =>
+          sess.id === sessionId
+            ? { ...sess, songs: sess.songs.filter((s) => s.songId !== songId) }
+            : sess
         ),
-      },
-    }));
-  }, []);
+      }));
+    },
+    [updateActiveStudio]
+  );
 
   const addStudioNote = useCallback(
     (sessionId: string, content: string, songId?: string) => {
-      if (!user || !content.trim()) return;
+      if (!user || !content.trim() || !activeStudio) return;
       const note = {
         id: `note-${Date.now()}`,
         sessionId,
@@ -960,148 +1244,235 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         content: content.trim(),
         createdAt: 'Agora',
       };
-      setLocal((prev) => ({
-        ...prev,
-        studio: { ...prev.studio, notes: [note, ...prev.studio.notes] },
+      updateActiveStudio((st) => ({
+        ...st,
+        notes: [note, ...st.notes],
       }));
     },
-    [user]
+    [user, activeStudio, updateActiveStudio]
+  );
+
+  const deleteStudioNote = useCallback(
+    (noteId: string) => {
+      updateActiveStudio((st) => ({
+        ...st,
+        notes: st.notes.filter((n) => n.id !== noteId),
+      }));
+      showToast('Anotação removida.');
+    },
+    [updateActiveStudio, showToast]
   );
 
   const sendChatMessage = useCallback(
     (text: string) => {
-      if (!user || !text.trim()) return;
+      if (!user || !text.trim() || !activeStudio) return;
       const now = new Date();
       const timestamp = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-      setLocal((prev) => ({
-        ...prev,
-        studio: {
-          ...prev.studio,
-          chat: [
-            ...prev.studio.chat,
-            {
-              id: `chat-${Date.now()}`,
-              senderName: user.name.split(' ')[0],
-              senderInstrument: user.mainInstrument,
-              text: text.trim(),
-              timestamp,
-            },
-          ],
-        },
+      updateActiveStudio((st) => ({
+        ...st,
+        chat: [
+          ...st.chat,
+          {
+            id: `chat-${Date.now()}`,
+            senderName: user.name.split(' ')[0],
+            senderInstrument: user.mainInstrument,
+            text: text.trim(),
+            timestamp,
+          },
+        ],
       }));
     },
-    [user]
+    [user, activeStudio, updateActiveStudio]
   );
+
+  const deleteChatMessage = useCallback(
+    (messageId: string) => {
+      updateActiveStudio((st) => ({
+        ...st,
+        chat: st.chat.filter((m) => m.id !== messageId),
+      }));
+    },
+    [updateActiveStudio]
+  );
+
+  const clearStudioChat = useCallback(() => {
+    if (!activeStudio) return;
+    updateActiveStudio((st) => ({
+      ...st,
+      chat: [],
+    }));
+    showToast('Conversa do chat apagada.');
+  }, [activeStudio, updateActiveStudio, showToast]);
 
   const sendStudioInvite = useCallback(
     (email: string, role: StudioRole) => {
-      if (!email.trim()) return;
-      setLocal((prev) => ({
-        ...prev,
-        studio: {
-          ...prev.studio,
-          invites: [
-            {
-              id: `inv-${Date.now()}`,
-              email: email.trim(),
-              role,
-              status: 'pending',
-              sentAt: 'Agora mesmo',
-            },
-            ...prev.studio.invites,
-          ],
-        },
+      if (!email.trim() || !activeStudio) return;
+      updateActiveStudio((st) => ({
+        ...st,
+        invites: [
+          {
+            id: `inv-${Date.now()}`,
+            email: email.trim(),
+            role,
+            status: 'pending',
+            sentAt: 'Agora mesmo',
+          },
+          ...st.invites,
+        ],
       }));
       showToast(`Convite enviado para ${email.trim()}.`);
     },
-    [showToast]
+    [activeStudio, updateActiveStudio, showToast]
+  );
+
+  const addMemberDirect = useCallback(
+    (name: string, email: string, instrument: InstrumentType, role: StudioRole) => {
+      if (!activeStudio) return;
+      const cleanName = name.trim();
+      const cleanEmail = email.trim().toLowerCase();
+      if (!cleanName && !cleanEmail) return;
+      const displayName =
+        cleanName ||
+        cleanEmail.split('@')[0].charAt(0).toUpperCase() + cleanEmail.split('@')[0].slice(1);
+      const initials =
+        displayName
+          .split(/\s+/)
+          .slice(0, 2)
+          .map((w) => w[0]?.toUpperCase() || '')
+          .join('') || 'MS';
+
+      let added = false;
+      updateActiveStudio((st) => {
+        if (cleanEmail && st.members.some((m) => m.email.toLowerCase() === cleanEmail)) {
+          return st;
+        }
+        added = true;
+        return {
+          ...st,
+          members: [
+            ...st.members,
+            {
+              id: `mem-${Date.now()}`,
+              name: displayName,
+              email: cleanEmail || `${displayName.toLowerCase().replace(/\s+/g, '.')}@studio.app`,
+              role,
+              instrument,
+              initials,
+              online: true,
+            },
+          ],
+        };
+      });
+      if (added) showToast(`Integrante "${displayName}" adicionado ao Studio.`);
+    },
+    [activeStudio, updateActiveStudio, showToast]
+  );
+
+  const removeStudioMember = useCallback(
+    (memberId: string) => {
+      if (!activeStudio) return;
+      const target = activeStudio.members.find((m) => m.id === memberId);
+      if (!target) return;
+      if (target.uid === activeStudio.ownerId || (user && target.id === `mem-${user.id}` && activeStudio.ownerId === user.id)) {
+        showToast('O criador do Studio não pode ser removido por aqui.');
+        return;
+      }
+      updateActiveStudio((st) => ({
+        ...st,
+        members: st.members.filter((m) => m.id !== memberId),
+        memberUids: target.uid
+          ? st.memberUids.filter((u) => u !== target.uid || u === st.ownerId)
+          : st.memberUids,
+      }));
+      showToast(`Integrante "${target.name}" removido do Studio.`);
+    },
+    [activeStudio, user, updateActiveStudio, showToast]
   );
 
   const acceptInviteDemo = useCallback(
     (inviteId: string) => {
-      setLocal((prev) => {
-        const inv = prev.studio.invites.find((i) => i.id === inviteId);
-        if (!inv) return prev;
+      if (!activeStudio) return;
+      updateActiveStudio((st) => {
+        const inv = st.invites.find((i) => i.id === inviteId);
+        if (!inv) return st;
         const nameGuess = inv.email.split('@')[0].split('.')[0];
         const capName = nameGuess.charAt(0).toUpperCase() + nameGuess.slice(1);
         return {
-          ...prev,
-          studio: {
-            ...prev.studio,
-            invites: prev.studio.invites.filter((i) => i.id !== inviteId),
-            members: [
-              ...prev.studio.members,
-              {
-                id: `mem-${Date.now()}`,
-                name: capName,
-                email: inv.email,
-                role: inv.role,
-                instrument: 'teclado',
-                initials: capName.slice(0, 2).toUpperCase(),
-                online: true,
-              },
-            ],
-          },
+          ...st,
+          invites: st.invites.filter((i) => i.id !== inviteId),
+          members: [
+            ...st.members,
+            {
+              id: `mem-${Date.now()}`,
+              name: capName,
+              email: inv.email,
+              role: inv.role,
+              instrument: 'teclado',
+              initials: capName.slice(0, 2).toUpperCase(),
+              online: true,
+            },
+          ],
         };
       });
       showToast('Convite aceito! Integrante adicionado ao Studio.');
     },
-    [showToast]
+    [activeStudio, updateActiveStudio, showToast]
   );
 
   const resendInvite = useCallback(
     (inviteId: string) => {
-      setLocal((prev) => ({
-        ...prev,
-        studio: {
-          ...prev.studio,
-          invites: prev.studio.invites.map((i) =>
-            i.id === inviteId ? { ...i, sentAt: 'Reenviado agora' } : i
-          ),
-        },
+      updateActiveStudio((st) => ({
+        ...st,
+        invites: st.invites.map((i) =>
+          i.id === inviteId ? { ...i, sentAt: 'Reenviado agora' } : i
+        ),
       }));
       showToast('Convite reenviado.');
     },
-    [showToast]
+    [updateActiveStudio, showToast]
   );
 
   const cancelInvite = useCallback(
     (inviteId: string) => {
-      setLocal((prev) => ({
-        ...prev,
-        studio: {
-          ...prev.studio,
-          invites: prev.studio.invites.filter((i) => i.id !== inviteId),
-        },
+      updateActiveStudio((st) => ({
+        ...st,
+        invites: st.invites.filter((i) => i.id !== inviteId),
       }));
       showToast('Convite cancelado.');
     },
-    [showToast]
+    [updateActiveStudio, showToast]
   );
 
-  const updateMemberRole = useCallback((memberId: string, role: StudioRole) => {
-    setLocal((prev) => ({
-      ...prev,
-      studio: {
-        ...prev.studio,
-        members: prev.studio.members.map((m) => (m.id === memberId ? { ...m, role } : m)),
-      },
-    }));
-  }, []);
+  const updateMemberRole = useCallback(
+    (memberId: string, role: StudioRole) => {
+      updateActiveStudio((st) => ({
+        ...st,
+        members: st.members.map((m) => (m.id === memberId ? { ...m, role } : m)),
+      }));
+    },
+    [updateActiveStudio]
+  );
 
   const updateStudioSettings = useCallback(
     (name: string, description: string) => {
-      setLocal((prev) => ({
-        ...prev,
-        studio: {
-          ...prev.studio,
-          name: name.trim() || prev.studio.name,
+      updateActiveStudio((st) => {
+        const nextName = name.trim() || st.name;
+        const initials =
+          nextName
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((w) => w[0]?.toUpperCase() || '')
+            .join('') || st.avatarInitials;
+        return {
+          ...st,
+          name: nextName,
+          avatarInitials: initials,
           description: description.trim(),
-        },
-      }));
+        };
+      });
       showToast('Configurações do Studio salvas.');
     },
-    [showToast]
+    [updateActiveStudio, showToast]
   );
 
   const submitReport = useCallback(
@@ -1416,13 +1787,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     allSongs,
     visibleSongs,
     loadingCharts,
-    playlists: local.playlists,
+    playlists: visiblePlaylists,
     personalPlaylists,
     studioPlaylists,
     favoriteSongIds: user ? local.favoriteSongIds : [],
     followedArtistIds: user ? local.followedArtistIds : [],
     history: local.history,
-    studio: local.studio,
+    studios: myStudios,
+    studio: activeStudio,
     reports: local.reports,
     player,
     toastMessage,
@@ -1457,13 +1829,22 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     moveSongInPlaylist,
     saveAuthorialSong,
     deleteAuthorialSong,
+    selectStudio,
+    createStudio,
+    deleteStudio,
+    leaveStudio,
     createSession,
     deleteSession,
     addSongToSession,
     removeSongFromSession,
     addStudioNote,
+    deleteStudioNote,
     sendChatMessage,
+    deleteChatMessage,
+    clearStudioChat,
     sendStudioInvite,
+    addMemberDirect,
+    removeStudioMember,
     acceptInviteDemo,
     resendInvite,
     cancelInvite,

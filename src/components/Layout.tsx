@@ -255,7 +255,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
                 aria-label={t.settings.notifications}
               >
                 <Bell className="w-4 h-4" />
-                {preferences.notificationsEnabled && studio.invites.length > 0 && (
+                {preferences.notificationsEnabled && studio && studio.invites.length > 0 && (
                   <span className="w-2 h-2 rounded-full bg-violet-500 absolute top-1.5 right-1.5" />
                 )}
               </button>
@@ -265,26 +265,34 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
                   <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-2">
                     {t.settings.notifications}
                   </div>
-                  <div className="space-y-2 text-xs">
-                    <div className="p-2.5 rounded-xl bg-zinc-50 dark:bg-white/5">
-                      <p className="font-semibold text-zinc-900 dark:text-white">
-                        {studio.name}
-                      </p>
-                      <p className="text-zinc-500 dark:text-zinc-400 mt-0.5">
-                        {studio.sessions[0]?.name}: 3 músicas prontas para ensaio.
-                      </p>
-                    </div>
-                    {studio.invites.length > 0 && (
+                  {studio ? (
+                    <div className="space-y-2 text-xs">
                       <div className="p-2.5 rounded-xl bg-zinc-50 dark:bg-white/5">
                         <p className="font-semibold text-zinc-900 dark:text-white">
-                          Convite pendente
+                          {studio.name}
                         </p>
                         <p className="text-zinc-500 dark:text-zinc-400 mt-0.5">
-                          {studio.invites[0].email} aguardando aceite.
+                          {studio.sessions[0]
+                            ? `${studio.sessions[0].name}: ${studio.sessions[0].songs.length} ${t.common.songsCount}.`
+                            : 'Nenhuma sessão ativa no momento.'}
                         </p>
                       </div>
-                    )}
-                  </div>
+                      {studio.invites.length > 0 && (
+                        <div className="p-2.5 rounded-xl bg-zinc-50 dark:bg-white/5">
+                          <p className="font-semibold text-zinc-900 dark:text-white">
+                            Convite pendente
+                          </p>
+                          <p className="text-zinc-500 dark:text-zinc-400 mt-0.5">
+                            {studio.invites[0].email} aguardando aceite.
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400 p-2">
+                      Nenhuma notificação de Studio pendente.
+                    </p>
+                  )}
                 </div>
               )}
             </div>

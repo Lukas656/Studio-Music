@@ -1069,22 +1069,12 @@ export const INITIAL_PLAYLISTS: Playlist[] = [
     accentColor: '#4F46E5',
     updatedAt: '2025-02-22',
   },
-  {
-    id: 'pl-studio-set',
-    title: 'Repertório Oficial — Domingo Noite',
-    description: 'Playlist compartilhada do Studio para todos os músicos estudarem em casa.',
-    songIds: ['song-emaus', 'song-deus-cuida', 'song-autoral-ensaio'],
-    ownerId: 'user-lucas',
-    ownerName: 'Lucas Santos',
-    studioId: 'studio-louvor',
-    coverImage: STUDIO_ASSETS.heroBandRehearsal,
-    accentColor: '#8B5CF6',
-    updatedAt: '2025-02-26',
-  },
 ];
 
 export const INITIAL_STUDIO: Studio = {
   id: 'studio-louvor',
+  ownerId: 'user-lucas',
+  memberUids: ['user-lucas'],
   name: 'Banda de Louvor',
   description: 'Workspace colaborativo para alinhar tons, cifras, tablaturas, partituras e letras de ensaio.',
   avatarInitials: 'BL',

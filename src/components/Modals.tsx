@@ -30,7 +30,9 @@ export const StudioModals: React.FC = () => {
     studioModalSongId,
     setStudioModalSongId,
     studio,
+    createSession,
     addSongToSession,
+    navigate,
     reportModalSongId,
     setReportModalSongId,
     submitReport,
@@ -46,7 +48,8 @@ export const StudioModals: React.FC = () => {
   const [newPlTitle, setNewPlTitle] = useState('');
 
   // Studio session target
-  const [selectedSessionId, setSelectedSessionId] = useState(studio.sessions[0]?.id || '');
+  const [selectedSessionId, setSelectedSessionId] = useState(studio?.sessions[0]?.id || '');
+  const [quickSessionName, setQuickSessionName] = useState('');
   const [targetKey, setTargetKey] = useState('');
 
   // Report state
@@ -277,63 +280,132 @@ export const StudioModals: React.FC = () => {
               </button>
             </div>
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const targetSess = selectedSessionId || studio.sessions[0]?.id;
-                if (targetSess) {
-                  addSongToSession(targetSess, studioModalSongId, targetKey.trim() || undefined);
-                }
-                setStudioModalSongId(null);
-                setTargetKey('');
-              }}
-              className="space-y-4"
-            >
-              <div>
-                <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">
-                  {t.modals.selectSession}
-                </label>
-                <select
-                  value={selectedSessionId || studio.sessions[0]?.id || ''}
-                  onChange={(e) => setSelectedSessionId(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm"
-                >
-                  {studio.sessions.map((sess) => (
-                    <option key={sess.id} value={sess.id}>
-                      {sess.name} ({sess.dateLabel})
-                    </option>
-                  ))}
-                </select>
+            {!studio ? (
+              <div className="space-y-4">
+                <p className="text-sm text-zinc-600 dark:text-zinc-300">
+                  {t.studio.noStudiosTitle}. Crie o seu Studio para organizar sessões e repertórios com sua banda.
+                </p>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setStudioModalSongId(null)}
+                    className="px-4 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] text-sm cursor-pointer"
+                  >
+                    {t.common.cancel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStudioModalSongId(null);
+                      navigate({ page: 'studio' });
+                    }}
+                    className="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Users className="w-4 h-4" />
+                    {t.studio.createStudioBtn}
+                  </button>
+                </div>
               </div>
-              <div>
-                <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">
-                  {t.modals.targetKeyLabel}
-                </label>
+            ) : studio.sessions.length === 0 ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const res = createSession(quickSessionName || 'Novo Ensaio', 'Agendado');
+                  if (res.ok) {
+                    setQuickSessionName('');
+                    setStudioModalSongId(null);
+                    navigate({ page: 'studio', tab: 'sessions' });
+                  }
+                }}
+                className="space-y-4"
+              >
+                <p className="text-sm text-zinc-600 dark:text-zinc-300">
+                  O Studio <strong>{studio.name}</strong> ainda está com 0 sessões. Crie uma sessão agora para organizar o ensaio:
+                </p>
                 <input
                   type="text"
-                  value={targetKey}
-                  onChange={(e) => setTargetKey(e.target.value)}
-                  placeholder={`Ex: ${getSongById(studioModalSongId)?.originalKey || 'G'}`}
-                  className="w-full px-3 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm font-mono-chord"
+                  required
+                  value={quickSessionName}
+                  onChange={(e) => setQuickSessionName(e.target.value)}
+                  placeholder="Nome da sessão (ex: Ensaio Domingo)"
+                  className="w-full px-3 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm"
                 />
-              </div>
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setStudioModalSongId(null)}
-                  className="px-4 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] text-sm cursor-pointer"
-                >
-                  {t.common.cancel}
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Music className="w-4 h-4" />
-                  {t.studio.addSongToSession}
-                </button>
-              </div>
-            </form>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setStudioModalSongId(null)}
+                    className="px-4 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] text-sm cursor-pointer"
+                  >
+                    {t.common.cancel}
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    {t.studio.newSession}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const targetSess = selectedSessionId || studio.sessions[0]?.id;
+                  if (targetSess) {
+                    addSongToSession(targetSess, studioModalSongId, targetKey.trim() || undefined);
+                  }
+                  setStudioModalSongId(null);
+                  setTargetKey('');
+                }}
+                className="space-y-4"
+              >
+                <div>
+                  <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">
+                    {t.modals.selectSession}
+                  </label>
+                  <select
+                    value={selectedSessionId || studio.sessions[0]?.id || ''}
+                    onChange={(e) => setSelectedSessionId(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm"
+                  >
+                    {studio.sessions.map((sess) => (
+                      <option key={sess.id} value={sess.id}>
+                        {sess.name} ({sess.dateLabel})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">
+                    {t.modals.targetKeyLabel}
+                  </label>
+                  <input
+                    type="text"
+                    value={targetKey}
+                    onChange={(e) => setTargetKey(e.target.value)}
+                    placeholder={`Ex: ${getSongById(studioModalSongId)?.originalKey || 'G'}`}
+                    className="w-full px-3 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm font-mono-chord"
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setStudioModalSongId(null)}
+                    className="px-4 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] text-sm cursor-pointer"
+                  >
+                    {t.common.cancel}
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Music className="w-4 h-4" />
+                    {t.studio.addSongToSession}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}

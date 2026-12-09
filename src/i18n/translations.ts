@@ -158,6 +158,23 @@ export interface TranslationDictionary {
     studioDescLabel: string;
     saveStudioSettings: string;
     deleteSession: string;
+    removeMember: string;
+    addMemberBtn: string;
+    memberNameLabel: string;
+    memberInstrumentLabel: string;
+    noSessionsTitle: string;
+    noSessionsDesc: string;
+    noStudiosTitle: string;
+    noStudiosDesc: string;
+    createStudioBtn: string;
+    createAnotherStudioBtn: string;
+    deleteStudioBtn: string;
+    leaveStudioBtn: string;
+    clearChatBtn: string;
+    confirmClearChat: string;
+    deleteMessage: string;
+    emptyChat: string;
+    ownerBadge: string;
   };
   create: {
     title: string;
@@ -522,6 +539,23 @@ export const TRANSLATIONS: Record<Locale, TranslationDictionary> = {
       studioDescLabel: 'Descrição do Studio',
       saveStudioSettings: 'Salvar definições do Studio',
       deleteSession: 'Excluir sessão',
+      removeMember: 'Remover integrante',
+      addMemberBtn: 'Adicionar integrante',
+      memberNameLabel: 'Nome do integrante',
+      memberInstrumentLabel: 'Instrumento',
+      noSessionsTitle: 'Nenhuma sessão criada ainda',
+      noSessionsDesc: 'Você pode manter o Studio sem sessões ou criar até 3 sessões de ensaio.',
+      noStudiosTitle: 'Você ainda não participa de nenhum Studio',
+      noStudiosDesc: 'Por privacidade, cada músico vê apenas os Studios que criou ou nos quais foi adicionado como integrante.',
+      createStudioBtn: 'Criar Meu Studio',
+      createAnotherStudioBtn: 'Novo Studio',
+      deleteStudioBtn: 'Excluir Studio',
+      leaveStudioBtn: 'Sair do Studio',
+      clearChatBtn: 'Limpar conversa',
+      confirmClearChat: 'Confirmar limpeza',
+      deleteMessage: 'Excluir mensagem',
+      emptyChat: 'Nenhuma mensagem no chat ainda. Envie a primeira mensagem para o grupo.',
+      ownerBadge: 'Criador',
     },
     create: {
       title: 'Nova composição autoral',
@@ -888,6 +922,23 @@ export const TRANSLATIONS: Record<Locale, TranslationDictionary> = {
       studioDescLabel: 'Studio description',
       saveStudioSettings: 'Save Studio settings',
       deleteSession: 'Delete session',
+      removeMember: 'Remove member',
+      addMemberBtn: 'Add member',
+      memberNameLabel: 'Member name',
+      memberInstrumentLabel: 'Instrument',
+      noSessionsTitle: 'No sessions created yet',
+      noSessionsDesc: 'You can keep your Studio with zero sessions or create up to 3 rehearsal sessions.',
+      noStudiosTitle: 'You do not participate in any Studio yet',
+      noStudiosDesc: 'For privacy, musicians only see Studios they created or participate in as members.',
+      createStudioBtn: 'Create My Studio',
+      createAnotherStudioBtn: 'New Studio',
+      deleteStudioBtn: 'Delete Studio',
+      leaveStudioBtn: 'Leave Studio',
+      clearChatBtn: 'Clear chat',
+      confirmClearChat: 'Confirm clear',
+      deleteMessage: 'Delete message',
+      emptyChat: 'No messages yet. Send the first message to your band.',
+      ownerBadge: 'Owner',
     },
     create: {
       title: 'New original composition',
@@ -1254,6 +1305,23 @@ export const TRANSLATIONS: Record<Locale, TranslationDictionary> = {
       studioDescLabel: 'Descripción',
       saveStudioSettings: 'Guardar ajustes del Studio',
       deleteSession: 'Eliminar sesión',
+      removeMember: 'Eliminar integrante',
+      addMemberBtn: 'Agregar integrante',
+      memberNameLabel: 'Nombre del integrante',
+      memberInstrumentLabel: 'Instrumento',
+      noSessionsTitle: 'Aún no hay sesiones creadas',
+      noSessionsDesc: 'Puedes mantener el Studio sin sesiones o crear hasta 3 sesiones de ensayo.',
+      noStudiosTitle: 'Aún no participas en ningún Studio',
+      noStudiosDesc: 'Por privacidad, solo ves los Studios que creaste o en los que eres integrante.',
+      createStudioBtn: 'Crear Mi Studio',
+      createAnotherStudioBtn: 'Nuevo Studio',
+      deleteStudioBtn: 'Eliminar Studio',
+      leaveStudioBtn: 'Salir del Studio',
+      clearChatBtn: 'Limpiar chat',
+      confirmClearChat: 'Confirmar limpieza',
+      deleteMessage: 'Eliminar mensaje',
+      emptyChat: 'Aún no hay mensajes en el chat.',
+      ownerBadge: 'Creador',
     },
     create: {
       title: 'Nueva composición original',

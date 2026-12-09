@@ -108,10 +108,11 @@ Aplicação web full-stack para músicos, cantores e bandas ensaiarem em conjunt
     - `Público` — visível no perfil e indexado na busca de Explorar.
 
 ### Passo 10 — Meu Studio Colaborativo para Bandas
-- **Workspace da Banda (`src/pages/StudioPage.tsx`):**
-  - **Regra V1 de Sessões:** Suporte a até **3 sessões simultâneas** com bloqueio claro e orientativo ao atingir o limite.
-  - **Visualização por Instrumento na Mesma Música:** Cada integrante da banda (Voz, Violão, Guitarra, Baixo, Teclado, Violino) pode abrir a mesma música da sessão já adaptada ao seu instrumento e formato.
-  - **Colaboração:** Anotações compartilhadas por sessão, chat da banda em tempo real na sessão, playlists do Studio, gestão de cargos (`Administrador`, `Editor`, `Visualizador`) e fluxo de convites por e-mail.
+- **Workspace Privado da Banda (`src/pages/StudioPage.tsx`, `src/context/StudioContext.tsx`):**
+  - **Isolamento por Participação:** Cada músico visualiza apenas os Studios que criou ou nos quais participa como integrante (`ownerId` / `memberUids` sincronizados com o Firestore); quem ainda não faz parte de nenhum grupo vê uma tela para criar o seu próprio Studio.
+  - **Sessões de 0 a 3:** É possível manter o Studio com **0 sessões** (inclusive excluir todas as sessões existentes) ou criar até **3 sessões simultâneas**, com bloqueio orientativo ao atingir o limite do Plano V1.
+  - **Visualização por Instrumento na Mesma Música:** Cada integrante da banda (Voz, Violão, Guitarra, Baixo, Teclado, Violino) pode abrir a música da sessão já adaptada ao seu instrumento e formato.
+  - **Gestão de Integrantes e Chat:** Permite adicionar e **remover integrantes**, alterar cargos (`Administrador`, `Editor`, `Visualizador`), gerenciar convites, excluir anotações e **apagar mensagens individuais ou limpar toda a conversa do chat** para mantê-lo organizado.
 
 ---
 

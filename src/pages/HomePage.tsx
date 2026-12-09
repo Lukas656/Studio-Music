@@ -331,34 +331,62 @@ export const HomePage: React.FC = () => {
 
           {/* Meu Studio Quick Access */}
           <section className="rounded-2xl border border-violet-500/30 bg-gradient-to-br from-violet-950/80 via-[#181326] to-[#13101D] p-5 text-white">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-xl bg-violet-600/30 border border-violet-400/40 flex items-center justify-center font-display font-bold">
-                  {studio.avatarInitials}
+            {studio ? (
+              <>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-11 h-11 rounded-xl bg-violet-600/30 border border-violet-400/40 flex items-center justify-center font-display font-bold">
+                      {studio.avatarInitials}
+                    </div>
+                    <div>
+                      <h2 className="font-display font-bold text-lg">
+                        {t.home.myStudioTitle} · {studio.name}
+                      </h2>
+                      <p className="text-xs text-violet-200/80">{t.home.myStudioSubtitle}</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => requireAuth(() => navigate({ page: 'studio' }))}
+                    className="px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                  >
+                    {t.home.accessStudio}
+                  </button>
                 </div>
-                <div>
-                  <h2 className="font-display font-bold text-lg">{t.home.myStudioTitle} · {studio.name}</h2>
-                  <p className="text-xs text-violet-200/80">{t.home.myStudioSubtitle}</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => requireAuth(() => navigate({ page: 'studio' }))}
-                className="px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold shrink-0 cursor-pointer"
-              >
-                {t.home.accessStudio}
-              </button>
-            </div>
 
-            <div className="mt-4 pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-300">
-              <span className="inline-flex items-center gap-1.5">
-                <Users className="w-3.5 h-3.5 text-violet-400" />
-                {studio.members.length} músicos · {studio.sessions.length}/{studio.maxSessions} {t.home.activeSessions}
-              </span>
-              <span className="font-mono-chord text-violet-300">
-                {studio.sessions[0]?.name}
-              </span>
-            </div>
+                <div className="mt-4 pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-300">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Users className="w-3.5 h-3.5 text-violet-400" />
+                    {studio.members.length} músicos · {studio.sessions.length}/{studio.maxSessions}{' '}
+                    {t.home.activeSessions}
+                  </span>
+                  <span className="font-mono-chord text-violet-300">
+                    {studio.sessions[0]?.name || '0 sessões'}
+                  </span>
+                </div>
+              </>
+            ) : (
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-xl bg-violet-600/30 border border-violet-400/40 flex items-center justify-center font-display font-bold">
+                    <Users className="w-5 h-5 text-violet-200" />
+                  </div>
+                  <div>
+                    <h2 className="font-display font-bold text-lg">{t.home.myStudioTitle}</h2>
+                    <p className="text-xs text-violet-200/80">
+                      Crie seu próprio Studio para ensaiar e compartilhar cifras com sua banda.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => requireAuth(() => navigate({ page: 'studio' }))}
+                  className="px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                >
+                  {t.studio.createStudioBtn}
+                </button>
+              </div>
+            )}
           </section>
         </div>
       </div>

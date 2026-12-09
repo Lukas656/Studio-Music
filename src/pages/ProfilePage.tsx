@@ -267,7 +267,8 @@ export const ProfilePage: React.FC = () => {
                   {user.bio}
                 </p>
                 <p className="text-xs font-mono-chord text-violet-600 dark:text-violet-400 mt-2">
-                  {user.planLabel} · {t.profile.planQuota}: {studio.sessions.length}/{studio.maxSessions}
+                  {user.planLabel} · {t.profile.planQuota}:{' '}
+                  {studio ? `${studio.sessions.length}/${studio.maxSessions}` : 'Nenhum Studio ativo'}
                 </p>
               </div>
             )}

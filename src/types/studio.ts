@@ -136,6 +136,7 @@ export interface Playlist {
 
 export interface StudioMember {
   id: string;
+  uid?: string;
   name: string;
   email: string;
   role: StudioRole;
@@ -187,17 +188,20 @@ export interface ChatMessage {
 
 export interface Studio {
   id: string;
+  ownerId: string;
+  memberUids: string[];
   name: string;
   description: string;
   avatarInitials: string;
   accentColor: string;
   planName: string;
-  maxSessions: number; // V1 rule: 3 active sessions max
+  maxSessions: number; // V1 rule: 3 active sessions max (0 allowed)
   members: StudioMember[];
   invites: StudioInvite[];
   sessions: StudioSession[];
   notes: SharedNote[];
   chat: ChatMessage[];
+  updatedAt?: string;
 }
 
 export interface ListeningEntry {
