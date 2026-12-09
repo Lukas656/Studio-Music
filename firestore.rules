@@ -59,7 +59,7 @@ service cloud.firestore {
     function isValidPlaylist(data) {
       return data.keys().hasAll(['ownerId', 'ownerName', 'title', 'songIds'])
         && data.keys().hasOnly(['id', 'ownerId', 'ownerName', 'title', 'description', 'songIds', 'studioId', 'coverImage', 'accentColor', 'updatedAt'])
-        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
         && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 120
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
         && data.songIds is list && data.songIds.size() <= 100
@@ -96,14 +96,33 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'name', 'memberUids'])
         && data.keys().hasOnly([
           'id', 'ownerId', 'name', 'description', 'avatarInitials', 'coverImage', 'accentColor',
-          'planName', 'maxSessions', 'memberUids', 'members', 'invites',
+          'planName', 'maxSessions', 'memberUids', 'memberRoles', 'members', 'invites',
           'sessions', 'notes', 'chat', 'lastInviteId', 'updatedAt'
         ])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && data.memberUids is list && data.memberUids.size() <= 20
+        && (!('memberRoles' in data) || (data.memberRoles is map && data.memberRoles.size() <= 20))
         && data.ownerId is string && isValidId(data.ownerId)
         && (!('coverImage' in data) || (data.coverImage is string && data.coverImage.size() <= 350000))
         && (!('lastInviteId' in data) || (data.lastInviteId is string && data.lastInviteId.size() <= 128));
+    }
+
+    function studioRole(studioData) {
+      return studioData.ownerId == request.auth.uid
+        ? 'admin'
+        : (('memberRoles' in studioData && request.auth.uid in studioData.memberRoles)
+            ? studioData.memberRoles[request.auth.uid]
+            : 'viewer');
+    }
+
+    function isStudioAdmin(studioData) {
+      return studioData.ownerId == request.auth.uid
+        || (request.auth.uid in studioData.memberUids && studioRole(studioData) == 'admin');
+    }
+
+    function isStudioEditorOrAdmin(studioData) {
+      return isStudioAdmin(studioData)
+        || (request.auth.uid in studioData.memberUids && studioRole(studioData) == 'editor');
     }
 
     function isValidStudioInvite(data, inviteId) {
@@ -134,7 +153,7 @@ service cloud.firestore {
       return ('lastInviteId' in incoming())
         && incoming().lastInviteId is string
         && isValidId(incoming().lastInviteId)
-        && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'members', 'lastInviteId', 'updatedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'members', 'memberRoles', 'lastInviteId', 'updatedAt'])
         && incoming().ownerId == existing().ownerId
         && !(request.auth.uid in existing().memberUids)
         && request.auth.uid in incoming().memberUids
@@ -144,7 +163,38 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/studioInvites/$(incoming().lastInviteId)).data.studioId == studioId
         && get(/databases/$(database)/documents/studioInvites/$(incoming().lastInviteId)).data.status == 'pending'
         && getAfter(/databases/$(database)/documents/studioInvites/$(incoming().lastInviteId)).data.status == 'accepted'
-        && getAfter(/databases/$(database)/documents/studioInvites/$(incoming().lastInviteId)).data.acceptedByUid == request.auth.uid;
+        && getAfter(/databases/$(database)/documents/studioInvites/$(incoming().lastInviteId)).data.acceptedByUid == request.auth.uid
+        && (
+          !('memberRoles' in incoming())
+          || (
+            incoming().memberRoles[request.auth.uid] == get(/databases/$(database)/documents/studioInvites/$(incoming().lastInviteId)).data.role
+            && (
+              !('memberRoles' in existing())
+              ? incoming().memberRoles.size() == 1
+              : incoming().memberRoles.diff(existing().memberRoles).affectedKeys().hasOnly([request.auth.uid])
+            )
+          )
+        );
+    }
+
+    function isSelfLeavingStudio() {
+      return request.auth.uid in existing().memberUids
+        && existing().ownerId != request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'members', 'memberRoles', 'updatedAt'])
+        && incoming().ownerId == existing().ownerId
+        && !(request.auth.uid in incoming().memberUids)
+        && existing().memberUids.hasAll(incoming().memberUids)
+        && incoming().memberUids.size() == existing().memberUids.size() - 1
+        && (!('memberRoles' in incoming()) || !(request.auth.uid in incoming().memberRoles));
+    }
+
+    function isResolvingStudioInviteCleanup() {
+      return request.auth.uid in existing().memberUids
+        && incoming().diff(existing()).affectedKeys().hasOnly(['invites', 'updatedAt'])
+        && incoming().ownerId == existing().ownerId
+        && ('invites' in existing()) && existing().invites is list
+        && ('invites' in incoming()) && incoming().invites is list
+        && incoming().invites.size() < existing().invites.size();
     }
 
     function isValidReport(data) {
@@ -178,7 +228,7 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isOwner(userId);
     }
 
-    // Playlists: owner-scoped CRUD + shared Studio read for Studio members
+    // Playlists: owner-scoped CRUD + Studio Editor/Admin editing on shared Studio playlists
     match /playlists/{playlistId} {
       allow get: if isValidId(playlistId) && isSignedIn() && (
         existing().ownerId == request.auth.uid
@@ -190,12 +240,38 @@ service cloud.firestore {
         || (resource.data.studioId is string && resource.data.studioId.size() > 0
             && request.auth.uid in get(/databases/$(database)/documents/studios/$(resource.data.studioId)).data.memberUids)
       );
-      allow create: if isValidId(playlistId) && isSignedIn() && isValidPlaylist(incoming());
-      allow update: if isValidId(playlistId) && isSignedIn()
-        && existing().ownerId == request.auth.uid
+      allow create: if isValidId(playlistId) && isSignedIn()
         && isValidPlaylist(incoming())
-        && incoming().ownerId == existing().ownerId;
-      allow delete: if isValidId(playlistId) && isSignedIn() && existing().ownerId == request.auth.uid;
+        && incoming().ownerId == request.auth.uid
+        && (
+          !('studioId' in incoming())
+          || incoming().studioId == ''
+          || (
+            isValidId(incoming().studioId)
+            && exists(/databases/$(database)/documents/studios/$(incoming().studioId))
+            && isStudioEditorOrAdmin(get(/databases/$(database)/documents/studios/$(incoming().studioId)).data)
+          )
+        );
+      allow update: if isValidId(playlistId) && isSignedIn()
+        && isValidPlaylist(incoming())
+        && incoming().ownerId == existing().ownerId
+        && (
+          existing().ownerId == request.auth.uid
+          || (
+            existing().studioId is string && existing().studioId.size() > 0
+            && ('studioId' in incoming()) && incoming().studioId == existing().studioId
+            && exists(/databases/$(database)/documents/studios/$(existing().studioId))
+            && isStudioEditorOrAdmin(get(/databases/$(database)/documents/studios/$(existing().studioId)).data)
+          )
+        );
+      allow delete: if isValidId(playlistId) && isSignedIn() && (
+        existing().ownerId == request.auth.uid
+        || (
+          existing().studioId is string && existing().studioId.size() > 0
+          && exists(/databases/$(database)/documents/studios/$(existing().studioId))
+          && isStudioEditorOrAdmin(get(/databases/$(database)/documents/studios/$(existing().studioId)).data)
+        )
+      );
     }
 
     // Authorial Songs: public readable by everyone; private/studio readable by author
@@ -214,7 +290,7 @@ service cloud.firestore {
       allow delete: if isValidId(songId) && isSignedIn() && existing().authorId == request.auth.uid;
     }
 
-    // Collaborative Studios: accessible to owner or listed memberUids, plus atomic join via valid invite
+    // Collaborative Studios: RBAC enforced (Admin full control, Editor songs/info/notes/chat, Viewer read-only + leave)
     match /studios/{studioId} {
       allow get: if isValidId(studioId) && isSignedIn()
         && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
@@ -227,14 +303,25 @@ service cloud.firestore {
         && isValidStudio(incoming())
         && incoming().ownerId == existing().ownerId
         && (
-          existing().ownerId == request.auth.uid
-          || request.auth.uid in existing().memberUids
+          (
+            isStudioAdmin(existing())
+            && incoming().ownerId in incoming().memberUids
+          )
+          || (
+            isStudioEditorOrAdmin(existing())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'description', 'avatarInitials', 'coverImage',
+              'sessions', 'notes', 'chat', 'updatedAt'
+            ])
+          )
+          || isSelfLeavingStudio()
+          || isResolvingStudioInviteCleanup()
           || isAcceptingStudioInvite(studioId)
         );
       allow delete: if isValidId(studioId) && isSignedIn() && existing().ownerId == request.auth.uid;
     }
 
-    // Studio Invites: targeted in-app inbox + shareable token link lookup
+    // Studio Invites: targeted in-app inbox + shareable token link lookup; creation/cancellation restricted to Studio Admins
     match /studioInvites/{inviteId} {
       allow get: if isValidId(inviteId) && isSignedIn() && (
         existing().inviterUid == request.auth.uid
@@ -245,16 +332,18 @@ service cloud.firestore {
       allow list: if isSignedIn() && (
         resource.data.inviterUid == request.auth.uid
         || (request.auth.token.email is string && resource.data.recipientEmail == request.auth.token.email.lower())
+        || (
+          isValidId(resource.data.studioId)
+          && exists(/databases/$(database)/documents/studios/$(resource.data.studioId))
+          && request.auth.uid in get(/databases/$(database)/documents/studios/$(resource.data.studioId)).data.memberUids
+        )
       );
       allow create: if isValidId(inviteId) && isSignedIn()
         && isValidStudioInvite(incoming(), inviteId)
         && incoming().inviterUid == request.auth.uid
         && incoming().status == 'pending'
         && exists(/databases/$(database)/documents/studios/$(incoming().studioId))
-        && (
-          get(/databases/$(database)/documents/studios/$(incoming().studioId)).data.ownerId == request.auth.uid
-          || request.auth.uid in get(/databases/$(database)/documents/studios/$(incoming().studioId)).data.memberUids
-        );
+        && isStudioAdmin(get(/databases/$(database)/documents/studios/$(incoming().studioId)).data);
       allow update: if isValidId(inviteId) && isSignedIn()
         && isValidStudioInvite(incoming(), inviteId)
         && incoming().studioId == existing().studioId
@@ -263,14 +352,29 @@ service cloud.firestore {
         && incoming().token == existing().token
         && incoming().createdAt == existing().createdAt
         && (
-          (existing().inviterUid == request.auth.uid && incoming().status in ['pending', 'cancelled'])
+          (
+            (
+              existing().inviterUid == request.auth.uid
+              || (
+                exists(/databases/$(database)/documents/studios/$(existing().studioId))
+                && isStudioAdmin(get(/databases/$(database)/documents/studios/$(existing().studioId)).data)
+              )
+            )
+            && incoming().status in ['pending', 'cancelled']
+          )
           || (
             existing().status == 'pending'
             && incoming().status in ['accepted', 'declined']
             && (incoming().status == 'declined' || incoming().acceptedByUid == request.auth.uid)
           )
         );
-      allow delete: if isValidId(inviteId) && isSignedIn() && existing().inviterUid == request.auth.uid;
+      allow delete: if isValidId(inviteId) && isSignedIn() && (
+        existing().inviterUid == request.auth.uid
+        || (
+          exists(/databases/$(database)/documents/studios/$(existing().studioId))
+          && isStudioAdmin(get(/databases/$(database)/documents/studios/$(existing().studioId)).data)
+        )
+      );
     }
 
     // Moderation Reports: reporter creates and reads own reports

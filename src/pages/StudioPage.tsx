@@ -41,6 +41,7 @@ export const StudioPage: React.FC<{
     user,
     studios,
     studio,
+    activeStudioRole,
     studioPlaylists,
     visibleSongs,
     getSongById,
@@ -207,6 +208,10 @@ export const StudioPage: React.FC<{
     : [];
   const atLimit = studio.sessions.length >= studio.maxSessions;
   const isOwner = Boolean(user && studio.ownerId === user.id);
+  const effectiveRole = activeStudioRole || (isOwner ? 'admin' : 'viewer');
+  const isAdmin = effectiveRole === 'admin';
+  const canEdit = effectiveRole === 'admin' || effectiveRole === 'editor';
+  const isViewer = !canEdit;
 
   return (
     <div className="space-y-6">
@@ -232,6 +237,9 @@ export const StudioPage: React.FC<{
                 <h1 className="font-display font-extrabold text-2xl text-zinc-900 dark:text-white truncate">
                   {studio.name}
                 </h1>
+                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-lg bg-violet-600/15 text-violet-600 dark:text-violet-300 shrink-0">
+                  {t.roles[effectiveRole]}
+                </span>
                 {studios.length > 1 && (
                   <select
                     value={studio.id}
@@ -263,14 +271,16 @@ export const StudioPage: React.FC<{
               <Plus className="w-4 h-4 text-violet-500" />
               <span>{t.studio.createAnotherStudioBtn}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setInviteOpen(true)}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold cursor-pointer"
-            >
-              <UserPlus className="w-4 h-4" />
-              <span>{t.studio.invite}</span>
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setInviteOpen(true)}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold cursor-pointer"
+              >
+                <UserPlus className="w-4 h-4" />
+                <span>{t.studio.invite}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setTab('settings')}
@@ -299,6 +309,11 @@ export const StudioPage: React.FC<{
             </button>
           ))}
         </div>
+        {isViewer && (
+          <div className="mt-4 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-white/5 px-3.5 py-2.5 text-xs text-zinc-600 dark:text-zinc-300">
+            Modo Visualizador: você pode acompanhar ensaios, abrir cifras/partituras, ler anotações e ouvir playlists. Editores podem adicionar músicas e alterar informações do grupo, e somente o Administrador remove integrantes ou envia convites.
+          </div>
+        )}
       </section>
 
       {/* TAB 1: 3-Column Collaborative Sessions View (0 to 3 sessions allowed) */}
@@ -315,15 +330,17 @@ export const StudioPage: React.FC<{
                   {studio.sessions.length} {t.studio.ofMax} {studio.maxSessions}
                 </p>
               </div>
-              <button
-                type="button"
-                disabled={atLimit}
-                onClick={() => setNewSessionOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:bg-zinc-400 dark:disabled:bg-zinc-700 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{t.studio.newSession}</span>
-              </button>
+              {canEdit && (
+                <button
+                  type="button"
+                  disabled={atLimit}
+                  onClick={() => setNewSessionOpen((v) => !v)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:bg-zinc-400 dark:disabled:bg-zinc-700 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{t.studio.newSession}</span>
+                </button>
+              )}
             </div>
 
             {atLimit && (
@@ -422,14 +439,16 @@ export const StudioPage: React.FC<{
                             {sess.dateLabel} · {sess.songs.length} {t.common.songsCount}
                           </div>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => deleteSession(sess.id)}
-                          className="p-1 text-zinc-400 hover:text-rose-500 cursor-pointer"
-                          title={t.studio.deleteSession}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => deleteSession(sess.id)}
+                            className="p-1 text-zinc-400 hover:text-rose-500 cursor-pointer"
+                            title={t.studio.deleteSession}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
 
                       {isSelected && (
@@ -465,45 +484,49 @@ export const StudioPage: React.FC<{
                                   >
                                     <Play className="w-3 h-3" />
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => removeSongFromSession(sess.id, s.id)}
-                                    className="p-1 text-zinc-400 hover:text-rose-500 cursor-pointer"
-                                  >
-                                    <X className="w-3 h-3" />
-                                  </button>
+                                  {canEdit && (
+                                    <button
+                                      type="button"
+                                      onClick={() => removeSongFromSession(sess.id, s.id)}
+                                      className="p-1 text-zinc-400 hover:text-rose-500 cursor-pointer"
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  )}
                                 </div>
                               </div>
                             );
                           })}
 
                           {/* Quick Add Song to Session */}
-                          <div className="flex gap-1.5 pt-2">
-                            <select
-                              value={addSongPick}
-                              onChange={(e) => setAddSongPick(e.target.value)}
-                              className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#0E0C15] text-xs"
-                            >
-                              <option value="">{t.studio.addSongToSession}...</option>
-                              {visibleSongs.map((s) => (
-                                <option key={s.id} value={s.id}>
-                                  {s.title} ({s.originalKey})
-                                </option>
-                              ))}
-                            </select>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (addSongPick) {
-                                  addSongToSession(sess.id, addSongPick);
-                                  setAddSongPick('');
-                                }
-                              }}
-                              className="px-2.5 py-1.5 rounded-lg bg-violet-600 text-white text-xs font-semibold cursor-pointer"
-                            >
-                              +
-                            </button>
-                          </div>
+                          {canEdit && (
+                            <div className="flex gap-1.5 pt-2">
+                              <select
+                                value={addSongPick}
+                                onChange={(e) => setAddSongPick(e.target.value)}
+                                className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#0E0C15] text-xs"
+                              >
+                                <option value="">{t.studio.addSongToSession}...</option>
+                                {visibleSongs.map((s) => (
+                                  <option key={s.id} value={s.id}>
+                                    {s.title} ({s.originalKey})
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (addSongPick) {
+                                    addSongToSession(sess.id, addSongPick);
+                                    setAddSongPick('');
+                                  }
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-violet-600 text-white text-xs font-semibold cursor-pointer"
+                              >
+                                +
+                              </button>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -600,32 +623,36 @@ export const StudioPage: React.FC<{
             </h2>
 
             {activeSession ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!noteInput.trim()) return;
-                  addStudioNote(activeSession.id, noteInput, primarySongId);
-                  setNoteInput('');
-                }}
-                className="space-y-2"
-              >
-                <textarea
-                  rows={2}
-                  value={noteInput}
-                  onChange={(e) => setNoteInput(e.target.value)}
-                  placeholder={t.studio.addNotePlaceholder}
-                  className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-xs sm:text-sm focus:outline-none focus:border-violet-500"
-                />
-                <button
-                  type="submit"
-                  className="w-full py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold cursor-pointer"
+              canEdit ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!noteInput.trim()) return;
+                    addStudioNote(activeSession.id, noteInput, primarySongId);
+                    setNoteInput('');
+                  }}
+                  className="space-y-2"
                 >
-                  {t.studio.sendNote}
-                </button>
-              </form>
+                  <textarea
+                    rows={2}
+                    value={noteInput}
+                    onChange={(e) => setNoteInput(e.target.value)}
+                    placeholder={t.studio.addNotePlaceholder}
+                    className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-xs sm:text-sm focus:outline-none focus:border-violet-500"
+                  />
+                  <button
+                    type="submit"
+                    className="w-full py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    {t.studio.sendNote}
+                  </button>
+                </form>
+              ) : null
             ) : (
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                Crie uma sessão para registrar anotações vinculadas ao ensaio.
+                {canEdit
+                  ? 'Crie uma sessão para registrar anotações vinculadas ao ensaio.'
+                  : 'Nenhuma sessão selecionada para exibir anotações.'}
               </p>
             )}
 
@@ -641,14 +668,16 @@ export const StudioPage: React.FC<{
                     </span>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <span>{note.createdAt}</span>
-                      <button
-                        type="button"
-                        onClick={() => deleteStudioNote(note.id)}
-                        className="p-0.5 text-zinc-400 hover:text-rose-500 cursor-pointer"
-                        title={t.common.delete}
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => deleteStudioNote(note.id)}
+                          className="p-0.5 text-zinc-400 hover:text-rose-500 cursor-pointer"
+                          title={t.common.delete}
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
                     </div>
                   </div>
                   <p className="text-xs sm:text-sm text-zinc-700 dark:text-zinc-200">
@@ -667,43 +696,45 @@ export const StudioPage: React.FC<{
           <div className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 space-y-4">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <p className="text-sm text-zinc-600 dark:text-zinc-300">{t.studio.sharedPlaylistsDesc}</p>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!newPlTitle.trim()) return;
-                  createPlaylist(
-                    newPlTitle,
-                    `Playlist compartilhada de ${studio.name}`,
-                    visibleSongs[0]?.id ? [visibleSongs[0].id] : [],
-                    studio.id,
-                    newPlCover
-                  );
-                  setNewPlTitle('');
-                  setNewPlCover('');
-                }}
-                className="flex flex-wrap items-center gap-3"
-              >
-                <CoverPicker
-                  value={newPlCover}
-                  onChange={setNewPlCover}
-                  alt={newPlTitle || 'Nova Playlist'}
-                  variant="playlist"
-                  compact
-                />
-                <input
-                  type="text"
-                  value={newPlTitle}
-                  onChange={(e) => setNewPlTitle(e.target.value)}
-                  placeholder={t.studio.createSharedPlaylist}
-                  className="px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm"
-                />
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-violet-600 text-white text-sm font-semibold cursor-pointer"
+              {canEdit && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!newPlTitle.trim()) return;
+                    createPlaylist(
+                      newPlTitle,
+                      `Playlist compartilhada de ${studio.name}`,
+                      visibleSongs[0]?.id ? [visibleSongs[0].id] : [],
+                      studio.id,
+                      newPlCover
+                    );
+                    setNewPlTitle('');
+                    setNewPlCover('');
+                  }}
+                  className="flex flex-wrap items-center gap-3"
                 >
-                  <Plus className="w-4 h-4" />
-                </button>
-              </form>
+                  <CoverPicker
+                    value={newPlCover}
+                    onChange={setNewPlCover}
+                    alt={newPlTitle || 'Nova Playlist'}
+                    variant="playlist"
+                    compact
+                  />
+                  <input
+                    type="text"
+                    value={newPlTitle}
+                    onChange={(e) => setNewPlTitle(e.target.value)}
+                    placeholder={t.studio.createSharedPlaylist}
+                    className="px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm"
+                  />
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-violet-600 text-white text-sm font-semibold cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                </form>
+              )}
             </div>
           </div>
 
@@ -785,18 +816,20 @@ export const StudioPage: React.FC<{
                         </>
                       ) : (
                         <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingPlId(pl.id);
-                              setEditPlTitle(pl.title);
-                              setEditPlCover(pl.coverImage || '');
-                            }}
-                            className="p-2 rounded-lg text-zinc-400 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
-                            title={t.library.editPlaylist}
-                          >
-                            <Pencil className="w-4 h-4" />
-                          </button>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingPlId(pl.id);
+                                setEditPlTitle(pl.title);
+                                setEditPlCover(pl.coverImage || '');
+                              }}
+                              className="p-2 rounded-lg text-zinc-400 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+                              title={t.library.editPlaylist}
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => playPlaylist(pl.id)}
@@ -826,7 +859,7 @@ export const StudioPage: React.FC<{
               </span>
             </div>
 
-            {studio.chat.length > 0 && (
+            {isAdmin && studio.chat.length > 0 && (
               <div className="flex items-center gap-2">
                 {confirmClearChat ? (
                   <>
@@ -880,14 +913,16 @@ export const StudioPage: React.FC<{
                     </span>
                     <div className="flex items-center gap-2 shrink-0">
                       <span className="font-mono-chord">{msg.timestamp}</span>
-                      <button
-                        type="button"
-                        onClick={() => deleteChatMessage(msg.id)}
-                        className="p-1 text-zinc-400 hover:text-rose-500 cursor-pointer"
-                        title={t.studio.deleteMessage}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => deleteChatMessage(msg.id)}
+                          className="p-1 text-zinc-400 hover:text-rose-500 cursor-pointer"
+                          title={t.studio.deleteMessage}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
                   <p className="text-sm text-zinc-700 dark:text-zinc-200">{msg.text}</p>
@@ -896,30 +931,36 @@ export const StudioPage: React.FC<{
             </div>
           )}
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!chatInput.trim()) return;
-              sendChatMessage(chatInput);
-              setChatInput('');
-            }}
-            className="flex gap-2 pt-2 border-t border-zinc-100 dark:border-white/5"
-          >
-            <input
-              type="text"
-              value={chatInput}
-              onChange={(e) => setChatInput(e.target.value)}
-              placeholder={t.studio.chatPlaceholder}
-              className="flex-1 px-4 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm focus:outline-none focus:border-violet-500"
-            />
-            <button
-              type="submit"
-              className="px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+          {canEdit ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!chatInput.trim()) return;
+                sendChatMessage(chatInput);
+                setChatInput('');
+              }}
+              className="flex gap-2 pt-2 border-t border-zinc-100 dark:border-white/5"
             >
-              <Send className="w-4 h-4" />
-              <span>{t.studio.sendMessage}</span>
-            </button>
-          </form>
+              <input
+                type="text"
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                placeholder={t.studio.chatPlaceholder}
+                className="flex-1 px-4 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm focus:outline-none focus:border-violet-500"
+              />
+              <button
+                type="submit"
+                className="px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Send className="w-4 h-4" />
+                <span>{t.studio.sendMessage}</span>
+              </button>
+            </form>
+          ) : (
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 pt-2 border-t border-zinc-100 dark:border-white/5">
+              Visualizadores têm acesso somente leitura ao chat do Studio.
+            </p>
+          )}
         </section>
       )}
 
@@ -934,17 +975,19 @@ export const StudioPage: React.FC<{
                   {t.studio.activeMembers}
                 </h2>
               </div>
-              <button
-                type="button"
-                onClick={() => setDirectAddOpen((v) => !v)}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-violet-600 dark:text-violet-400 hover:underline cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{t.studio.addMemberBtn}</span>
-              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setDirectAddOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-violet-600 dark:text-violet-400 hover:underline cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{t.studio.addMemberBtn}</span>
+                </button>
+              )}
             </div>
 
-            {directAddOpen && (
+            {isAdmin && directAddOpen && (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -1016,6 +1059,9 @@ export const StudioPage: React.FC<{
               {studio.members.map((m) => {
                 const isStudioOwner =
                   m.uid === studio.ownerId || (user && m.id === `mem-${user.id}` && studio.ownerId === user.id);
+                const isSelf = Boolean(
+                  user && (m.uid === user.id || m.id === `mem-${user.id}` || m.id === user.id)
+                );
                 return (
                   <div key={m.id} className="py-3 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
@@ -1045,17 +1091,23 @@ export const StudioPage: React.FC<{
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      <select
-                        value={m.role}
-                        onChange={(e) => updateMemberRole(m.id, e.target.value as StudioRole)}
-                        className="px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-xs"
-                      >
-                        <option value="admin">{t.roles.admin}</option>
-                        <option value="editor">{t.roles.editor}</option>
-                        <option value="viewer">{t.roles.viewer}</option>
-                      </select>
+                      {isAdmin && !isStudioOwner ? (
+                        <select
+                          value={m.role}
+                          onChange={(e) => updateMemberRole(m.id, e.target.value as StudioRole)}
+                          className="px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-xs"
+                        >
+                          <option value="admin">{t.roles.admin}</option>
+                          <option value="editor">{t.roles.editor}</option>
+                          <option value="viewer">{t.roles.viewer}</option>
+                        </select>
+                      ) : (
+                        <span className="px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-xs font-medium text-zinc-600 dark:text-zinc-300">
+                          {t.roles[isStudioOwner ? 'admin' : m.role]}
+                        </span>
+                      )}
 
-                      {!isStudioOwner && (
+                      {isAdmin && !isStudioOwner && !isSelf && (
                         <button
                           type="button"
                           onClick={() => removeStudioMember(m.id)}
@@ -1077,13 +1129,15 @@ export const StudioPage: React.FC<{
               <h2 className="font-display font-bold text-base text-zinc-900 dark:text-white">
                 {t.studio.pendingInvites}
               </h2>
-              <button
-                type="button"
-                onClick={() => setInviteOpen(true)}
-                className="text-xs font-semibold text-violet-600 dark:text-violet-400 hover:underline cursor-pointer"
-              >
-                + {t.studio.invite}
-              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setInviteOpen(true)}
+                  className="text-xs font-semibold text-violet-600 dark:text-violet-400 hover:underline cursor-pointer"
+                >
+                  + {t.studio.invite}
+                </button>
+              )}
             </div>
             {studio.invites.length === 0 ? (
               <p className="text-sm text-zinc-500">Nenhum convite pendente.</p>
@@ -1104,41 +1158,45 @@ export const StudioPage: React.FC<{
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
                       <span>{inv.sentAt}</span>
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const url = getInviteShareUrl(inv);
-                            navigator.clipboard?.writeText(url).catch(() => {});
-                            showToast('Link de convite copiado!');
-                          }}
-                          className="inline-flex items-center gap-1 text-sky-500 font-semibold hover:underline cursor-pointer"
-                        >
-                          <Link2 className="w-3 h-3" />
-                          <span>Copiar link</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => acceptInviteDemo(inv.id)}
-                          className="text-emerald-500 font-semibold hover:underline cursor-pointer"
-                        >
-                          {t.studio.acceptInviteDemo}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => resendInvite(inv.id)}
-                          className="text-violet-500 hover:underline cursor-pointer"
-                        >
-                          {t.studio.resendInvite}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => cancelInvite(inv.id)}
-                          className="text-rose-500 hover:underline cursor-pointer"
-                        >
-                          {t.studio.cancelInvite}
-                        </button>
-                      </div>
+                      {isAdmin && (
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const url = getInviteShareUrl(inv);
+                              navigator.clipboard?.writeText(url).catch(() => {});
+                              showToast('Link de convite copiado!');
+                            }}
+                            className="inline-flex items-center gap-1 text-sky-500 font-semibold hover:underline cursor-pointer"
+                          >
+                            <Link2 className="w-3 h-3" />
+                            <span>Copiar link</span>
+                          </button>
+                          {user?.provider !== 'google' && (
+                            <button
+                              type="button"
+                              onClick={() => acceptInviteDemo(inv.id)}
+                              className="text-emerald-500 font-semibold hover:underline cursor-pointer"
+                            >
+                              {t.studio.acceptInviteDemo}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => resendInvite(inv.id)}
+                            className="text-violet-500 hover:underline cursor-pointer"
+                          >
+                            {t.studio.resendInvite}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => cancelInvite(inv.id)}
+                            className="text-rose-500 hover:underline cursor-pointer"
+                          >
+                            {t.studio.cancelInvite}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -1154,50 +1212,75 @@ export const StudioPage: React.FC<{
           <h2 className="font-display font-bold text-lg text-zinc-900 dark:text-white">
             {t.studio.tabs.settings}
           </h2>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              updateStudioSettings(studioName, studioDesc, studioCover);
-            }}
-            className="space-y-4"
-          >
-            <CoverPicker
-              value={studioCover}
-              onChange={setStudioCover}
-              alt={studioName || studio.name}
-              initials={studio.avatarInitials}
-              variant="artist"
-              label="Capa do Studio (opcional)"
-            />
-            <div>
-              <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
-                {t.studio.studioNameLabel}
-              </label>
-              <input
-                type="text"
-                value={studioName}
-                onChange={(e) => setStudioName(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
-                {t.studio.studioDescLabel}
-              </label>
-              <textarea
-                rows={3}
-                value={studioDesc}
-                onChange={(e) => setStudioDesc(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm"
-              />
-            </div>
-            <button
-              type="submit"
-              className="px-5 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold cursor-pointer"
+          {canEdit ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                updateStudioSettings(studioName, studioDesc, studioCover);
+              }}
+              className="space-y-4"
             >
-              {t.studio.saveStudioSettings}
-            </button>
-          </form>
+              <CoverPicker
+                value={studioCover}
+                onChange={setStudioCover}
+                alt={studioName || studio.name}
+                initials={studio.avatarInitials}
+                variant="artist"
+                label="Capa do Studio (opcional)"
+              />
+              <div>
+                <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                  {t.studio.studioNameLabel}
+                </label>
+                <input
+                  type="text"
+                  value={studioName}
+                  onChange={(e) => setStudioName(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                  {t.studio.studioDescLabel}
+                </label>
+                <textarea
+                  rows={3}
+                  value={studioDesc}
+                  onChange={(e) => setStudioDesc(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm"
+                />
+              </div>
+              <button
+                type="submit"
+                className="px-5 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold cursor-pointer"
+              >
+                {t.studio.saveStudioSettings}
+              </button>
+            </form>
+          ) : (
+            <div className="space-y-4">
+              <div className="flex items-center gap-4">
+                <SafeArtwork
+                  src={studio.coverImage}
+                  alt={studio.name}
+                  initials={studio.avatarInitials}
+                  variant="artist"
+                  className="w-16 h-16 rounded-2xl shrink-0"
+                />
+                <div className="min-w-0">
+                  <div className="font-display font-bold text-base text-zinc-900 dark:text-white">
+                    {studio.name}
+                  </div>
+                  <p className="text-sm text-zinc-600 dark:text-zinc-300 mt-1">
+                    {studio.description}
+                  </p>
+                </div>
+              </div>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                Apenas Editores e Administradores podem alterar as informações do grupo.
+              </p>
+            </div>
+          )}
 
           <div className="pt-5 border-t border-zinc-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
             {isOwner ? (

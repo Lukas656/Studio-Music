@@ -213,6 +213,7 @@ export interface Studio {
   id: string;
   ownerId: string;
   memberUids: string[];
+  memberRoles?: Record<string, StudioRole>;
   name: string;
   description: string;
   avatarInitials: string;

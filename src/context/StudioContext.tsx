@@ -93,8 +93,56 @@ function userParticipatesInStudio(studio: Studio, user: UserProfile | null): boo
     (m) =>
       m.uid === user.id ||
       m.id === user.id ||
+      m.id === `mem-${user.id}` ||
       (userEmail && m.email?.trim().toLowerCase() === userEmail)
   );
+}
+
+function getStudioMemberRole(studio: Studio | null, user: UserProfile | null): StudioRole | null {
+  if (!studio || !user) return null;
+  if (studio.ownerId === user.id) return 'admin';
+  if (studio.memberRoles && studio.memberRoles[user.id]) {
+    return studio.memberRoles[user.id];
+  }
+  const userEmail = user.email?.trim().toLowerCase();
+  const matched = studio.members.find(
+    (m) =>
+      m.uid === user.id ||
+      m.id === user.id ||
+      m.id === `mem-${user.id}` ||
+      (userEmail && m.email?.trim().toLowerCase() === userEmail)
+  );
+  if (matched) return matched.role;
+  if (Array.isArray(studio.memberUids) && studio.memberUids.includes(user.id)) {
+    return 'viewer';
+  }
+  return null;
+}
+
+function buildMemberRolesMap(st: Studio, ownerId: string): Record<string, StudioRole> {
+  const map: Record<string, StudioRole> = { [ownerId]: 'admin' };
+  for (const m of st.members) {
+    const uid = m.uid || (m.id.startsWith('mem-') ? m.id.slice(4) : '');
+    if (uid && /^[a-zA-Z0-9_\-]+$/.test(uid)) {
+      map[uid] = uid === ownerId ? 'admin' : m.role;
+    }
+  }
+  return map;
+}
+
+function stripResolvedStudioInvites(
+  st: Studio,
+  resolvedInviteIds?: Set<string>
+): Studio['invites'] {
+  const activeEmails = new Set(
+    st.members.map((m) => m.email?.trim().toLowerCase()).filter(Boolean)
+  );
+  return (st.invites || []).filter((inv) => {
+    if (inv.status && inv.status !== 'pending') return false;
+    if (resolvedInviteIds && resolvedInviteIds.has(inv.id)) return false;
+    if (inv.email && activeEmails.has(inv.email.trim().toLowerCase())) return false;
+    return true;
+  });
 }
 
 function loadLocalState(): PersistedLocalState {
@@ -177,6 +225,8 @@ interface StudioContextValue {
   history: ListeningEntry[];
   studios: Studio[];
   studio: Studio | null;
+  activeStudioRole: StudioRole | null;
+  getUserRoleInStudio: (studioId: string) => StudioRole | null;
   reports: ModerationReport[];
   player: PlayerState;
   toastMessage: string | null;
@@ -352,6 +402,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const advanceNextTrackRef = useRef<() => void>(() => {});
   const toastTimerRef = useRef<number | null>(null);
   const beatStepRef = useRef(0);
+  const resolvedInviteIdsRef = useRef<Set<string>>(new Set());
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -504,7 +555,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const data = docSnap.data() as Studio;
           cloudStudioMap.set(docSnap.id, { ...data, id: data.id || docSnap.id });
         }
-        const cloudStudios = Array.from(cloudStudioMap.values());
+        const cloudStudios = Array.from(cloudStudioMap.values()).map((st) => ({
+          ...st,
+          invites: stripResolvedStudioInvites(st, resolvedInviteIdsRef.current),
+        }));
         if (cloudStudios.length > 0) {
           setLocal((prev) => {
             const merged = [...cloudStudios];
@@ -610,7 +664,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       (snapshot) => {
         const cloudStudios = snapshot.docs.map((d) => {
           const data = d.data() as Studio;
-          return { ...data, id: data.id || d.id };
+          const normalized: Studio = { ...data, id: data.id || d.id };
+          return {
+            ...normalized,
+            invites: stripResolvedStudioInvites(normalized, resolvedInviteIdsRef.current),
+          };
         });
         setLocal((prev) => {
           // Keep locally created offline studios if any, merge latest cloud state cleanly
@@ -655,7 +713,45 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
     }
 
-    // Also observe sent invites so accepted/declined status syncs to the maintainer's Studio view
+    const syncResolvedInvites = (docs: CloudStudioInvite[]) => {
+      if (docs.length === 0) return;
+      const resolvedMap = new Map<string, CloudStudioInvite>();
+      for (const inv of docs) {
+        if (inv.status !== 'pending') {
+          resolvedInviteIdsRef.current.add(inv.id);
+          resolvedMap.set(inv.id, inv);
+        }
+      }
+      if (resolvedMap.size === 0) return;
+
+      const studiosNeedingCloudCleanup: Array<{ id: string; invites: Studio['invites'] }> = [];
+
+      setLocal((prev) => {
+        let anyChanged = false;
+        const nextStudios = prev.studios.map((st) => {
+          const filtered = stripResolvedStudioInvites(st, resolvedInviteIdsRef.current);
+          if (filtered.length !== (st.invites || []).length) {
+            anyChanged = true;
+            const role = getStudioMemberRole(st, user);
+            if (role === 'admin') {
+              studiosNeedingCloudCleanup.push({ id: st.id, invites: filtered });
+            }
+            return { ...st, invites: filtered };
+          }
+          return st;
+        });
+        return anyChanged ? { ...prev, studios: nextStudios } : prev;
+      });
+
+      for (const item of studiosNeedingCloudCleanup) {
+        void updateDoc(doc(db, 'studios', item.id), {
+          invites: item.invites,
+          updatedAt: new Date().toISOString(),
+        }).catch(() => {});
+      }
+    };
+
+    // Observe sent invites so accepted/declined status syncs to the maintainer's Studio view
     const sentQuery = query(
       collection(db, 'studioInvites'),
       where('inviterUid', '==', fbUid),
@@ -664,27 +760,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const unsubSent = onSnapshot(
       sentQuery,
       (snapshot) => {
-        const sentDocs = snapshot.docs.map((d) => d.data() as CloudStudioInvite);
-        if (sentDocs.length === 0) return;
-        const resolvedMap = new Map(sentDocs.map((s) => [s.id, s]));
-        setLocal((prev) => {
-          let changed = false;
-          const nextStudios = prev.studios.map((st) => {
-            const hasRelevant = st.invites.some((inv) => resolvedMap.has(inv.id));
-            if (!hasRelevant) return st;
-            const nextInvites = st.invites.filter((inv) => {
-              const cloud = resolvedMap.get(inv.id);
-              if (!cloud) return true;
-              if (cloud.status === 'accepted' || cloud.status === 'declined' || cloud.status === 'cancelled') {
-                changed = true;
-                return false;
-              }
-              return true;
-            });
-            return changed ? { ...st, invites: nextInvites } : st;
-          });
-          return changed ? { ...prev, studios: nextStudios } : prev;
-        });
+        syncResolvedInvites(snapshot.docs.map((d) => d.data() as CloudStudioInvite));
       },
       () => {
         // ignore listener warnings
@@ -769,7 +845,20 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return myStudios[0];
   }, [myStudios, local.activeStudioId]);
 
-  // Real-time sync of shared playlists belonging to the active Studio across all members
+  const activeStudioRole = useMemo(
+    () => getStudioMemberRole(activeStudio, user),
+    [activeStudio, user]
+  );
+
+  const getUserRoleInStudio = useCallback(
+    (studioId: string): StudioRole | null => {
+      const target = myStudios.find((st) => st.id === studioId) || null;
+      return getStudioMemberRole(target, user);
+    },
+    [myStudios, user]
+  );
+
+  // Real-time sync of shared playlists & invites belonging to the active Studio across all members
   useEffect(() => {
     if (!authReady || !auth.currentUser || !activeStudio?.id) return;
     const targetStudioId = activeStudio.id;
@@ -778,7 +867,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       where('studioId', '==', targetStudioId),
       limit(50)
     );
-    const unsub = onSnapshot(
+    const unsubPlaylists = onSnapshot(
       sharedPlQuery,
       (snapshot) => {
         const shared = snapshot.docs.map((d) => d.data() as Playlist);
@@ -795,8 +884,85 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         // ignore if studio not yet flushed or permission transient
       }
     );
-    return () => unsub();
-  }, [authReady, activeStudio?.id, user?.id]);
+
+    const studioInvitesQuery = query(
+      collection(db, 'studioInvites'),
+      where('studioId', '==', targetStudioId),
+      limit(30)
+    );
+    const unsubStudioInvites = onSnapshot(
+      studioInvitesQuery,
+      (snapshot) => {
+        const docs = snapshot.docs.map((d) => d.data() as CloudStudioInvite);
+        for (const inv of docs) {
+          if (inv.status !== 'pending') {
+            resolvedInviteIdsRef.current.add(inv.id);
+          }
+        }
+        const pendingFromCloud: Studio['invites'] = docs
+          .filter((inv) => inv.status === 'pending')
+          .map((inv) => ({
+            id: inv.id,
+            email: inv.recipientEmail,
+            role: inv.role,
+            status: 'pending' as const,
+            sentAt: 'Pendente',
+            token: inv.token,
+            studioId: inv.studioId,
+            studioName: inv.studioName,
+            inviterUid: inv.inviterUid,
+            inviterName: inv.inviterName,
+          }));
+
+        let cloudCleanupInvites: Studio['invites'] | null = null;
+        setLocal((prev) => {
+          let changed = false;
+          const nextStudios = prev.studios.map((st) => {
+            if (st.id !== targetStudioId) return st;
+            const cleanedLocal = stripResolvedStudioInvites(st, resolvedInviteIdsRef.current);
+            const mergedInvites = [...cleanedLocal];
+            for (const cInv of pendingFromCloud) {
+              if (!mergedInvites.some((m) => m.id === cInv.id)) {
+                mergedInvites.push(cInv);
+              }
+            }
+            const activeEmails = new Set(
+              st.members.map((m) => m.email?.trim().toLowerCase()).filter(Boolean)
+            );
+            const finalInvites = mergedInvites.filter(
+              (inv) => !(inv.email && activeEmails.has(inv.email.trim().toLowerCase()))
+            );
+            const oldIds = (st.invites || []).map((i) => i.id).join(',');
+            const newIds = finalInvites.map((i) => i.id).join(',');
+            if (oldIds !== newIds) {
+              changed = true;
+              if (getStudioMemberRole(st, user) === 'admin') {
+                cloudCleanupInvites = finalInvites;
+              }
+              return { ...st, invites: finalInvites };
+            }
+            return st;
+          });
+          return changed ? { ...prev, studios: nextStudios } : prev;
+        });
+
+        if (cloudCleanupInvites !== null) {
+          void updateDoc(doc(db, 'studios', targetStudioId), {
+            invites: cloudCleanupInvites,
+            updatedAt: new Date().toISOString(),
+          }).catch(() => {});
+        }
+      },
+      () => {
+        // ignore if studio not yet flushed or permission transient
+      }
+    );
+
+    return () => {
+      unsubPlaylists();
+      unsubStudioInvites();
+    };
+  }, [authReady, activeStudio?.id, user]);
 
   const visibleSongs = useMemo(() => {
     return allSongs.filter((song) => {
@@ -1197,7 +1363,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     try {
       await setDoc(doc(db, 'playlists', pl.id), {
         id: pl.id,
-        ownerId: auth.currentUser.uid,
+        ownerId: pl.ownerId || auth.currentUser.uid,
         ownerName: pl.ownerName,
         title: pl.title,
         description: pl.description,
@@ -1224,6 +1390,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setAuthModalOpen(true);
         return null;
       }
+      if (studioId) {
+        const role = getUserRoleInStudio(studioId);
+        if (role === 'viewer') {
+          showToast('Visualizadores têm acesso apenas de leitura neste Studio.');
+          return null;
+        }
+      }
       const pl: Playlist = {
         id: `pl-${Date.now()}`,
         title: title.trim() || 'Nova Playlist',
@@ -1241,7 +1414,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       showToast(`Playlist "${pl.title}" criada.`);
       return pl;
     },
-    [user, savePlaylistCloud, showToast]
+    [user, getUserRoleInStudio, savePlaylistCloud, showToast]
   );
 
   const updatePlaylist = useCallback(
@@ -1249,6 +1422,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       playlistId: string,
       patch: Partial<Pick<Playlist, 'title' | 'description' | 'coverImage'>>
     ) => {
+      const target = local.playlists.find((p) => p.id === playlistId);
+      if (target?.studioId && getUserRoleInStudio(target.studioId) === 'viewer') {
+        showToast('Visualizadores têm acesso apenas de leitura nas playlists do Studio.');
+        return;
+      }
       setLocal((prev) => {
         const next = prev.playlists.map((pl) => {
           if (pl.id !== playlistId) return pl;
@@ -1267,11 +1445,16 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       showToast('Playlist atualizada.');
     },
-    [savePlaylistCloud, showToast]
+    [local.playlists, getUserRoleInStudio, savePlaylistCloud, showToast]
   );
 
   const deletePlaylist = useCallback(
     (playlistId: string) => {
+      const target = local.playlists.find((p) => p.id === playlistId);
+      if (target?.studioId && getUserRoleInStudio(target.studioId) === 'viewer') {
+        showToast('Visualizadores têm acesso apenas de leitura nas playlists do Studio.');
+        return;
+      }
       setLocal((prev) => ({
         ...prev,
         playlists: prev.playlists.filter((pl) => pl.id !== playlistId),
@@ -1283,12 +1466,17 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       showToast('Playlist removida.');
     },
-    [showToast]
+    [local.playlists, getUserRoleInStudio, showToast]
   );
 
   const addSongToPlaylist = useCallback(
     (playlistId: string, songId: string) => {
       requireAuth(() => {
+        const target = local.playlists.find((p) => p.id === playlistId);
+        if (target?.studioId && getUserRoleInStudio(target.studioId) === 'viewer') {
+          showToast('Visualizadores não podem editar playlists do Studio.');
+          return;
+        }
         setLocal((prev) => {
           const next = prev.playlists.map((pl) =>
             pl.id === playlistId && !pl.songIds.includes(songId)
@@ -1302,11 +1490,16 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('Música adicionada à playlist.');
       });
     },
-    [requireAuth, savePlaylistCloud, showToast]
+    [requireAuth, local.playlists, getUserRoleInStudio, savePlaylistCloud, showToast]
   );
 
   const removeSongFromPlaylist = useCallback(
     (playlistId: string, songId: string) => {
+      const target = local.playlists.find((p) => p.id === playlistId);
+      if (target?.studioId && getUserRoleInStudio(target.studioId) === 'viewer') {
+        showToast('Visualizadores não podem editar playlists do Studio.');
+        return;
+      }
       setLocal((prev) => {
         const next = prev.playlists.map((pl) =>
           pl.id === playlistId ? { ...pl, songIds: pl.songIds.filter((id) => id !== songId) } : pl
@@ -1316,11 +1509,16 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ...prev, playlists: next };
       });
     },
-    [savePlaylistCloud]
+    [local.playlists, getUserRoleInStudio, savePlaylistCloud, showToast]
   );
 
   const moveSongInPlaylist = useCallback(
     (playlistId: string, index: number, direction: -1 | 1) => {
+      const targetPl = local.playlists.find((p) => p.id === playlistId);
+      if (targetPl?.studioId && getUserRoleInStudio(targetPl.studioId) === 'viewer') {
+        showToast('Visualizadores não podem editar playlists do Studio.');
+        return;
+      }
       setLocal((prev) => {
         const next = prev.playlists.map((pl) => {
           if (pl.id !== playlistId) return pl;
@@ -1336,7 +1534,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ...prev, playlists: next };
       });
     },
-    [savePlaylistCloud]
+    [local.playlists, getUserRoleInStudio, savePlaylistCloud, showToast]
   );
 
   const saveAuthorialSong = useCallback(
@@ -1389,7 +1587,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [showToast]
   );
 
-  // Sync Studio document cleanly adhering strictly to firestore.rules allowed keys
+  // Sync Studio document cleanly adhering strictly to firestore.rules allowed keys & RBAC roles
   const saveStudioCloud = useCallback(async (st: Studio) => {
     if (!auth.currentUser) return;
     const ownerId = st.ownerId || auth.currentUser.uid;
@@ -1402,37 +1600,60 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     )
       .filter((u) => /^[a-zA-Z0-9_\-]+$/.test(u))
       .slice(0, 20);
+    const memberRoles = buildMemberRolesMap(st, ownerId);
+    const fbUid = auth.currentUser.uid;
+    const isAdmin = ownerId === fbUid || memberRoles[fbUid] === 'admin';
+    const isEditor = memberRoles[fbUid] === 'editor';
+    const nowIso = new Date().toISOString();
 
     try {
-      await setDoc(doc(db, 'studios', st.id), {
-        id: st.id,
-        ownerId,
-        name: st.name,
-        description: st.description || '',
-        avatarInitials: st.avatarInitials || 'ST',
-        coverImage: st.coverImage || '',
-        accentColor: st.accentColor || '#7C3AED',
-        planName: st.planName || 'Plano V1',
-        maxSessions: st.maxSessions ?? 3,
-        memberUids,
-        members: st.members.map((m) => ({
-          id: m.id,
-          uid: m.uid || '',
-          name: m.name,
-          email: m.email,
-          role: m.role,
-          instrument: m.instrument,
-          avatarImage: m.avatarImage && m.avatarImage.length <= 50000 ? m.avatarImage : '',
-          initials: m.initials,
-          online: m.online,
-          ...(m.viewingSongId ? { viewingSongId: m.viewingSongId } : {}),
-        })),
-        invites: st.invites,
-        sessions: st.sessions,
-        notes: st.notes,
-        chat: st.chat,
-        updatedAt: new Date().toISOString(),
-      });
+      if (isAdmin) {
+        await setDoc(
+          doc(db, 'studios', st.id),
+          {
+            id: st.id,
+            ownerId,
+            name: st.name,
+            description: st.description || '',
+            avatarInitials: st.avatarInitials || 'ST',
+            coverImage: st.coverImage || '',
+            accentColor: st.accentColor || '#7C3AED',
+            planName: st.planName || 'Plano V1',
+            maxSessions: st.maxSessions ?? 3,
+            memberUids,
+            memberRoles,
+            members: st.members.map((m) => ({
+              id: m.id,
+              uid: m.uid || '',
+              name: m.name,
+              email: m.email,
+              role: m.role,
+              instrument: m.instrument,
+              avatarImage: m.avatarImage && m.avatarImage.length <= 50000 ? m.avatarImage : '',
+              initials: m.initials,
+              online: m.online,
+              ...(m.viewingSongId ? { viewingSongId: m.viewingSongId } : {}),
+            })),
+            invites: st.invites,
+            sessions: st.sessions,
+            notes: st.notes,
+            chat: st.chat,
+            updatedAt: nowIso,
+          },
+          { merge: true }
+        );
+      } else if (isEditor) {
+        await updateDoc(doc(db, 'studios', st.id), {
+          name: st.name,
+          description: st.description || '',
+          avatarInitials: st.avatarInitials || 'ST',
+          coverImage: st.coverImage || '',
+          sessions: st.sessions,
+          notes: st.notes,
+          chat: st.chat,
+          updatedAt: nowIso,
+        });
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `studios/${st.id}`);
     }
@@ -1477,6 +1698,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         id: studioId,
         ownerId: user.id,
         memberUids: [user.id],
+        memberRoles: { [user.id]: 'admin' },
         name: cleanName,
         description:
           description.trim() ||
@@ -1549,19 +1771,44 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         deleteStudio(studioId);
         return;
       }
+      const fbUid = auth.currentUser?.uid || user.id;
       const userEmail = user.email?.trim().toLowerCase();
-      const updated: Studio = {
-        ...target,
-        memberUids: target.memberUids.filter((id) => id !== user.id),
-        members: target.members.filter(
-          (m) =>
-            m.uid !== user.id &&
-            m.id !== user.id &&
-            !(userEmail && m.email?.trim().toLowerCase() === userEmail)
-        ),
-        updatedAt: new Date().toISOString(),
-      };
-      void saveStudioCloud(updated);
+      const nextMembers = target.members.filter(
+        (m) =>
+          m.uid !== fbUid &&
+          m.uid !== user.id &&
+          m.id !== fbUid &&
+          m.id !== `mem-${fbUid}` &&
+          m.id !== user.id &&
+          !(userEmail && m.email?.trim().toLowerCase() === userEmail)
+      );
+      const nextMemberUids = target.memberUids.filter((id) => id !== fbUid && id !== user.id);
+      const nextMemberRoles = buildMemberRolesMap(
+        { ...target, members: nextMembers },
+        target.ownerId
+      );
+      const nowIso = new Date().toISOString();
+
+      if (auth.currentUser) {
+        void updateDoc(doc(db, 'studios', studioId), {
+          memberUids: nextMemberUids,
+          members: nextMembers.map((m) => ({
+            id: m.id,
+            uid: m.uid || '',
+            name: m.name,
+            email: m.email,
+            role: m.role,
+            instrument: m.instrument,
+            avatarImage: m.avatarImage && m.avatarImage.length <= 50000 ? m.avatarImage : '',
+            initials: m.initials,
+            online: m.online,
+            ...(m.viewingSongId ? { viewingSongId: m.viewingSongId } : {}),
+          })),
+          memberRoles: nextMemberRoles,
+          updatedAt: nowIso,
+        }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, `studios/${studioId}`));
+      }
+
       setLocal((prev) => {
         const remaining = prev.studios.filter((st) => st.id !== studioId);
         return {
@@ -1573,7 +1820,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       showToast(`Você saiu de "${target.name}".`);
     },
-    [user, local.studios, deleteStudio, saveStudioCloud, showToast]
+    [user, local.studios, deleteStudio, showToast]
   );
 
   const createSession = useCallback(
@@ -1584,6 +1831,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       if (!activeStudio) {
         showToast('Crie ou participe de um Studio primeiro.');
+        return { ok: false };
+      }
+      if (activeStudioRole === 'viewer') {
+        showToast('Visualizadores têm acesso apenas de leitura neste Studio.');
         return { ok: false };
       }
       if (activeStudio.sessions.length >= activeStudio.maxSessions) {
@@ -1603,11 +1854,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       showToast(`Sessão "${newSess.name}" criada.`);
       return { ok: true };
     },
-    [user, activeStudio, updateActiveStudio, showToast, t.studio.limitReachedTitle]
+    [user, activeStudio, activeStudioRole, updateActiveStudio, showToast, t.studio.limitReachedTitle]
   );
 
   const deleteSession = useCallback(
     (sessionId: string) => {
+      if (activeStudioRole === 'viewer') {
+        showToast('Visualizadores têm acesso apenas de leitura neste Studio.');
+        return;
+      }
       updateActiveStudio((st) => ({
         ...st,
         sessions: st.sessions.filter((s) => s.id !== sessionId),
@@ -1615,12 +1870,16 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }));
       showToast('Sessão removida.');
     },
-    [updateActiveStudio, showToast]
+    [activeStudioRole, updateActiveStudio, showToast]
   );
 
   const addSongToSession = useCallback(
     (sessionId: string, songId: string, targetKey?: string) => {
       requireAuth(() => {
+        if (activeStudioRole === 'viewer') {
+          showToast('Visualizadores não podem adicionar músicas ao Studio.');
+          return;
+        }
         updateActiveStudio((st) => ({
           ...st,
           sessions: st.sessions.map((sess) => {
@@ -1632,11 +1891,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('Música adicionada à sessão do Studio.');
       });
     },
-    [requireAuth, updateActiveStudio, showToast]
+    [requireAuth, activeStudioRole, updateActiveStudio, showToast]
   );
 
   const removeSongFromSession = useCallback(
     (sessionId: string, songId: string) => {
+      if (activeStudioRole === 'viewer') {
+        showToast('Visualizadores têm acesso apenas de leitura neste Studio.');
+        return;
+      }
       updateActiveStudio((st) => ({
         ...st,
         sessions: st.sessions.map((sess) =>
@@ -1646,12 +1909,16 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ),
       }));
     },
-    [updateActiveStudio]
+    [activeStudioRole, updateActiveStudio, showToast]
   );
 
   const addStudioNote = useCallback(
     (sessionId: string, content: string, songId?: string) => {
       if (!user || !content.trim() || !activeStudio) return;
+      if (activeStudioRole === 'viewer') {
+        showToast('Visualizadores têm acesso apenas de leitura neste Studio.');
+        return;
+      }
       const note = {
         id: `note-${Date.now()}`,
         sessionId,
@@ -1666,23 +1933,31 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         notes: [note, ...st.notes],
       }));
     },
-    [user, activeStudio, updateActiveStudio]
+    [user, activeStudio, activeStudioRole, updateActiveStudio, showToast]
   );
 
   const deleteStudioNote = useCallback(
     (noteId: string) => {
+      if (activeStudioRole === 'viewer') {
+        showToast('Visualizadores têm acesso apenas de leitura neste Studio.');
+        return;
+      }
       updateActiveStudio((st) => ({
         ...st,
         notes: st.notes.filter((n) => n.id !== noteId),
       }));
       showToast('Anotação removida.');
     },
-    [updateActiveStudio, showToast]
+    [activeStudioRole, updateActiveStudio, showToast]
   );
 
   const sendChatMessage = useCallback(
     (text: string) => {
       if (!user || !text.trim() || !activeStudio) return;
+      if (activeStudioRole === 'viewer') {
+        showToast('Visualizadores têm acesso apenas de leitura no chat.');
+        return;
+      }
       const now = new Date();
       const timestamp = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
       updateActiveStudio((st) => ({
@@ -1699,27 +1974,35 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ],
       }));
     },
-    [user, activeStudio, updateActiveStudio]
+    [user, activeStudio, activeStudioRole, updateActiveStudio, showToast]
   );
 
   const deleteChatMessage = useCallback(
     (messageId: string) => {
+      if (activeStudioRole === 'viewer') {
+        showToast('Visualizadores têm acesso apenas de leitura.');
+        return;
+      }
       updateActiveStudio((st) => ({
         ...st,
         chat: st.chat.filter((m) => m.id !== messageId),
       }));
     },
-    [updateActiveStudio]
+    [activeStudioRole, updateActiveStudio, showToast]
   );
 
   const clearStudioChat = useCallback(() => {
     if (!activeStudio) return;
+    if (activeStudioRole !== 'admin') {
+      showToast('Apenas o Administrador pode limpar o histórico do chat.');
+      return;
+    }
     updateActiveStudio((st) => ({
       ...st,
       chat: [],
     }));
     showToast('Conversa do chat apagada.');
-  }, [activeStudio, updateActiveStudio, showToast]);
+  }, [activeStudio, activeStudioRole, updateActiveStudio, showToast]);
 
   const getInviteShareUrl = useCallback((invite: { id: string; token?: string }): string => {
     const token = invite.token || invite.id;
@@ -1734,6 +2017,29 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     ): Promise<{ inviteId: string; shareUrl: string } | null> => {
       const cleanEmail = email.trim().toLowerCase();
       if (!cleanEmail || !activeStudio || !user) return null;
+      if (activeStudioRole !== 'admin') {
+        showToast('Apenas o Administrador pode enviar convites neste Studio.');
+        return null;
+      }
+
+      if (activeStudio.members.some((m) => m.email?.trim().toLowerCase() === cleanEmail)) {
+        showToast('Este integrante já faz parte do Studio.');
+        return null;
+      }
+
+      // Cancel any older pending invite for the same email so re-inviting is clean
+      const oldPendingSameEmail = (activeStudio.invites || []).filter(
+        (i) => i.email?.trim().toLowerCase() === cleanEmail
+      );
+      if (auth.currentUser && oldPendingSameEmail.length > 0) {
+        for (const oldInv of oldPendingSameEmail) {
+          resolvedInviteIdsRef.current.add(oldInv.id);
+          void updateDoc(doc(db, 'studioInvites', oldInv.id), {
+            status: 'cancelled',
+            updatedAt: new Date().toISOString(),
+          }).catch(() => {});
+        }
+      }
 
       const randomSuffix = Math.random().toString(36).slice(2, 10);
       const inviteId = `inv-${Date.now()}-${randomSuffix}`;
@@ -1753,9 +2059,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         inviterName: user.name,
       };
 
+      const remainingInvites = (activeStudio.invites || []).filter(
+        (i) => i.email?.trim().toLowerCase() !== cleanEmail
+      );
+
       const nextStudio: Studio = {
         ...activeStudio,
-        invites: [newInviteObj, ...activeStudio.invites],
+        invites: [newInviteObj, ...remainingInvites],
         updatedAt: nowIso,
       };
 
@@ -1765,7 +2075,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }));
 
       if (auth.currentUser) {
-        // Ensure studio document exists & has latest state in Firestore before creating invite doc
         await saveStudioCloud(nextStudio);
 
         const cloudInvite: CloudStudioInvite = {
@@ -1794,12 +2103,16 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       showToast(`Convite enviado para ${cleanEmail}! Link pronto para compartilhar.`);
       return { inviteId, shareUrl };
     },
-    [activeStudio, user, getInviteShareUrl, saveStudioCloud, showToast]
+    [activeStudio, activeStudioRole, user, getInviteShareUrl, saveStudioCloud, showToast]
   );
 
   const addMemberDirect = useCallback(
     (name: string, email: string, instrument: InstrumentType, role: StudioRole) => {
       if (!activeStudio) return;
+      if (activeStudioRole !== 'admin') {
+        showToast('Apenas o Administrador pode adicionar integrantes.');
+        return;
+      }
       const cleanName = name.trim();
       const cleanEmail = email.trim().toLowerCase();
       if (!cleanName && !cleanEmail) return;
@@ -1837,33 +2150,80 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       if (added) showToast(`Integrante "${displayName}" adicionado ao Studio.`);
     },
-    [activeStudio, updateActiveStudio, showToast]
+    [activeStudio, activeStudioRole, updateActiveStudio, showToast]
   );
 
   const removeStudioMember = useCallback(
     (memberId: string) => {
       if (!activeStudio) return;
+      if (activeStudioRole !== 'admin') {
+        showToast('Apenas o Administrador pode remover integrantes.');
+        return;
+      }
       const target = activeStudio.members.find((m) => m.id === memberId);
       if (!target) return;
-      if (target.uid === activeStudio.ownerId || (user && target.id === `mem-${user.id}` && activeStudio.ownerId === user.id)) {
+      const derivedUid =
+        target.uid || (target.id.startsWith('mem-') ? target.id.slice(4) : '');
+      const targetEmail = target.email?.trim().toLowerCase();
+
+      if (
+        derivedUid === activeStudio.ownerId ||
+        (user &&
+          target.id === `mem-${user.id}` &&
+          activeStudio.ownerId === user.id)
+      ) {
         showToast('O criador do Studio não pode ser removido por aqui.');
         return;
       }
-      updateActiveStudio((st) => ({
-        ...st,
-        members: st.members.filter((m) => m.id !== memberId),
-        memberUids: target.uid
-          ? st.memberUids.filter((u) => u !== target.uid || u === st.ownerId)
-          : st.memberUids,
-      }));
-      showToast(`Integrante "${target.name}" removido do Studio.`);
+
+      updateActiveStudio((st) => {
+        const nextMembers = st.members.filter(
+          (m) =>
+            m.id !== memberId &&
+            (!derivedUid || m.uid !== derivedUid) &&
+            (!targetEmail || m.email?.trim().toLowerCase() !== targetEmail)
+        );
+        const uidsToRemove = new Set<string>();
+        if (derivedUid && derivedUid !== st.ownerId) uidsToRemove.add(derivedUid);
+        for (const m of st.members) {
+          if (
+            targetEmail &&
+            m.email?.trim().toLowerCase() === targetEmail &&
+            m.uid &&
+            m.uid !== st.ownerId
+          ) {
+            uidsToRemove.add(m.uid);
+          }
+        }
+        const nextMemberUids = (st.memberUids || []).filter(
+          (u) => u === st.ownerId || !uidsToRemove.has(u)
+        );
+        const nextMemberRoles = buildMemberRolesMap(
+          { ...st, members: nextMembers },
+          st.ownerId
+        );
+        return {
+          ...st,
+          members: nextMembers,
+          memberUids: nextMemberUids,
+          memberRoles: nextMemberRoles,
+        };
+      });
+      showToast(
+        `Integrante "${target.name}" removido. Você pode enviar um novo convite quando quiser.`
+      );
     },
-    [activeStudio, user, updateActiveStudio, showToast]
+    [activeStudio, activeStudioRole, user, updateActiveStudio, showToast]
   );
 
   const acceptInviteDemo = useCallback(
     (inviteId: string) => {
       if (!activeStudio) return;
+      if (activeStudioRole !== 'admin') {
+        showToast('Apenas o Administrador pode gerenciar convites.');
+        return;
+      }
+      resolvedInviteIdsRef.current.add(inviteId);
       updateActiveStudio((st) => {
         const inv = st.invites.find((i) => i.id === inviteId);
         if (!inv) return st;
@@ -1886,13 +2246,24 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ],
         };
       });
-      showToast('Convite aceito! Integrante adicionado ao Studio.');
+      if (auth.currentUser) {
+        void updateDoc(doc(db, 'studioInvites', inviteId), {
+          status: 'accepted',
+          acceptedByUid: auth.currentUser.uid,
+          updatedAt: new Date().toISOString(),
+        }).catch(() => {});
+      }
+      showToast('Convite aceito e removido da lista de pendentes!');
     },
-    [activeStudio, updateActiveStudio, showToast]
+    [activeStudio, activeStudioRole, updateActiveStudio, showToast]
   );
 
   const resendInvite = useCallback(
     (inviteId: string) => {
+      if (activeStudioRole !== 'admin') {
+        showToast('Apenas o Administrador pode reenviar convites.');
+        return;
+      }
       updateActiveStudio((st) => ({
         ...st,
         invites: st.invites.map((i) =>
@@ -1906,11 +2277,16 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       showToast('Convite reenviado na caixa de mensagens.');
     },
-    [updateActiveStudio, showToast]
+    [activeStudioRole, updateActiveStudio, showToast]
   );
 
   const cancelInvite = useCallback(
     (inviteId: string) => {
+      if (activeStudioRole !== 'admin') {
+        showToast('Apenas o Administrador pode cancelar convites.');
+        return;
+      }
+      resolvedInviteIdsRef.current.add(inviteId);
       updateActiveStudio((st) => ({
         ...st,
         invites: st.invites.filter((i) => i.id !== inviteId),
@@ -1923,7 +2299,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       showToast('Convite cancelado.');
     },
-    [updateActiveStudio, showToast]
+    [activeStudioRole, updateActiveStudio, showToast]
   );
 
   const dismissPendingLinkInvite = useCallback(() => {
@@ -1939,22 +2315,48 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       const fbUid = auth.currentUser.uid;
       const nowIso = new Date().toISOString();
+      resolvedInviteIdsRef.current.add(invite.id);
 
       try {
-        // If user is already participating in the target Studio, mark invite accepted and switch to it
+        // If user is already participating locally, verify against live Firestore before skipping join
         if (myStudios.some((st) => st.id === invite.studioId)) {
-          await updateDoc(doc(db, 'studioInvites', invite.id), {
-            status: 'accepted',
-            acceptedByUid: fbUid,
-            updatedAt: nowIso,
-          });
-          setLocal((prev) => ({ ...prev, activeStudioId: invite.studioId }));
-          setIncomingInvites((prev) => prev.filter((x) => x.id !== invite.id));
-          setPendingLinkInvite(null);
-          setPendingInviteToken(null);
-          navigate({ page: 'studio' });
-          showToast(`Você já faz parte do Studio "${invite.studioName}"!`);
-          return;
+          try {
+            const liveSnap = await getDoc(doc(db, 'studios', invite.studioId));
+            const liveMemberUids = liveSnap.exists()
+              ? ((liveSnap.data().memberUids as string[]) || [])
+              : [];
+            if (liveSnap.exists() && liveMemberUids.includes(fbUid)) {
+              await updateDoc(doc(db, 'studioInvites', invite.id), {
+                status: 'accepted',
+                acceptedByUid: fbUid,
+                updatedAt: nowIso,
+              });
+              const liveInvites = ((liveSnap.data().invites as Studio['invites']) || []).filter(
+                (i) => i.id !== invite.id && !resolvedInviteIdsRef.current.has(i.id)
+              );
+              if (liveInvites.length < ((liveSnap.data().invites as Studio['invites']) || []).length) {
+                await updateDoc(doc(db, 'studios', invite.studioId), {
+                  invites: liveInvites,
+                  updatedAt: nowIso,
+                }).catch(() => {});
+              }
+              setLocal((prev) => ({
+                ...prev,
+                activeStudioId: invite.studioId,
+                studios: prev.studios.map((st) =>
+                  st.id === invite.studioId ? { ...st, invites: liveInvites } : st
+                ),
+              }));
+              setIncomingInvites((prev) => prev.filter((x) => x.id !== invite.id));
+              setPendingLinkInvite(null);
+              setPendingInviteToken(null);
+              navigate({ page: 'studio' });
+              showToast(`Você já faz parte do Studio "${invite.studioName}"!`);
+              return;
+            }
+          } catch {
+            // proceed to normal batch join if user was removed in Firestore
+          }
         }
 
         const newMember: StudioMember = {
@@ -1979,6 +2381,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         batch.update(doc(db, 'studios', invite.studioId), {
           memberUids: arrayUnion(fbUid),
           members: arrayUnion(newMember),
+          [`memberRoles.${fbUid}`]: invite.role || 'editor',
           lastInviteId: invite.id,
           updatedAt: nowIso,
         });
@@ -1986,10 +2389,27 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         const studioSnap = await getDoc(doc(db, 'studios', invite.studioId));
         if (studioSnap.exists()) {
-          const joinedStudio = {
+          const rawJoined = {
             ...(studioSnap.data() as Studio),
             id: studioSnap.id,
           };
+          const cleanedInvites = stripResolvedStudioInvites(
+            rawJoined,
+            resolvedInviteIdsRef.current
+          ).filter((i) => i.id !== invite.id);
+
+          if (cleanedInvites.length < (rawJoined.invites || []).length) {
+            await updateDoc(doc(db, 'studios', invite.studioId), {
+              invites: cleanedInvites,
+              updatedAt: nowIso,
+            }).catch(() => {});
+          }
+
+          const joinedStudio: Studio = {
+            ...rawJoined,
+            invites: cleanedInvites,
+          };
+
           setLocal((prev) => ({
             ...prev,
             studios: [
@@ -2015,6 +2435,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const declineIncomingInvite = useCallback(
     async (invite: CloudStudioInvite) => {
+      resolvedInviteIdsRef.current.add(invite.id);
       setIncomingInvites((prev) => prev.filter((x) => x.id !== invite.id));
       setPendingLinkInvite(null);
       setPendingInviteToken(null);
@@ -2035,16 +2456,36 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const updateMemberRole = useCallback(
     (memberId: string, role: StudioRole) => {
-      updateActiveStudio((st) => ({
-        ...st,
-        members: st.members.map((m) => (m.id === memberId ? { ...m, role } : m)),
-      }));
+      if (!activeStudio) return;
+      if (activeStudioRole !== 'admin') {
+        showToast('Apenas o Administrador pode alterar permissões.');
+        return;
+      }
+      const target = activeStudio.members.find((m) => m.id === memberId);
+      if (!target) return;
+      if (target.uid === activeStudio.ownerId || target.id === `mem-${activeStudio.ownerId}`) {
+        showToast('O criador do Studio permanece como Administrador.');
+        return;
+      }
+      updateActiveStudio((st) => {
+        const nextMembers = st.members.map((m) => (m.id === memberId ? { ...m, role } : m));
+        return {
+          ...st,
+          members: nextMembers,
+          memberRoles: buildMemberRolesMap({ ...st, members: nextMembers }, st.ownerId),
+        };
+      });
+      showToast('Permissão atualizada.');
     },
-    [updateActiveStudio]
+    [activeStudio, activeStudioRole, updateActiveStudio, showToast]
   );
 
   const updateStudioSettings = useCallback(
     (name: string, description: string, coverImage?: string) => {
+      if (activeStudioRole === 'viewer') {
+        showToast('Visualizadores têm acesso apenas de leitura neste Studio.');
+        return;
+      }
       updateActiveStudio((st) => {
         const nextName = name.trim() || st.name;
         const initials =
@@ -2065,7 +2506,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       showToast('Configurações do Studio salvas.');
     },
-    [updateActiveStudio, showToast]
+    [activeStudioRole, updateActiveStudio, showToast]
   );
 
   const submitReport = useCallback(
@@ -2543,6 +2984,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     history: local.history,
     studios: myStudios,
     studio: activeStudio,
+    activeStudioRole,
+    getUserRoleInStudio,
     reports: local.reports,
     player,
     toastMessage,

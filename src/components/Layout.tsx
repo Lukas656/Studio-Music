@@ -32,6 +32,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
     setAuthModalOpen,
     switchToVisitor,
     studio,
+    activeStudioRole,
     incomingInvites,
     acceptIncomingInvite,
     declineIncomingInvite,
@@ -289,7 +290,10 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
               >
                 <Bell className="w-4 h-4" />
                 {(incomingInvites.length > 0 ||
-                  (preferences.notificationsEnabled && studio && studio.invites.length > 0)) && (
+                  (preferences.notificationsEnabled &&
+                    studio &&
+                    activeStudioRole === 'admin' &&
+                    studio.invites.length > 0)) && (
                   <span className="w-2.5 h-2.5 rounded-full bg-violet-500 ring-2 ring-white dark:ring-[#15121F] absolute top-1 right-1" />
                 )}
               </button>
@@ -375,7 +379,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
                               : 'Nenhuma sessão ativa no momento.'}
                           </p>
                         </div>
-                        {studio.invites.length > 0 && (
+                        {activeStudioRole === 'admin' && studio.invites.length > 0 && (
                           <div className="p-2.5 rounded-xl bg-zinc-50 dark:bg-white/5">
                             <p className="font-semibold text-zinc-900 dark:text-white">
                               Convites enviados ({studio.invites.length})

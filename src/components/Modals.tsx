@@ -33,6 +33,10 @@ export const StudioModals: React.FC = () => {
     studioModalSongId,
     setStudioModalSongId,
     studio,
+    studios,
+    activeStudioRole,
+    getUserRoleInStudio,
+    selectStudio,
     createSession,
     addSongToSession,
     navigate,
@@ -66,7 +70,10 @@ export const StudioModals: React.FC = () => {
   const [reportReason, setReportReason] = useState<ModerationReport['reason']>('copyright');
   const [reportDetails, setReportDetails] = useState('');
 
-  const allUserPlaylists = [...personalPlaylists, ...studioPlaylists];
+  const allUserPlaylists = [
+    ...personalPlaylists,
+    ...studioPlaylists.filter((pl) => !pl.studioId || getUserRoleInStudio(pl.studioId) !== 'viewer'),
+  ];
 
   return (
     <>
@@ -329,6 +336,39 @@ export const StudioModals: React.FC = () => {
                   >
                     <Users className="w-4 h-4" />
                     {t.studio.createStudioBtn}
+                  </button>
+                </div>
+              </div>
+            ) : activeStudioRole === 'viewer' ? (
+              <div className="space-y-4">
+                {studios.length > 1 && (
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">
+                      Selecionar Studio
+                    </label>
+                    <select
+                      value={studio.id}
+                      onChange={(e) => selectStudio(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm"
+                    >
+                      {studios.map((st) => (
+                        <option key={st.id} value={st.id}>
+                          {st.name} ({t.roles[getUserRoleInStudio(st.id) || 'viewer']})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <p className="text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                  Você é <strong>Visualizador</strong> no Studio <strong>{studio.name}</strong> e possui acesso apenas de leitura. Apenas Editores e Administradores podem adicionar músicas às sessões.
+                </p>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setStudioModalSongId(null)}
+                    className="px-4 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] text-sm cursor-pointer"
+                  >
+                    {t.modals.close}
                   </button>
                 </div>
               </div>

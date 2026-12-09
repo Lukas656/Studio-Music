@@ -15,11 +15,22 @@ function extractYoutubeId(input: string): string | undefined {
 }
 
 export const CreateSongPage: React.FC<{ editSongId?: string }> = ({ editSongId }) => {
-  const { t, user, studios, studio, getSongById, saveAuthorialSong, navigate } = useStudio();
+  const {
+    t,
+    user,
+    studios,
+    studio,
+    getUserRoleInStudio,
+    getSongById,
+    saveAuthorialSong,
+    navigate,
+  } = useStudio();
 
+  const editableStudios = studios.filter((st) => getUserRoleInStudio(st.id) !== 'viewer');
   const existing = editSongId ? getSongById(editSongId) : undefined;
   const [targetStudioId, setTargetStudioId] = useState(
-    existing?.sharedStudioId || studio?.id || studios[0]?.id || ''
+    existing?.sharedStudioId ||
+      (studio && getUserRoleInStudio(studio.id) !== 'viewer' ? studio.id : editableStudios[0]?.id || '')
   );
 
   const [title, setTitle] = useState(existing?.title || '');
@@ -427,15 +438,15 @@ export const CreateSongPage: React.FC<{ editSongId?: string }> = ({ editSongId }
                     </div>
                     {opt.id === 'studio' && visibility === 'studio' && (
                       <div className="text-xs font-semibold text-violet-500 mt-1.5">
-                        {studios.length > 0 ? (
+                        {editableStudios.length > 0 ? (
                           <div onClick={(e) => e.stopPropagation()} className="flex items-center gap-2">
                             <span>{t.create.targetStudio}:</span>
                             <select
-                              value={targetStudioId || studio?.id || studios[0].id}
+                              value={targetStudioId || editableStudios[0].id}
                               onChange={(e) => setTargetStudioId(e.target.value)}
                               className="px-2 py-1 rounded-lg border border-violet-500/40 bg-white dark:bg-[#0E0C15] text-xs"
                             >
-                              {studios.map((st) => (
+                              {editableStudios.map((st) => (
                                 <option key={st.id} value={st.id}>
                                   {st.name}
                                 </option>
@@ -444,7 +455,7 @@ export const CreateSongPage: React.FC<{ editSongId?: string }> = ({ editSongId }
                           </div>
                         ) : (
                           <span className="text-amber-500">
-                            Você ainda não participa de um Studio (será salva como privada até criar/entrar em um).
+                            Você ainda não é Editor ou Administrador de um Studio (será salva como privada até criar ou receber permissão).
                           </span>
                         )}
                       </div>
