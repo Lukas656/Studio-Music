@@ -1,4 +1,5 @@
 # STUDIO — Plataforma Musical Colaborativa
+<img width="1847" height="990" alt="Captura de tela 2026-12-08 210740" src="https://github.com/user-attachments/assets/2aa4e202-6649-43e0-812f-7a5947054e33" />
 
 Aplicação web full-stack para músicos, cantores e bandas ensaiarem em conjunto, pesquisarem artistas e músicas reais em tempo real, visualizarem cifras, tablaturas, partituras e letras limpas por instrumento, criarem composições autorais e gerenciarem playlists sincronizadas na nuvem.
 
