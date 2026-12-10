@@ -633,7 +633,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
     setChatToast(notif);
     if (chatToastTimerRef.current) window.clearTimeout(chatToastTimerRef.current);
-    chatToastTimerRef.current = window.setTimeout(() => setChatToast(null), 1000);
+    chatToastTimerRef.current = window.setTimeout(() => setChatToast(null), 5000);
   }, []);
 
   const dismissChatToast = useCallback(() => {

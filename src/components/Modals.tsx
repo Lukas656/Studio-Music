@@ -111,15 +111,25 @@ export const StudioModals: React.FC = () => {
         </div>
       )}
 
-      {/* 1-Second Lateral Studio Group Chat Toast */}
+      {/* 5-Second Lateral Studio Group Chat Toast */}
       {chatToast && (
-        <button
-          type="button"
+        <div
+          role="button"
+          tabIndex={0}
           onClick={() => {
             selectStudio(chatToast.studioId);
             markChatNotificationsRead(chatToast.studioId);
             dismissChatToast();
             navigate({ page: 'studio', tab: 'chat' });
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              selectStudio(chatToast.studioId);
+              markChatNotificationsRead(chatToast.studioId);
+              dismissChatToast();
+              navigate({ page: 'studio', tab: 'chat' });
+            }
           }}
           className="no-print fixed top-20 right-4 sm:right-5 z-50 w-[min(21rem,calc(100vw-2rem))] text-left flex items-start gap-3 px-4 py-3 rounded-xl border border-violet-500/45 bg-white/95 dark:bg-[#1A1629]/95 backdrop-blur-md shadow-2xl hover:border-violet-500 transition-all cursor-pointer"
         >
@@ -131,15 +141,29 @@ export const StudioModals: React.FC = () => {
               <span className="text-xs font-bold text-zinc-900 dark:text-white truncate">
                 {chatToast.senderName} · {chatToast.studioName}
               </span>
-              <span className="text-[10px] font-mono-chord text-zinc-400 shrink-0">
-                {chatToast.timestamp}
-              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="text-[10px] font-mono-chord text-zinc-400">
+                  {chatToast.timestamp}
+                </span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    dismissChatToast();
+                  }}
+                  className="p-1 -mr-1 rounded-md text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-200/60 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                  aria-label={t.modals.close}
+                  title={t.modals.close}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
             <p className="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5 line-clamp-2 break-words">
               {chatToast.text}
             </p>
           </div>
-        </button>
+        </div>
       )}
 
       {/* Auth Modal (Real Google Sign-In / Custom / Visitor) */}
