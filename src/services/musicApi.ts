@@ -441,40 +441,59 @@ export function apiArtistToArtist(a: ApiArtistResult): Artist {
   };
 }
 
+export function normalizeTextForSearch(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[()[\]{}\-–—/:,;!?'"`~.]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function matchesFlexibleSearch(
+  query: string,
+  ...fields: Array<string | undefined>
+): boolean {
+  const qNorm = normalizeTextForSearch(query);
+  if (!qNorm) return true;
+  const haystack = normalizeTextForSearch(fields.filter(Boolean).join(' '));
+  if (haystack.includes(qNorm)) return true;
+
+  const noiseWords = new Set([
+    'ao',
+    'vivo',
+    'live',
+    'acustico',
+    'acoustic',
+    'versao',
+    'version',
+    'oficial',
+    'official',
+    'de',
+    'da',
+    'do',
+  ]);
+  const tokens = qNorm.split(' ').filter(Boolean);
+  if (tokens.length > 0 && tokens.every((tk) => haystack.includes(tk))) {
+    return true;
+  }
+  const coreTokens = tokens.filter((tk) => !noiseWords.has(tk));
+  return coreTokens.length > 0 && coreTokens.every((tk) => haystack.includes(tk));
+}
+
 export function apiSongToSong(
   s: ApiSongResult,
   details?: SongDetailsResponse | null
 ): Song {
   const tpl = getTemplateForKey(undefined, `${s.title}-${s.artistName}`);
   const bpm = details?.bpm || s.bpm || 88;
-  const verseLine = tpl.verseChords.join('      ');
+  const hasOfficialLyrics = Boolean(details?.lyricsFound && details.sections && details.sections.length > 0);
+  const detailsLoaded = Boolean(details);
 
-  const baseSections: SongSection[] =
-    details?.sections && details.sections.length > 0
-      ? applyHarmonicChordsToSections(details.sections, tpl)
-      : [
-          {
-            id: 'api-intro',
-            label: '[Intro]',
-            lines: [
-              {
-                chords: verseLine,
-                lyrics: `Base harmônica em ${tpl.key} (${bpm} BPM) — carregando letra completa...`,
-              },
-            ],
-          },
-          {
-            id: 'api-lyrics',
-            label: 'Letra & Acompanhamento',
-            lines: [
-              {
-                chords: tpl.chorusChords.join('      '),
-                lyrics:
-                  'Ouça a música completa no Player Integrado ou acompanhe a escala e os acordes clicáveis em todos os instrumentos.',
-              },
-            ],
-          },
-        ];
+  const baseSections: SongSection[] = hasOfficialLyrics && details
+    ? applyHarmonicChordsToSections(details.sections, tpl)
+    : [];
 
   return {
     id: s.id,
@@ -494,16 +513,20 @@ export function apiSongToSong(
     youtubeId: details?.youtube?.videoId,
     youtubeEmbedAllowed: details?.youtube ? details.youtube.embedAllowed : true,
     youtubeFallbackIds: details?.youtube?.fallbackIds,
-    audioDemoPattern: tpl.verseChords,
+    audioDemoPattern: hasOfficialLyrics ? tpl.verseChords : undefined,
     accessCount: s.rank || 1000,
     createdAt: details?.releaseDate || s.releaseDate || '2025-01-01',
+    detailsLoaded,
+    lyricsFound: detailsLoaded ? hasOfficialLyrics : undefined,
     sections: baseSections,
-    arrangements: buildCompleteArrangements({
-      title: s.title,
-      key: tpl.key,
-      bpm,
-      lyricsFound: Boolean(details?.lyricsFound),
-    }),
+    arrangements: hasOfficialLyrics
+      ? buildCompleteArrangements({
+          title: s.title,
+          key: tpl.key,
+          bpm,
+          lyricsFound: true,
+        })
+      : {},
   };
 }
 

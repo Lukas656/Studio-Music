@@ -1,15 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   Check,
+  Clock,
   Compass,
   Heart,
   Home,
   Info,
   Library,
+  Loader2,
   LogIn,
   LogOut,
   Menu,
+  Music,
   PanelLeftClose,
   PanelLeftOpen,
   PenSquare,
@@ -23,6 +26,8 @@ import { useStudio } from '../context/StudioContext';
 import { IntegratedPlayer } from './IntegratedPlayer';
 import { StudioModals } from './Modals';
 import { SafeArtwork } from './Artwork';
+import { Artist, Song } from '../types/studio';
+import { matchesFlexibleSearch, searchRealMusic } from '../services/musicApi';
 
 export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const {
@@ -40,6 +45,15 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
     acceptIncomingInvite,
     declineIncomingInvite,
     preferences,
+    player,
+    artists,
+    visibleSongs,
+    registerExternalArtist,
+    registerExternalSong,
+    recentSearches,
+    addRecentSearch,
+    removeRecentSearch,
+    clearRecentSearches,
   } = useStudio();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -51,8 +65,13 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
     }
   });
   const [searchText, setSearchText] = useState('');
+  const [searchDropdownOpen, setSearchDropdownOpen] = useState(false);
+  const [quickLoading, setQuickLoading] = useState(false);
+  const [quickApiSongs, setQuickApiSongs] = useState<Song[]>([]);
+  const [quickApiArtists, setQuickApiArtists] = useState<Artist[]>([]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const notifContainerRef = useRef<HTMLDivElement | null>(null);
+  const searchContainerRef = useRef<HTMLFormElement | null>(null);
 
   const toggleSidebarCollapsed = () => {
     setSidebarCollapsed((prev) => {
@@ -65,6 +84,99 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
       return next;
     });
   };
+
+  // Lock background page scroll on mobile when side menu drawer is open
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+    };
+  }, [mobileMenuOpen]);
+
+  // Close search quick dropdown on Escape or outside click
+  useEffect(() => {
+    if (!searchDropdownOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSearchDropdownOpen(false);
+    };
+    const handlePointerDown = (e: MouseEvent) => {
+      if (
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(e.target as Node)
+      ) {
+        setSearchDropdownOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handlePointerDown);
+    };
+  }, [searchDropdownOpen]);
+
+  // Live debounced search suggestions for top bar
+  useEffect(() => {
+    const q = searchText.trim();
+    if (!searchDropdownOpen || q.length < 2) {
+      setQuickApiSongs([]);
+      setQuickApiArtists([]);
+      setQuickLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setQuickLoading(true);
+    const timer = window.setTimeout(() => {
+      searchRealMusic(q)
+        .then((res) => {
+          if (cancelled) return;
+          res.artists.forEach(registerExternalArtist);
+          res.songs.forEach(registerExternalSong);
+          setQuickApiArtists(res.artists);
+          setQuickApiSongs(res.songs);
+        })
+        .finally(() => {
+          if (!cancelled) setQuickLoading(false);
+        });
+    }, 260);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchText, searchDropdownOpen, registerExternalArtist, registerExternalSong]);
+
+  const quickMatchingSongs = useMemo(() => {
+    const q = searchText.trim();
+    if (q.length < 2) return [];
+    const merged = new Map<string, Song>();
+    for (const s of quickApiSongs) merged.set(s.id, s);
+    for (const s of visibleSongs) {
+      if (!merged.has(s.id)) merged.set(s.id, s);
+    }
+    return Array.from(merged.values())
+      .filter((s) => matchesFlexibleSearch(q, s.title, s.artistName, s.album, s.genre))
+      .slice(0, 7);
+  }, [searchText, quickApiSongs, visibleSongs]);
+
+  const quickMatchingArtists = useMemo(() => {
+    const q = searchText.trim();
+    if (q.length < 2) return [];
+    const merged = new Map<string, Artist>();
+    for (const a of quickApiArtists) merged.set(a.id, a);
+    for (const a of artists) {
+      if (!merged.has(a.id)) merged.set(a.id, a);
+    }
+    return Array.from(merged.values())
+      .filter((a) => matchesFlexibleSearch(q, a.name, a.genres.join(' ')))
+      .slice(0, 3);
+  }, [searchText, quickApiArtists, artists]);
 
   useEffect(() => {
     if (!notificationsOpen) return;
@@ -154,7 +266,12 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    navigate({ page: 'explore', query: searchText.trim() });
+    const cleaned = searchText.trim();
+    if (cleaned.length >= 2) {
+      addRecentSearch(cleaned);
+    }
+    setSearchDropdownOpen(false);
+    navigate({ page: 'explore', query: cleaned });
   };
 
   const renderSidebarContent = (collapsed: boolean) => (
@@ -322,12 +439,12 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
 
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
+        <div className="fixed inset-0 z-50 lg:hidden flex overscroll-none">
           <div
-            className="fixed inset-0 bg-black/60"
+            className="fixed inset-0 bg-black/60 touch-none"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative w-64 max-w-[80vw] bg-white dark:bg-[#110F19] h-full border-r border-zinc-200 dark:border-[#1E1A2B] z-10">
+          <aside className="relative w-64 max-w-[80vw] bg-white dark:bg-[#110F19] h-full overflow-y-auto overscroll-contain border-r border-zinc-200 dark:border-[#1E1A2B] z-10">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(false)}
@@ -345,7 +462,9 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
       <div
         className={`flex-1 ${
           sidebarCollapsed ? 'lg:pl-20' : 'lg:pl-60'
-        } flex flex-col min-h-screen pb-24 min-w-0 max-w-full transition-[padding] duration-200`}
+        } flex flex-col min-h-screen ${
+          player.currentSongId ? 'pb-24' : 'pb-6'
+        } min-w-0 max-w-full transition-[padding] duration-200`}
       >
         {/* Top Bar */}
         <header className="sticky top-0 z-20 h-16 border-b border-zinc-200 dark:border-[#1E1A2B] bg-[#F7F7FA]/90 dark:bg-[#0B0A10]/90 backdrop-blur-md px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-3 min-w-0">
@@ -373,15 +492,161 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
               )}
             </button>
 
-            <form onSubmit={handleSearchSubmit} className="relative flex-1 min-w-0">
+            <form
+              ref={searchContainerRef}
+              onSubmit={handleSearchSubmit}
+              className="relative flex-1 min-w-0"
+            >
               <Search className="w-4 h-4 text-zinc-400 absolute left-3 sm:left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="search"
                 value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
+                onFocus={() => setSearchDropdownOpen(true)}
+                onClick={() => setSearchDropdownOpen(true)}
+                onChange={(e) => {
+                  setSearchText(e.target.value);
+                  setSearchDropdownOpen(true);
+                }}
                 placeholder={t.nav.searchPlaceholder}
                 className="w-full pl-9 sm:pl-10 pr-3 sm:pr-4 py-2 rounded-xl border border-zinc-200 dark:border-[#262038] bg-white dark:bg-[#15121F] text-sm placeholder:text-zinc-400 focus:outline-none focus:border-violet-500"
               />
+
+              {/* Quick-Search Suggestions & Recent Searches Dropdown */}
+              {searchDropdownOpen &&
+                ((searchText.trim().length === 0 && recentSearches.length > 0) ||
+                  searchText.trim().length >= 2) && (
+                  <div className="fixed inset-x-3 top-[4.25rem] sm:inset-x-auto sm:absolute sm:left-0 sm:right-0 sm:top-full sm:mt-2 rounded-2xl border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#161322] shadow-2xl overflow-hidden z-40">
+                    {searchText.trim().length === 0 ? (
+                      <div className="p-2.5">
+                        <div className="flex items-center justify-between px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                          <span>Pesquisas recentes</span>
+                          <button
+                            type="button"
+                            onClick={clearRecentSearches}
+                            className="text-zinc-400 hover:text-rose-500 normal-case font-medium cursor-pointer"
+                          >
+                            Limpar
+                          </button>
+                        </div>
+                        <div className="mt-1 space-y-0.5">
+                          {recentSearches.map((term) => (
+                            <div
+                              key={term}
+                              className="flex items-center justify-between gap-2 rounded-xl hover:bg-zinc-100 dark:hover:bg-white/5 px-2.5 py-2"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSearchText(term);
+                                  addRecentSearch(term);
+                                  setSearchDropdownOpen(false);
+                                  navigate({ page: 'explore', query: term });
+                                }}
+                                className="flex items-center gap-2.5 flex-1 min-w-0 text-left text-sm text-zinc-800 dark:text-zinc-200 cursor-pointer"
+                              >
+                                <Clock className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                                <span className="truncate">{term}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeRecentSearch(term)}
+                                className="p-1 text-zinc-400 hover:text-rose-500 cursor-pointer"
+                                aria-label="Remover pesquisa"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="max-h-80 overflow-y-auto divide-y divide-zinc-100 dark:divide-white/5">
+                        {quickLoading && quickMatchingSongs.length === 0 && quickMatchingArtists.length === 0 ? (
+                          <div className="px-4 py-4 flex items-center gap-2 text-xs text-zinc-500">
+                            <Loader2 className="w-4 h-4 animate-spin text-violet-500" />
+                            <span>Buscando músicas e versões...</span>
+                          </div>
+                        ) : quickMatchingSongs.length === 0 && quickMatchingArtists.length === 0 ? (
+                          <div className="px-4 py-3.5 text-xs text-zinc-500 dark:text-zinc-400">
+                            Nenhuma sugestão rápida encontrada. Pressione Enter para buscar em todo o catálogo.
+                          </div>
+                        ) : (
+                          <>
+                            {quickMatchingArtists.map((a) => (
+                              <button
+                                key={a.id}
+                                type="button"
+                                onClick={() => {
+                                  addRecentSearch(searchText.trim());
+                                  setSearchDropdownOpen(false);
+                                  navigate({ page: 'artist', artistId: a.id });
+                                }}
+                                className="w-full flex items-center gap-3 px-3.5 py-2.5 hover:bg-zinc-50 dark:hover:bg-white/5 text-left cursor-pointer"
+                              >
+                                <SafeArtwork
+                                  src={a.avatarImage}
+                                  alt={a.name}
+                                  initials={a.initials}
+                                  shape="circle"
+                                  variant="artist"
+                                  className="w-8 h-8 shrink-0"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-xs font-semibold text-zinc-900 dark:text-white truncate">
+                                    {a.name}
+                                  </div>
+                                  <div className="text-[11px] text-zinc-400">Artista</div>
+                                </div>
+                              </button>
+                            ))}
+
+                            {quickMatchingSongs.map((s) => (
+                              <button
+                                key={s.id}
+                                type="button"
+                                onClick={() => {
+                                  addRecentSearch(searchText.trim() || s.title);
+                                  setSearchDropdownOpen(false);
+                                  navigate({ page: 'song', songId: s.id });
+                                }}
+                                className="w-full flex items-center gap-3 px-3.5 py-2.5 hover:bg-zinc-50 dark:hover:bg-white/5 text-left cursor-pointer"
+                              >
+                                <SafeArtwork
+                                  src={s.coverImage}
+                                  alt={s.title}
+                                  accentColor={s.coverAccent}
+                                  className="w-8 h-8 shrink-0"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-white truncate">
+                                    {s.title}
+                                  </div>
+                                  <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                                    {s.artistName} · {s.album}
+                                  </div>
+                                </div>
+                                <Music className="w-3.5 h-3.5 text-violet-500 shrink-0" />
+                              </button>
+                            ))}
+                          </>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const cleaned = searchText.trim();
+                            if (cleaned.length >= 2) addRecentSearch(cleaned);
+                            setSearchDropdownOpen(false);
+                            navigate({ page: 'explore', query: cleaned });
+                          }}
+                          className="w-full px-3.5 py-2.5 bg-zinc-50 dark:bg-white/[0.03] hover:bg-violet-500/10 text-xs font-semibold text-violet-600 dark:text-violet-400 text-left cursor-pointer"
+                        >
+                          Ver todos os resultados para “{searchText.trim()}”
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
             </form>
           </div>
 
@@ -405,7 +670,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
               </button>
 
               {notificationsOpen && (
-                <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#161322] shadow-xl p-3.5 z-40">
+                <div className="fixed right-3 top-[4.25rem] w-[min(20rem,calc(100vw-1.5rem))] sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:w-80 rounded-2xl border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#161322] shadow-xl p-3.5 z-40">
                   <div className="flex items-center justify-between gap-2 mb-2.5">
                     <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
                       {t.settings.notifications}

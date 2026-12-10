@@ -1,10 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Clock,
   Disc,
   Disc3,
   Heart,
   ListPlus,
   Loader2,
+  Music,
   Play,
   Search,
   Users,
@@ -17,6 +19,7 @@ import { formatDuration } from '../components/IntegratedPlayer';
 import {
   ApiAlbumResult,
   fetchRealAlbumDetails,
+  matchesFlexibleSearch,
   searchRealMusic,
 } from '../services/musicApi';
 
@@ -42,9 +45,15 @@ export const ExplorePage: React.FC<{
     setStudioModalSongId,
     registerExternalArtist,
     registerExternalSong,
+    recentSearches,
+    addRecentSearch,
+    removeRecentSearch,
+    clearRecentSearches,
   } = useStudio();
 
   const [query, setQuery] = useState(initialQuery);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const searchBoxRef = useRef<HTMLFormElement | null>(null);
   const [activeTab, setActiveTab] = useState<
     'all' | 'artists' | 'songs' | 'bands' | 'albums' | 'playlists'
   >(initialTab);
@@ -61,7 +70,24 @@ export const ExplorePage: React.FC<{
   const [loadingAlbum, setLoadingAlbum] = useState(false);
 
   const qTrimmed = query.trim();
-  const qLower = qTrimmed.toLowerCase();
+
+  useEffect(() => {
+    if (!dropdownOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDropdownOpen(false);
+    };
+    const handlePointerDown = (e: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setDropdownOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handlePointerDown);
+    };
+  }, [dropdownOpen]);
 
   // Live Multi-API search (Deezer + iTunes BR)
   useEffect(() => {
@@ -126,13 +152,10 @@ export const ExplorePage: React.FC<{
       if (activeTab === 'artists' && a.type !== 'artist') return false;
       if (activeTab === 'bands' && a.type !== 'band') return false;
       if (genre !== 'all' && !a.genres.includes(genre)) return false;
-      if (!qLower) return true;
-      return (
-        a.name.toLowerCase().includes(qLower) ||
-        a.genres.some((g) => g.toLowerCase().includes(qLower))
-      );
+      if (!qTrimmed) return true;
+      return matchesFlexibleSearch(qTrimmed, a.name, a.genres.join(' '));
     });
-  }, [apiArtists, artists, activeTab, genre, qLower]);
+  }, [apiArtists, artists, activeTab, genre, qTrimmed]);
 
   const filteredSongs = useMemo(() => {
     const mergedMap = new Map<string, Song>();
@@ -149,25 +172,17 @@ export const ExplorePage: React.FC<{
         );
         if (!hasFormat && !(format === 'video' && s.youtubeId)) return false;
       }
-      if (!qLower) return true;
-      return (
-        s.title.toLowerCase().includes(qLower) ||
-        s.artistName.toLowerCase().includes(qLower) ||
-        s.album.toLowerCase().includes(qLower) ||
-        s.genre.toLowerCase().includes(qLower)
-      );
+      if (!qTrimmed) return true;
+      return matchesFlexibleSearch(qTrimmed, s.title, s.artistName, s.album, s.genre);
     });
-  }, [visibleSongs, apiSongs, genre, format, qLower]);
+  }, [visibleSongs, apiSongs, genre, format, qTrimmed]);
 
   const filteredPlaylists = useMemo(() => {
     return playlists.filter((pl) => {
-      if (!qLower) return true;
-      return (
-        pl.title.toLowerCase().includes(qLower) ||
-        pl.description.toLowerCase().includes(qLower)
-      );
+      if (!qTrimmed) return true;
+      return matchesFlexibleSearch(qTrimmed, pl.title, pl.description, pl.ownerName);
     });
-  }, [playlists, qLower]);
+  }, [playlists, qTrimmed]);
 
   const showArtists = activeTab === 'all' || activeTab === 'artists' || activeTab === 'bands';
   const showSongs = activeTab === 'all' || activeTab === 'songs';
@@ -192,16 +207,120 @@ export const ExplorePage: React.FC<{
           <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">{t.explore.subtitle}</p>
         </div>
 
-        <div className="relative w-full md:w-96">
-          <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+        <form
+          ref={searchBoxRef}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (qTrimmed.length >= 2) addRecentSearch(qTrimmed);
+            setDropdownOpen(false);
+          }}
+          className="relative w-full md:w-96"
+        >
+          <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onFocus={() => setDropdownOpen(true)}
+            onClick={() => setDropdownOpen(true)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setDropdownOpen(true);
+            }}
             placeholder={t.nav.searchPlaceholder}
             className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-zinc-200 dark:border-[#262038] bg-white dark:bg-[#15121F] text-sm focus:outline-none focus:border-violet-500"
           />
-        </div>
+
+          {dropdownOpen &&
+            ((qTrimmed.length === 0 && recentSearches.length > 0) || qTrimmed.length >= 2) && (
+              <div className="absolute left-0 right-0 top-full mt-2 rounded-2xl border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#161322] shadow-2xl overflow-hidden z-30">
+                {qTrimmed.length === 0 ? (
+                  <div className="p-2.5">
+                    <div className="flex items-center justify-between px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                      <span>Pesquisas recentes</span>
+                      <button
+                        type="button"
+                        onClick={clearRecentSearches}
+                        className="text-zinc-400 hover:text-rose-500 normal-case font-medium cursor-pointer"
+                      >
+                        Limpar
+                      </button>
+                    </div>
+                    <div className="mt-1 space-y-0.5">
+                      {recentSearches.map((term) => (
+                        <div
+                          key={term}
+                          className="flex items-center justify-between gap-2 rounded-xl hover:bg-zinc-100 dark:hover:bg-white/5 px-2.5 py-2"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setQuery(term);
+                              addRecentSearch(term);
+                              setDropdownOpen(false);
+                            }}
+                            className="flex items-center gap-2.5 flex-1 min-w-0 text-left text-sm text-zinc-800 dark:text-zinc-200 cursor-pointer"
+                          >
+                            <Clock className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                            <span className="truncate">{term}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeRecentSearch(term)}
+                            className="p-1 text-zinc-400 hover:text-rose-500 cursor-pointer"
+                            aria-label="Remover pesquisa"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="max-h-72 overflow-y-auto divide-y divide-zinc-100 dark:divide-white/5">
+                    {searchingApi && filteredSongs.length === 0 && filteredArtists.length === 0 ? (
+                      <div className="px-4 py-3.5 flex items-center gap-2 text-xs text-zinc-500">
+                        <Loader2 className="w-4 h-4 animate-spin text-violet-500" />
+                        <span>Buscando sugestões...</span>
+                      </div>
+                    ) : filteredSongs.length === 0 && filteredArtists.length === 0 ? (
+                      <div className="px-4 py-3 text-xs text-zinc-500 dark:text-zinc-400">
+                        Nenhuma sugestão encontrada para “{qTrimmed}”.
+                      </div>
+                    ) : (
+                      filteredSongs.slice(0, 8).map((s) => (
+                        <button
+                          key={`sug-${s.id}`}
+                          type="button"
+                          onClick={() => {
+                            addRecentSearch(qTrimmed || s.title);
+                            setDropdownOpen(false);
+                            navigate({ page: 'song', songId: s.id });
+                          }}
+                          className="w-full flex items-center gap-3 px-3.5 py-2.5 hover:bg-zinc-50 dark:hover:bg-white/5 text-left cursor-pointer"
+                        >
+                          <SafeArtwork
+                            src={s.coverImage}
+                            alt={s.title}
+                            accentColor={s.coverAccent}
+                            className="w-8 h-8 shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-white truncate">
+                              {s.title}
+                            </div>
+                            <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                              {s.artistName} · {s.album}
+                            </div>
+                          </div>
+                          <Music className="w-3.5 h-3.5 text-violet-500 shrink-0" />
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+        </form>
       </div>
 
       {/* Category Tabs & Filters */}

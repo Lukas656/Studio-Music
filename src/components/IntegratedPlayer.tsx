@@ -38,6 +38,7 @@ export const IntegratedPlayer: React.FC = () => {
     toggleShuffle,
     cycleRepeat,
     playSong,
+    stopAndClosePlayer,
     navigate,
     t,
   } = useStudio();
@@ -46,9 +47,11 @@ export const IntegratedPlayer: React.FC = () => {
   const [showMiniVideo, setShowMiniVideo] = useState(false);
 
   const currentSong = player.currentSongId ? getSongById(player.currentSongId) : undefined;
-  const activeKey = currentSong
-    ? transposeChord(currentSong.originalKey, player.transposeSteps)
-    : '';
+  if (!currentSong) {
+    return null;
+  }
+
+  const activeKey = transposeChord(currentSong.originalKey, player.transposeSteps);
   const progressPct =
     player.durationSec > 0
       ? Math.min(100, Math.round((player.currentTimeSec / player.durationSec) * 100))
@@ -59,7 +62,7 @@ export const IntegratedPlayer: React.FC = () => {
       {/* Persistent Full-Song YouTube Audio/Video Host (invisible unless Mini-Video is toggled on) */}
       <div
         className={`fixed bottom-24 right-4 sm:right-6 z-40 w-[260px] rounded-2xl border border-zinc-200 dark:border-[#2C253D] bg-black overflow-hidden shadow-2xl transition-opacity duration-200 ${
-          showMiniVideo && player.playbackMode === 'youtube' && currentSong
+          showMiniVideo && currentSong
             ? 'opacity-100 pointer-events-auto'
             : 'opacity-0 pointer-events-none -z-10'
         }`}
@@ -190,27 +193,14 @@ export const IntegratedPlayer: React.FC = () => {
                   {currentSong.title}
                 </button>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
-                  {currentSong.artistName} ·{' '}
-                  {player.playbackMode === 'youtube'
-                    ? 'Música Completa'
-                    : t.instruments[player.activeInstrument]}{' '}
-                  ·{' '}
+                  {currentSong.artistName} · Música Completa ·{' '}
                   <span className="font-mono-chord text-violet-600 dark:text-violet-400 font-semibold">
                     {activeKey}
                   </span>
                 </p>
               </div>
             </>
-          ) : (
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-zinc-700 dark:text-zinc-200 truncate">
-                {t.player.emptyTitle}
-              </p>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
-                {t.player.emptySubtitle}
-              </p>
-            </div>
-          )}
+          ) : null}
         </div>
 
         {/* Center Controls + Scrub */}
@@ -306,24 +296,22 @@ export const IntegratedPlayer: React.FC = () => {
           </div>
         </div>
 
-        {/* Right Volume, Open Song & Queue */}
+        {/* Right Volume, Open Song, Queue & Close */}
         <div className="flex items-center justify-end gap-1 sm:gap-2 shrink-0 sm:w-64">
-          {currentSong && (
-            <button
-              type="button"
-              onClick={() =>
-                navigate({
-                  page: 'song',
-                  songId: currentSong.id,
-                  instrument: player.activeInstrument,
-                })
-              }
-              className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-zinc-200 dark:border-[#2E2740] text-zinc-700 dark:text-zinc-200 hover:border-violet-500 cursor-pointer"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              {t.player.openSong}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() =>
+              navigate({
+                page: 'song',
+                songId: currentSong.id,
+                instrument: player.activeInstrument,
+              })
+            }
+            className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-zinc-200 dark:border-[#2E2740] text-zinc-700 dark:text-zinc-200 hover:border-violet-500 cursor-pointer"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            {t.player.openSong}
+          </button>
 
           <div className="hidden lg:flex items-center gap-1.5">
             <button
@@ -349,20 +337,18 @@ export const IntegratedPlayer: React.FC = () => {
             />
           </div>
 
-          {currentSong && player.playbackMode === 'youtube' && (
-            <button
-              type="button"
-              onClick={() => setShowMiniVideo((v) => !v)}
-              className={`p-2 rounded-lg transition-colors cursor-pointer ${
-                showMiniVideo
-                  ? 'bg-violet-600 text-white'
-                  : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10'
-              }`}
-              title={showMiniVideo ? 'Ocultar vídeo' : 'Mostrar mini vídeo'}
-            >
-              <Video className="w-4 h-4" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setShowMiniVideo((v) => !v)}
+            className={`p-2 rounded-lg transition-colors cursor-pointer ${
+              showMiniVideo
+                ? 'bg-violet-600 text-white'
+                : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10'
+            }`}
+            title={showMiniVideo ? 'Ocultar vídeo' : 'Mostrar mini vídeo'}
+          >
+            <Video className="w-4 h-4" />
+          </button>
 
           <button
             type="button"
@@ -375,6 +361,16 @@ export const IntegratedPlayer: React.FC = () => {
             title={t.player.queue}
           >
             <ListMusic className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={stopAndClosePlayer}
+            className="p-2 rounded-lg text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 transition-colors cursor-pointer"
+            title={t.modals.close}
+            aria-label={t.modals.close}
+          >
+            <X className="w-4 h-4" />
           </button>
         </div>
       </footer>

@@ -1,18 +1,24 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowUp,
   Check,
   Copy,
   Disc3,
+  GripVertical,
   Link2,
   LogOut,
   MessageSquare,
   Music,
+  Pause,
   Pencil,
   Play,
   Plus,
   Send,
   Settings,
+  SkipBack,
+  SkipForward,
   Trash2,
   UserPlus,
   Users,
@@ -22,6 +28,7 @@ import { useStudio } from '../context/StudioContext';
 import { InstrumentType, StudioRole } from '../types/studio';
 import { SafeArtwork } from '../components/Artwork';
 import { CoverPicker } from '../components/CoverPicker';
+import { formatDuration } from '../components/IntegratedPlayer';
 
 const ALL_INSTRUMENTS: InstrumentType[] = [
   'voz',
@@ -46,8 +53,12 @@ export const StudioPage: React.FC<{
     visibleSongs,
     getSongById,
     navigate,
+    player,
     playSong,
     playPlaylist,
+    togglePlayPause,
+    nextTrack,
+    prevTrack,
     selectStudio,
     createStudio,
     deleteStudio,
@@ -56,6 +67,7 @@ export const StudioPage: React.FC<{
     deleteSession,
     addSongToSession,
     removeSongFromSession,
+    moveSongInSession,
     addStudioNote,
     deleteStudioNote,
     sendChatMessage,
@@ -72,6 +84,11 @@ export const StudioPage: React.FC<{
     updateStudioSettings,
     createPlaylist,
     updatePlaylist,
+    deletePlaylist,
+    addSongToPlaylist,
+    removeSongFromPlaylist,
+    moveSongInPlaylist,
+    reorderPlaylistSongs,
     showToast,
   } = useStudio();
 
@@ -105,12 +122,15 @@ export const StudioPage: React.FC<{
   const [memberInst, setMemberInst] = useState<InstrumentType>('violao');
   const [memberRole, setMemberRole] = useState<StudioRole>('editor');
 
-  // Shared playlist creation & cover editing
+  // Shared playlist creation, track adding, drag-reorder & cover editing
   const [newPlTitle, setNewPlTitle] = useState('');
   const [newPlCover, setNewPlCover] = useState('');
   const [editingPlId, setEditingPlId] = useState<string | null>(null);
   const [editPlTitle, setEditPlTitle] = useState('');
+  const [editPlDesc, setEditPlDesc] = useState('');
   const [editPlCover, setEditPlCover] = useState('');
+  const [addPlSongPick, setAddPlSongPick] = useState<Record<string, string>>({});
+  const [dragTrack, setDragTrack] = useState<{ playlistId: string; fromIndex: number } | null>(null);
 
   // Studio settings form
   const [studioName, setStudioName] = useState(studio?.name || '');
@@ -453,25 +473,52 @@ export const StudioPage: React.FC<{
 
                       {isSelected && (
                         <div className="mt-3 pt-3 border-t border-zinc-200/70 dark:border-white/10 space-y-2">
-                          {sess.songs.map((item) => {
+                          {sess.songs.map((item, sIdx) => {
                             const s = getSongById(item.songId);
                             if (!s) return null;
                             return (
                               <div
                                 key={item.songId}
-                                className="flex items-center justify-between gap-2 text-xs py-1 min-w-0"
+                                className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs py-1 min-w-0"
                               >
-                                <button
-                                  type="button"
-                                  onClick={() => navigate({ page: 'song', songId: s.id })}
-                                  className="flex-1 min-w-0 font-semibold text-zinc-800 dark:text-zinc-200 hover:text-violet-500 text-left break-words line-clamp-2 leading-snug cursor-pointer"
-                                >
-                                  {s.title}
-                                </button>
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  <span className="font-mono-chord text-violet-600 dark:text-violet-400">
+                                <div className="flex items-center gap-2 flex-1 min-w-[140px]">
+                                  <span className="w-4 font-mono-chord text-zinc-400 shrink-0">
+                                    {sIdx + 1}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => navigate({ page: 'song', songId: s.id })}
+                                    className="flex-1 min-w-0 font-semibold text-zinc-800 dark:text-zinc-200 hover:text-violet-500 text-left break-words line-clamp-2 leading-snug cursor-pointer"
+                                  >
+                                    {s.title}
+                                  </button>
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0 ml-auto">
+                                  <span className="font-mono-chord text-violet-600 dark:text-violet-400 mr-1">
                                     {item.targetKey || s.originalKey}
                                   </span>
+                                  {canEdit && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => moveSongInSession(sess.id, sIdx, -1)}
+                                        disabled={sIdx === 0}
+                                        className="p-1 text-zinc-400 hover:text-zinc-900 dark:hover:text-white disabled:opacity-30 cursor-pointer"
+                                        title={t.library.moveUp}
+                                      >
+                                        <ArrowUp className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => moveSongInSession(sess.id, sIdx, 1)}
+                                        disabled={sIdx === sess.songs.length - 1}
+                                        className="p-1 text-zinc-400 hover:text-zinc-900 dark:hover:text-white disabled:opacity-30 cursor-pointer"
+                                        title={t.library.moveDown}
+                                      >
+                                        <ArrowDown className="w-3.5 h-3.5" />
+                                      </button>
+                                    </>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -743,103 +790,350 @@ export const StudioPage: React.FC<{
               Nenhuma playlist criada neste Studio ainda.
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               {studioPlaylists.map((pl) => {
                 const isEditingPl = editingPlId === pl.id;
+                const isPlaylistQueueActive =
+                  Boolean(player.currentSongId) &&
+                  player.queueLabel === pl.title &&
+                  pl.songIds.includes(player.currentSongId!);
+
                 return (
                   <div
                     key={pl.id}
-                    className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 flex items-start justify-between gap-4"
+                    className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 space-y-4 min-w-0"
                   >
-                    <div className="flex items-start gap-4 min-w-0 flex-1">
-                      <SafeArtwork
-                        src={isEditingPl ? editPlCover || undefined : pl.coverImage}
-                        alt={pl.title}
-                        accentColor={pl.accentColor}
-                        variant="playlist"
-                        className="w-16 h-16 shrink-0"
-                      />
-                      {isEditingPl ? (
-                        <div className="space-y-2 flex-1 min-w-0">
-                          <input
-                            type="text"
-                            value={editPlTitle}
-                            onChange={(e) => setEditPlTitle(e.target.value)}
-                            className="w-full px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm font-semibold"
-                          />
-                          <CoverPicker
-                            value={editPlCover}
-                            onChange={setEditPlCover}
-                            alt={editPlTitle || pl.title}
-                            accentColor={pl.accentColor}
-                            variant="playlist"
-                            compact
-                          />
-                        </div>
-                      ) : (
-                        <div className="min-w-0">
-                          <h3 className="font-display font-bold text-base text-zinc-900 dark:text-white truncate">
-                            {pl.title}
-                          </h3>
-                          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 break-words">
-                            {pl.songIds.length} {t.common.songsCount} · {pl.description}
-                          </p>
-                        </div>
-                      )}
-                    </div>
+                    {/* Header + Playback Controls */}
+                    <div className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-3">
+                      <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                        <SafeArtwork
+                          src={isEditingPl ? editPlCover || undefined : pl.coverImage}
+                          alt={pl.title}
+                          accentColor={pl.accentColor}
+                          variant="playlist"
+                          className="w-14 h-14 sm:w-16 sm:h-16 shrink-0"
+                        />
+                        {isEditingPl ? (
+                          <div className="space-y-2 flex-1 min-w-0">
+                            <input
+                              type="text"
+                              value={editPlTitle}
+                              onChange={(e) => setEditPlTitle(e.target.value)}
+                              className="w-full px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm font-semibold"
+                            />
+                            <input
+                              type="text"
+                              value={editPlDesc}
+                              onChange={(e) => setEditPlDesc(e.target.value)}
+                              placeholder="Descrição da playlist..."
+                              className="w-full px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-xs"
+                            />
+                            <CoverPicker
+                              value={editPlCover}
+                              onChange={setEditPlCover}
+                              alt={editPlTitle || pl.title}
+                              accentColor={pl.accentColor}
+                              variant="playlist"
+                              compact
+                            />
+                          </div>
+                        ) : (
+                          <div className="min-w-0 flex-1">
+                            <h3 className="font-display font-bold text-base sm:text-lg text-zinc-900 dark:text-white truncate">
+                              {pl.title}
+                            </h3>
+                            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 break-words">
+                              {pl.songIds.length} {t.common.songsCount}
+                              {pl.description ? ` · ${pl.description}` : ''}
+                            </p>
+                          </div>
+                        )}
+                      </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {isEditingPl ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              updatePlaylist(pl.id, {
-                                title: editPlTitle,
-                                coverImage: editPlCover,
-                              });
-                              setEditingPlId(null);
-                            }}
-                            className="p-2 rounded-lg bg-emerald-600 text-white cursor-pointer"
-                            title={t.common.save}
-                          >
-                            <Check className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditingPlId(null)}
-                            className="p-2 rounded-lg border border-zinc-200 dark:border-[#2E2740] text-zinc-500 cursor-pointer"
-                            title={t.common.cancel}
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          {canEdit && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {isEditingPl ? (
+                          <>
                             <button
                               type="button"
                               onClick={() => {
-                                setEditingPlId(pl.id);
-                                setEditPlTitle(pl.title);
-                                setEditPlCover(pl.coverImage || '');
+                                updatePlaylist(pl.id, {
+                                  title: editPlTitle,
+                                  description: editPlDesc,
+                                  coverImage: editPlCover,
+                                });
+                                setEditingPlId(null);
                               }}
-                              className="p-2 rounded-lg text-zinc-400 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
-                              title={t.library.editPlaylist}
+                              className="p-2 rounded-lg bg-emerald-600 text-white cursor-pointer"
+                              title={t.common.save}
                             >
-                              <Pencil className="w-4 h-4" />
+                              <Check className="w-4 h-4" />
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => playPlaylist(pl.id)}
-                            className="p-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-white shrink-0 cursor-pointer"
-                          >
-                            <Disc3 className="w-4 h-4" />
-                          </button>
-                        </>
-                      )}
+                            <button
+                              type="button"
+                              onClick={() => setEditingPlId(null)}
+                              className="p-2 rounded-lg border border-zinc-200 dark:border-[#2E2740] text-zinc-500 cursor-pointer"
+                              title={t.common.cancel}
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            {canEdit && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingPlId(pl.id);
+                                    setEditPlTitle(pl.title);
+                                    setEditPlDesc(pl.description || '');
+                                    setEditPlCover(pl.coverImage || '');
+                                  }}
+                                  className="p-2 rounded-lg text-zinc-400 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+                                  title={t.library.editPlaylist}
+                                >
+                                  <Pencil className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => deletePlaylist(pl.id)}
+                                  className="p-2 rounded-lg text-zinc-400 hover:text-rose-500 cursor-pointer"
+                                  title={t.library.deletePlaylist}
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </>
+                            )}
+                          </>
+                        )}
+                      </div>
                     </div>
+
+                    {/* Inline Group Playlist Playback Bar */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200/80 dark:border-[#262038] bg-zinc-50 dark:bg-[#191525] px-3 py-2">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isPlaylistQueueActive) prevTrack();
+                            else playPlaylist(pl.id);
+                          }}
+                          disabled={pl.songIds.length === 0}
+                          className="p-1.5 rounded-lg text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-white/10 disabled:opacity-40 cursor-pointer"
+                          title={t.player.previous}
+                        >
+                          <SkipBack className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isPlaylistQueueActive) togglePlayPause();
+                            else playPlaylist(pl.id);
+                          }}
+                          disabled={pl.songIds.length === 0}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                        >
+                          {isPlaylistQueueActive && player.isPlaying ? (
+                            <>
+                              <Pause className="w-3.5 h-3.5" />
+                              <span>{t.player.pause}</span>
+                            </>
+                          ) : (
+                            <>
+                              <Disc3 className="w-3.5 h-3.5" />
+                              <span>{t.library.playQueue}</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isPlaylistQueueActive) nextTrack();
+                            else playPlaylist(pl.id);
+                          }}
+                          disabled={pl.songIds.length === 0}
+                          className="p-1.5 rounded-lg text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-white/10 disabled:opacity-40 cursor-pointer"
+                          title={t.player.next}
+                        >
+                          <SkipForward className="w-4 h-4" />
+                        </button>
+                      </div>
+                      <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                        {canEdit ? 'Arraste ou use as setas para ordenar' : 'Ordem de reprodução'}
+                      </span>
+                    </div>
+
+                    {/* Ordered Track List (Desktop & Mobile with Reordering + Playback) */}
+                    {pl.songIds.length === 0 ? (
+                      <div className="py-4 text-center text-xs text-zinc-500 dark:text-zinc-400 border-t border-zinc-100 dark:border-white/5">
+                        Nenhuma música adicionada a esta playlist do grupo.
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-zinc-100 dark:divide-white/5 border-t border-zinc-100 dark:border-white/5 pt-2">
+                        {pl.songIds.map((songId, idx) => {
+                          const s = getSongById(songId);
+                          if (!s) return null;
+                          const isCurrentSong =
+                            isPlaylistQueueActive && player.currentSongId === s.id;
+
+                          return (
+                            <div
+                              key={`${pl.id}-${songId}-${idx}`}
+                              draggable={canEdit}
+                              onDragStart={() =>
+                                setDragTrack({ playlistId: pl.id, fromIndex: idx })
+                              }
+                              onDragOver={(e) => {
+                                if (canEdit && dragTrack?.playlistId === pl.id) {
+                                  e.preventDefault();
+                                }
+                              }}
+                              onDrop={() => {
+                                if (
+                                  canEdit &&
+                                  dragTrack &&
+                                  dragTrack.playlistId === pl.id
+                                ) {
+                                  reorderPlaylistSongs(pl.id, dragTrack.fromIndex, idx);
+                                }
+                                setDragTrack(null);
+                              }}
+                              onDragEnd={() => setDragTrack(null)}
+                              className={`py-2.5 px-1.5 rounded-lg flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs transition-colors ${
+                                isCurrentSong
+                                  ? 'bg-violet-500/10'
+                                  : 'hover:bg-zinc-50 dark:hover:bg-white/[0.03]'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 flex-1 min-w-[160px]">
+                                {canEdit && (
+                                  <GripVertical
+                                    className="w-3.5 h-3.5 text-zinc-400 shrink-0 cursor-grab"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                <span className="w-4 font-mono-chord text-zinc-400 shrink-0 text-center">
+                                  {idx + 1}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => navigate({ page: 'song', songId: s.id })}
+                                  className={`flex-1 min-w-0 font-semibold text-left break-words line-clamp-2 leading-snug cursor-pointer ${
+                                    isCurrentSong
+                                      ? 'text-violet-600 dark:text-violet-300'
+                                      : 'text-zinc-800 dark:text-zinc-200 hover:text-violet-500'
+                                  }`}
+                                >
+                                  {s.title}
+                                </button>
+                                <span className="text-zinc-400 hidden sm:inline truncate shrink-0 max-w-[110px]">
+                                  · {s.artistName}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-1 shrink-0 ml-auto">
+                                <span className="text-[11px] font-mono-chord text-zinc-400 mr-1">
+                                  {formatDuration(s.durationSec)}
+                                </span>
+                                {canEdit && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => moveSongInPlaylist(pl.id, idx, -1)}
+                                      disabled={idx === 0}
+                                      className="p-1.5 rounded text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-30 cursor-pointer"
+                                      title={t.library.moveUp}
+                                      aria-label={t.library.moveUp}
+                                    >
+                                      <ArrowUp className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => moveSongInPlaylist(pl.id, idx, 1)}
+                                      disabled={idx === pl.songIds.length - 1}
+                                      className="p-1.5 rounded text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-30 cursor-pointer"
+                                      title={t.library.moveDown}
+                                      aria-label={t.library.moveDown}
+                                    >
+                                      <ArrowDown className="w-3.5 h-3.5" />
+                                    </button>
+                                  </>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isCurrentSong) togglePlayPause();
+                                    else
+                                      playSong(s.id, {
+                                        queueIds: pl.songIds,
+                                        queueLabel: pl.title,
+                                      });
+                                  }}
+                                  className="p-1.5 rounded bg-violet-600/15 text-violet-600 dark:text-violet-300 hover:bg-violet-600 hover:text-white cursor-pointer"
+                                  title={
+                                    isCurrentSong && player.isPlaying
+                                      ? t.player.pause
+                                      : t.common.play
+                                  }
+                                >
+                                  {isCurrentSong && player.isPlaying ? (
+                                    <Pause className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <Play className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                                {canEdit && (
+                                  <button
+                                    type="button"
+                                    onClick={() => removeSongFromPlaylist(pl.id, s.id)}
+                                    className="p-1.5 rounded text-zinc-400 hover:text-rose-500 cursor-pointer"
+                                    title={t.library.removeTrack}
+                                    aria-label={t.library.removeTrack}
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Add track to group playlist directly */}
+                    {canEdit && (
+                      <div className="flex gap-2 pt-1">
+                        <select
+                          value={addPlSongPick[pl.id] || ''}
+                          onChange={(e) =>
+                            setAddPlSongPick((prev) => ({ ...prev, [pl.id]: e.target.value }))
+                          }
+                          className="flex-1 min-w-0 px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-xs"
+                        >
+                          <option value="">{t.library.addSongs}...</option>
+                          {visibleSongs
+                            .filter((s) => !pl.songIds.includes(s.id))
+                            .map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.title} — {s.artistName}
+                              </option>
+                            ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const picked = addPlSongPick[pl.id];
+                            if (picked) {
+                              addSongToPlaylist(pl.id, picked);
+                              setAddPlSongPick((prev) => ({ ...prev, [pl.id]: '' }));
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-violet-600 text-white text-xs font-semibold cursor-pointer"
+                        >
+                          +
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })}

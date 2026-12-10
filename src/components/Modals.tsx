@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, CheckCircle2, Flag, ListPlus, LogIn, Music, Plus, Users, X } from 'lucide-react';
+import { AlertCircle, Check, CheckCircle2, Flag, ListPlus, LogIn, Music, Plus, Users, X } from 'lucide-react';
 import { useStudio } from '../context/StudioContext';
 import { InstrumentType, ModerationReport } from '../types/studio';
 import { SafeArtwork } from './Artwork';
@@ -42,6 +42,8 @@ export const StudioModals: React.FC = () => {
     navigate,
     reportModalSongId,
     setReportModalSongId,
+    unavailableSong,
+    setUnavailableSong,
     submitReport,
     getSongById,
     user,
@@ -657,6 +659,51 @@ export const StudioModals: React.FC = () => {
               >
                 <LogIn className="w-4 h-4" />
                 <span>Entrar com Google</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Unavailable Song Modal */}
+      {unavailableSong && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#151220] p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0">
+                  <AlertCircle className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-display font-bold text-base text-zinc-900 dark:text-white">
+                    Ainda não temos essa música
+                  </h3>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                    {unavailableSong.title} — {unavailableSong.artistName}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setUnavailableSong(null)}
+                className="p-1.5 rounded-lg text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/5 cursor-pointer"
+                aria-label={t.modals.close}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed">
+              Ainda não encontramos esta música com áudio e letra oficial no momento, mas em breve ela estará disponível na Synora.
+            </p>
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setUnavailableSong(null)}
+                className="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold cursor-pointer"
+              >
+                Entendi
               </button>
             </div>
           </div>

@@ -176,15 +176,20 @@ export const SongPage: React.FC<{
   }, [autoScroll, scrollSpeed, readingMode]);
 
   const effectiveSemitones = transpose - capo;
+  const isExternalTrack = song ? !song.isAuthorial && !song.id.startsWith('song-') : false;
+  const hasOfficialLyrics = song
+    ? song.sections.length > 0 && (!isExternalTrack || song.lyricsFound !== false)
+    : false;
 
   const uniqueChords = useMemo(() => {
-    if (!song) return [];
+    if (!song || !hasOfficialLyrics) return [];
     const allLines = song.sections.flatMap((sec) => sec.lines);
     return extractUniqueChords(allLines, effectiveSemitones);
-  }, [song, effectiveSemitones]);
+  }, [song, hasOfficialLyrics, effectiveSemitones]);
 
   const resolvedArrangements = useMemo(() => {
     if (!song) return {};
+    if (isExternalTrack && !hasOfficialLyrics) return {};
     return buildCompleteArrangements({
       title: song.title,
       key: song.originalKey,
@@ -192,11 +197,11 @@ export const SongPage: React.FC<{
       lyricsFound: song.sections.length > 2,
       existingArrangements: song.arrangements,
     });
-  }, [song]);
+  }, [song, isExternalTrack, hasOfficialLyrics]);
 
-  // Collect best available melody/staff notes for this instrument or fall back to song's main vocal/keyboard/violin melody so users can inspect complete song notes
+  // Collect best available melody/staff notes only when official lyrics/song content exists
   const melodyStaffData = useMemo(() => {
-    if (!song) return null;
+    if (!song || !hasOfficialLyrics) return null;
     const currentArr = resolvedArrangements[instrument];
     if (currentArr?.staffNotes && currentArr.staffNotes.length > 0) {
       return { title: currentArr.staffTitle || t.song.sheetTitle, notes: currentArr.staffNotes };
@@ -217,7 +222,7 @@ export const SongPage: React.FC<{
       }
     }
     return null;
-  }, [song, resolvedArrangements, instrument, t.song.sheetTitle]);
+  }, [song, hasOfficialLyrics, resolvedArrangements, instrument, t.song.sheetTitle]);
 
   if (!song) {
     return (
@@ -232,6 +237,7 @@ export const SongPage: React.FC<{
   const displayedKey = transposeChord(song.originalKey, effectiveSemitones);
   const embedBlocked = song.youtubeEmbedAllowed === false || inlineEmbedBlocked;
   const isSingerMode = instrument === 'voz';
+  const showUnavailableLyricsState = !isFetchingDetails && !hasOfficialLyrics;
 
   return (
     <div className="space-y-6">
@@ -393,7 +399,7 @@ export const SongPage: React.FC<{
       </div>
 
       {/* Explicit State 1: Content not registered for this instrument */}
-      {!arrangement && !isSingerMode && (
+      {hasOfficialLyrics && !arrangement && !isSingerMode && (
         <div className="rounded-2xl border border-amber-500/35 bg-amber-500/10 p-5 flex items-start gap-3">
           <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
           <div>
@@ -408,7 +414,7 @@ export const SongPage: React.FC<{
       )}
 
       {/* Musical Controls Toolbar */}
-      {!readingMode && (
+      {!readingMode && hasOfficialLyrics && (
         <div className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
             {/* Transpose Control */}
@@ -541,7 +547,7 @@ export const SongPage: React.FC<{
         {/* Left / Main Sheet */}
         <div className={`${readingMode ? 'max-w-4xl mx-auto w-full' : 'xl:col-span-8'} min-w-0 space-y-6`}>
           {/* Vocal Guide Banner when Voz / Cantor is selected */}
-          {isSingerMode && (
+          {isSingerMode && hasOfficialLyrics && (
             <section className="rounded-2xl border border-violet-500/35 bg-violet-500/10 p-4 sm:p-5 space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-violet-600 dark:text-violet-300">
@@ -561,7 +567,7 @@ export const SongPage: React.FC<{
           )}
 
           {/* Chord Diagrams Strip (hidden in Lyrics-Only mode) */}
-          {!lyricsOnly && uniqueChords.length > 0 && (
+          {!lyricsOnly && hasOfficialLyrics && uniqueChords.length > 0 && (
             <section className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-4 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <h2 className="font-display font-bold text-sm text-zinc-900 dark:text-white">
@@ -580,7 +586,7 @@ export const SongPage: React.FC<{
           )}
 
           {/* Instrument-Specific Arrangement Views */}
-          {!lyricsOnly && arrangement?.summary && (
+          {!lyricsOnly && hasOfficialLyrics && arrangement?.summary && (
             <div className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] px-5 py-3.5 text-sm text-zinc-600 dark:text-zinc-300">
               <span className="font-semibold text-zinc-900 dark:text-white mr-2">
                 {t.instruments[instrument]}:
@@ -589,7 +595,7 @@ export const SongPage: React.FC<{
             </div>
           )}
 
-          {!lyricsOnly && arrangement?.keyboardTips && (
+          {!lyricsOnly && hasOfficialLyrics && arrangement?.keyboardTips && (
             <div className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5">
               <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1.5">
                 {t.song.keyboardTitle}
@@ -598,7 +604,7 @@ export const SongPage: React.FC<{
             </div>
           )}
 
-          {!lyricsOnly && arrangement?.tablature && (
+          {!lyricsOnly && hasOfficialLyrics && arrangement?.tablature && (
             <TablatureBlock
               title={t.song.tabTitle}
               content={arrangement.tablature}
@@ -606,7 +612,7 @@ export const SongPage: React.FC<{
             />
           )}
 
-          {!lyricsOnly && arrangement?.basslineTab && (
+          {!lyricsOnly && hasOfficialLyrics && arrangement?.basslineTab && (
             <TablatureBlock
               title={t.song.bassTitle}
               content={arrangement.basslineTab}
@@ -627,19 +633,35 @@ export const SongPage: React.FC<{
             />
           )}
 
-          {/* Complete Structured Lyrics (& Chords when not in Lyrics-Only mode) */}
+          {/* Complete Structured Lyrics (& Chords) OR Waiting State when official lyrics were not found */}
           <section
             ref={lyricsRef}
             className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 sm:p-8"
           >
-            <div
-              className={
-                splitColumns ? 'grid grid-cols-1 md:grid-cols-2 gap-8' : 'space-y-6'
-              }
-            >
-              {song.sections.map((section) => {
-                // In pure Lyrics-Only mode, filter out instrumental-only "[Intro]" lines that have only parenthetical cue if empty lyric, or keep clean cue
-                return (
+            {isFetchingDetails && !hasOfficialLyrics ? (
+              <div className="py-10 flex flex-col items-center justify-center text-center gap-3 text-sm text-zinc-500 dark:text-zinc-400">
+                <Loader2 className="w-6 h-6 animate-spin text-violet-500" />
+                <span>Buscando a letra oficial desta música...</span>
+              </div>
+            ) : showUnavailableLyricsState ? (
+              <div className="py-10 px-4 text-center space-y-3 max-w-md mx-auto">
+                <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-500 flex items-center justify-center mx-auto">
+                  <Music className="w-6 h-6" />
+                </div>
+                <h2 className="font-display font-bold text-lg text-zinc-900 dark:text-white">
+                  Ainda não encontramos esta música
+                </h2>
+                <p className="text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                  Ainda não encontramos a letra oficial e as notas desta música no momento. Aguarde, em breve ela estará disponível aqui na Synora.
+                </p>
+              </div>
+            ) : (
+              <div
+                className={
+                  splitColumns ? 'grid grid-cols-1 md:grid-cols-2 gap-8' : 'space-y-6'
+                }
+              >
+                {song.sections.map((section) => (
                   <div key={section.id} className="space-y-2.5 break-inside-avoid">
                     <h3 className="font-display font-bold text-sm uppercase tracking-wider text-violet-600 dark:text-violet-400">
                       {section.label}
@@ -667,9 +689,9 @@ export const SongPage: React.FC<{
                       })}
                     </div>
                   </div>
-                );
-              })}
-            </div>
+                ))}
+              </div>
+            )}
           </section>
         </div>
 

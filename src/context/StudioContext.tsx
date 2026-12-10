@@ -46,7 +46,6 @@ import {
 } from '../data/catalogData';
 import { TRANSLATIONS, TranslationDictionary } from '../i18n/translations';
 import { audioEngine } from '../utils/audioEngine';
-import { transposeChord } from '../utils/chords';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
 import {
   apiSongToSong,
@@ -60,6 +59,145 @@ import { youtubePlayer } from '../utils/youtubePlayer';
 
 const STORAGE_KEY = 'studio_app_state_v4';
 const LEGACY_STORAGE_KEY = 'studio_app_state_v3';
+const ROUTE_STORAGE_KEY = 'synora_last_route_v1';
+const RECENT_SEARCHES_KEY = 'synora_recent_searches_v1';
+
+const VALID_EXPLORE_TABS = new Set(['all', 'artists', 'songs', 'bands', 'albums', 'playlists']);
+const VALID_STUDIO_TABS = new Set(['sessions', 'playlists', 'chat', 'members', 'settings']);
+const VALID_LIBRARY_TABS = new Set(['playlists', 'favorites', 'history']);
+const VALID_INSTRUMENTS = new Set<InstrumentType>([
+  'voz',
+  'violao',
+  'guitarra',
+  'teclado',
+  'baixo',
+  'violino',
+  'cavaquinho',
+]);
+
+function serializeRouteToHash(r: AppRoute): string {
+  const params = new URLSearchParams();
+  switch (r.page) {
+    case 'home':
+      return '#home';
+    case 'explore':
+      if (r.query) params.set('q', r.query);
+      if (r.tab && r.tab !== 'all') params.set('tab', r.tab);
+      return `#explore${params.toString() ? `?${params.toString()}` : ''}`;
+    case 'artist':
+      return `#artist/${encodeURIComponent(r.artistId)}`;
+    case 'song':
+      if (r.instrument) params.set('inst', r.instrument);
+      if (r.fromStudioId) params.set('studio', r.fromStudioId);
+      if (r.fromSessionId) params.set('session', r.fromSessionId);
+      return `#song/${encodeURIComponent(r.songId)}${params.toString() ? `?${params.toString()}` : ''}`;
+    case 'studio':
+      if (r.tab && r.tab !== 'sessions') params.set('tab', r.tab);
+      return `#studio${params.toString() ? `?${params.toString()}` : ''}`;
+    case 'create':
+      if (r.editSongId) params.set('edit', r.editSongId);
+      return `#create${params.toString() ? `?${params.toString()}` : ''}`;
+    case 'library':
+      if (r.tab && r.tab !== 'playlists') params.set('tab', r.tab);
+      return `#library${params.toString() ? `?${params.toString()}` : ''}`;
+    case 'profile':
+      return '#profile';
+    case 'settings':
+      return '#settings';
+    case 'about':
+      return '#about';
+    default:
+      return '#home';
+  }
+}
+
+function parseRouteFromHash(hash: string): AppRoute | null {
+  const cleaned = hash.replace(/^#\/?/, '').trim();
+  if (!cleaned) return null;
+  const [pathPart, queryPart = ''] = cleaned.split('?');
+  const segments = pathPart.split('/').filter(Boolean);
+  const page = segments[0];
+  const params = new URLSearchParams(queryPart);
+
+  switch (page) {
+    case 'home':
+      return { page: 'home' };
+    case 'explore': {
+      const q = params.get('q') || undefined;
+      const tabRaw = params.get('tab') || undefined;
+      const tab = tabRaw && VALID_EXPLORE_TABS.has(tabRaw) ? (tabRaw as AppRoute & { page: 'explore' } extends { tab?: infer T } ? T : never) : undefined;
+      return { page: 'explore', query: q, tab };
+    }
+    case 'artist': {
+      const artistId = segments[1] ? decodeURIComponent(segments[1]) : '';
+      return artistId ? { page: 'artist', artistId } : { page: 'explore' };
+    }
+    case 'song': {
+      const songId = segments[1] ? decodeURIComponent(segments[1]) : '';
+      if (!songId) return { page: 'explore' };
+      const instRaw = params.get('inst') as InstrumentType | null;
+      const instrument = instRaw && VALID_INSTRUMENTS.has(instRaw) ? instRaw : undefined;
+      const fromStudioId = params.get('studio') || undefined;
+      const fromSessionId = params.get('session') || undefined;
+      return { page: 'song', songId, instrument, fromStudioId, fromSessionId };
+    }
+    case 'studio': {
+      const tabRaw = params.get('tab') || undefined;
+      const tab = tabRaw && VALID_STUDIO_TABS.has(tabRaw) ? (tabRaw as 'sessions' | 'playlists' | 'chat' | 'members' | 'settings') : undefined;
+      return { page: 'studio', tab };
+    }
+    case 'create': {
+      const editSongId = params.get('edit') || undefined;
+      return { page: 'create', editSongId };
+    }
+    case 'library': {
+      const tabRaw = params.get('tab') || undefined;
+      const tab = tabRaw && VALID_LIBRARY_TABS.has(tabRaw) ? (tabRaw as 'playlists' | 'favorites' | 'history') : undefined;
+      return { page: 'library', tab };
+    }
+    case 'profile':
+      return { page: 'profile' };
+    case 'settings':
+      return { page: 'settings' };
+    case 'about':
+      return { page: 'about' };
+    default:
+      return null;
+  }
+}
+
+function loadInitialRoute(): AppRoute {
+  if (typeof window === 'undefined') return { page: 'home' };
+  const fromHash = parseRouteFromHash(window.location.hash);
+  if (fromHash) return fromHash;
+  try {
+    const stored = window.sessionStorage.getItem(ROUTE_STORAGE_KEY);
+    if (stored) {
+      const parsed = JSON.parse(stored) as AppRoute;
+      if (parsed && typeof parsed.page === 'string') {
+        const nextHash = serializeRouteToHash(parsed);
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${nextHash}`);
+        return parsed;
+      }
+    }
+  } catch {
+    // ignore sessionStorage errors
+  }
+  return { page: 'home' };
+}
+
+function loadRecentSearches(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(RECENT_SEARCHES_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [];
+    return arr.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 5);
+  } catch {
+    return [];
+  }
+}
 
 interface PersistedLocalState {
   preferences: AppPreferences;
@@ -241,6 +379,14 @@ interface StudioContextValue {
   setStudioModalSongId: (songId: string | null) => void;
   reportModalSongId: string | null;
   setReportModalSongId: (songId: string | null) => void;
+  unavailableSong: { title: string; artistName: string } | null;
+  setUnavailableSong: (song: { title: string; artistName: string } | null) => void;
+
+  // Search History (Last 5)
+  recentSearches: string[];
+  addRecentSearch: (term: string) => void;
+  removeRecentSearch: (term: string) => void;
+  clearRecentSearches: () => void;
 
   // Real Catalog Integration
   registerExternalArtist: (artist: Artist) => void;
@@ -328,6 +474,7 @@ interface StudioContextValue {
   playPlaylist: (playlistId: string) => void;
   togglePlayPause: () => void;
   pausePlayback: () => void;
+  stopAndClosePlayer: () => void;
   seekTo: (sec: number) => void;
   nextTrack: () => void;
   prevTrack: () => void;
@@ -358,7 +505,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [loadingSongDetailsId, setLoadingSongDetailsId] = useState<string | null>(null);
   const enrichedSongsRef = useRef<Set<string>>(new Set());
 
-  const [route, setRoute] = useState<AppRoute>({ page: 'home' });
+  const [route, setRoute] = useState<AppRoute>(loadInitialRoute);
+  const [recentSearches, setRecentSearches] = useState<string[]>(loadRecentSearches);
+  const [unavailableSong, setUnavailableSong] = useState<{ title: string; artistName: string } | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [authModalOpen, setAuthModalOpenState] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -378,13 +527,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [pendingLinkInvite, setPendingLinkInvite] = useState<CloudStudioInvite | null>(null);
 
   const [player, setPlayer] = useState<PlayerState>({
-    currentSongId: 'song-emaus',
-    queueSongIds: ['song-emaus', 'song-tempo-perdido', 'song-deus-cuida'],
+    currentSongId: null,
+    queueSongIds: [],
     queueIndex: 0,
-    queueLabel: 'Ensaio Acústico & Worship',
+    queueLabel: '',
     isPlaying: false,
     currentTimeSec: 0,
-    durationSec: 272,
+    durationSec: 0,
     volume: 0.75,
     muted: false,
     shuffle: false,
@@ -403,13 +552,50 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   });
   const advanceNextTrackRef = useRef<() => void>(() => {});
   const toastTimerRef = useRef<number | null>(null);
-  const beatStepRef = useRef(0);
   const resolvedInviteIdsRef = useRef<Set<string>>(new Set());
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 3400);
+  }, []);
+
+  const addRecentSearch = useCallback((term: string) => {
+    const clean = term.trim();
+    if (clean.length < 2) return;
+    setRecentSearches((prev) => {
+      const next = [
+        clean,
+        ...prev.filter((item) => item.toLowerCase() !== clean.toLowerCase()),
+      ].slice(0, 5);
+      try {
+        window.localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota
+      }
+      return next;
+    });
+  }, []);
+
+  const removeRecentSearch = useCallback((term: string) => {
+    setRecentSearches((prev) => {
+      const next = prev.filter((item) => item !== term);
+      try {
+        window.localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const clearRecentSearches = useCallback(() => {
+    setRecentSearches([]);
+    try {
+      window.localStorage.removeItem(RECENT_SEARCHES_KEY);
+    } catch {
+      // ignore
+    }
   }, []);
 
   // Load real music charts on app start
@@ -804,8 +990,36 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const navigate = useCallback((next: AppRoute) => {
     setRoute(next);
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.setItem(ROUTE_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      const nextHash = serializeRouteToHash(next);
+      if (window.location.hash !== nextHash) {
+        window.location.hash = nextHash;
+      }
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.sessionStorage.setItem(ROUTE_STORAGE_KEY, JSON.stringify(route));
+    } catch {
+      // ignore
+    }
+    const handleHashChange = () => {
+      const parsed = parseRouteFromHash(window.location.hash);
+      if (parsed) {
+        setRoute(parsed);
+      }
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, [route]);
 
   // Combined Real Artists (Charts + Search Cache + Curated Brazilian real artists)
   const artists = useMemo(() => {
@@ -1077,24 +1291,30 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const existingLineCount = existing.sections.reduce((sum, sec) => sum + sec.lines.length, 0);
         const fetchedLineCount = details.sections.reduce((sum, sec) => sum + sec.lines.length, 0);
         const hasRealFetchedLyrics = details.lyricsFound && details.sections.length > 0;
+        const isCuratedCatalogSong = existing.id.startsWith('song-');
 
         const targetKey = existing.originalKey || merged.originalKey;
         const tpl = getTemplateForKey(targetKey, existing.title);
 
         const resolvedSections = hasRealFetchedLyrics
-          ? !existing.id.startsWith('song-') || fetchedLineCount > existingLineCount + 2 || existing.sections.length < 4
+          ? !isCuratedCatalogSong || fetchedLineCount > existingLineCount + 2 || existing.sections.length < 4
             ? applyHarmonicChordsToSections(details.sections, tpl)
             : existing.sections
-          : existing.sections;
+          : isCuratedCatalogSong
+          ? existing.sections
+          : [];
 
+        const hasPlayableContent = hasRealFetchedLyrics || (isCuratedCatalogSong && resolvedSections.length > 0);
         const resolvedBpm = details.bpm || existing.bpm;
-        const resolvedArrangements = buildCompleteArrangements({
-          title: existing.title,
-          key: targetKey,
-          bpm: resolvedBpm,
-          lyricsFound: hasRealFetchedLyrics || resolvedSections.length > 2,
-          existingArrangements: existing.arrangements,
-        });
+        const resolvedArrangements = hasPlayableContent
+          ? buildCompleteArrangements({
+              title: existing.title,
+              key: targetKey,
+              bpm: resolvedBpm,
+              lyricsFound: true,
+              existingArrangements: existing.arrangements,
+            })
+          : {};
 
         const finalSong: Song = {
           ...existing,
@@ -1107,6 +1327,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           youtubeId: details.youtube?.videoId || existing.youtubeId,
           youtubeEmbedAllowed: details.youtube ? details.youtube.embedAllowed : existing.youtubeEmbedAllowed,
           youtubeFallbackIds: details.youtube?.fallbackIds || existing.youtubeFallbackIds,
+          audioDemoPattern: hasPlayableContent ? (existing.audioDemoPattern || tpl.verseChords) : undefined,
+          detailsLoaded: true,
+          lyricsFound: hasPlayableContent,
           sections: resolvedSections,
           arrangements: resolvedArrangements,
         };
@@ -2681,23 +2904,57 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     []
   );
 
+  const triggerUnavailable = useCallback((song: Song) => {
+    youtubePlayer.stop();
+    audioEngine.stopBackgroundSession();
+    setUnavailableSong({ title: song.title, artistName: song.artistName });
+    setPlayer((prev) => {
+      if (prev.currentSongId !== song.id) return prev;
+      return {
+        ...prev,
+        currentSongId: prev.queueSongIds.length <= 1 ? null : prev.currentSongId,
+        isPlaying: false,
+        currentTimeSec: 0,
+      };
+    });
+  }, []);
+
+  const stopAndClosePlayer = useCallback(() => {
+    youtubePlayer.stop();
+    audioEngine.stopBackgroundSession();
+    setPlayer((prev) => ({
+      ...prev,
+      currentSongId: null,
+      queueSongIds: [],
+      queueIndex: 0,
+      queueLabel: '',
+      isPlaying: false,
+      currentTimeSec: 0,
+      durationSec: 0,
+    }));
+  }, []);
+
   const startTrackAudio = useCallback(
     (
       song: Song,
       volume: number,
-      muted: boolean,
-      transpose: number
-    ): { mode: 'youtube' | 'synth'; durationSec: number } => {
+      muted: boolean
+    ): { ok: boolean; mode: 'youtube'; durationSec: number } => {
       youtubePlayer.pauseInline();
-      audioEngine.startBackgroundSession();
 
-      const startSynthFallback = (): { mode: 'synth'; durationSec: number } => {
+      const isExternalWithoutLyrics =
+        !song.isAuthorial &&
+        !song.id.startsWith('song-') &&
+        song.detailsLoaded === true &&
+        song.lyricsFound === false;
+
+      if (isExternalWithoutLyrics) {
         youtubePlayer.stop();
-        audioEngine.setVolume(volume, muted);
-        const firstChord = song.audioDemoPattern?.[0] || song.originalKey || 'G';
-        audioEngine.playChord(transposeChord(firstChord, transpose), 1.6);
-        return { mode: 'synth', durationSec: song.durationSec || 240 };
-      };
+        audioEngine.stopBackgroundSession();
+        return { ok: false, mode: 'youtube', durationSec: song.durationSec || 240 };
+      }
+
+      audioEngine.startBackgroundSession();
 
       const launchYoutubeCandidates = (ytCandidates: string[]) => {
         ytFallbackRef.current = { songId: song.id, candidates: ytCandidates, index: 0 };
@@ -2729,13 +2986,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 ytFallbackRef.current.index = nextIdx;
                 launchCandidate(ytFallbackRef.current.candidates[nextIdx]);
               } else {
-                const fallback = startSynthFallback();
-                setPlayer((prev) => ({
-                  ...prev,
-                  playbackMode: fallback.mode,
-                  durationSec: fallback.durationSec,
-                  currentTimeSec: 0,
-                }));
+                triggerUnavailable(song);
               }
             },
           });
@@ -2749,23 +3000,27 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ...(song.youtubeFallbackIds || []),
       ].filter((id, idx, arr) => Boolean(id) && arr.indexOf(id) === idx);
 
-      if (ytCandidates.length > 0) {
-        launchYoutubeCandidates(ytCandidates);
-        return { mode: 'youtube', durationSec: song.durationSec || 240 };
-      }
-
-      // Never play a 30s preview before YouTube loads: wait for full-song YouTube lookup first
       if (!song.isAuthorial && !enrichedSongsRef.current.has(song.id)) {
         youtubePlayer.stop();
         void ensureSongDetails(song.id).then((enriched) => {
           if (playerRef.current.currentSongId !== song.id || !playerRef.current.isPlaying) {
             return;
           }
+          const target = enriched || song;
+          const externalMissingLyrics =
+            !target.isAuthorial &&
+            !target.id.startsWith('song-') &&
+            target.detailsLoaded === true &&
+            target.lyricsFound === false;
+
+          if (externalMissingLyrics) {
+            triggerUnavailable(target);
+            return;
+          }
+
           const resolvedCandidates = [
-            ...(enriched?.youtubeId && enriched.youtubeEmbedAllowed !== false
-              ? [enriched.youtubeId]
-              : []),
-            ...(enriched?.youtubeFallbackIds || []),
+            ...(target.youtubeId && target.youtubeEmbedAllowed !== false ? [target.youtubeId] : []),
+            ...(target.youtubeFallbackIds || []),
           ].filter((id, idx, arr) => Boolean(id) && arr.indexOf(id) === idx);
 
           if (resolvedCandidates.length > 0) {
@@ -2775,31 +3030,28 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 ? {
                     ...prev,
                     playbackMode: 'youtube',
-                    durationSec: enriched?.durationSec || prev.durationSec,
+                    durationSec: target.durationSec || prev.durationSec,
                     currentTimeSec: 0,
                   }
                 : prev
             );
           } else {
-            const fallback = startSynthFallback();
-            setPlayer((prev) =>
-              prev.currentSongId === song.id
-                ? {
-                    ...prev,
-                    playbackMode: fallback.mode,
-                    durationSec: fallback.durationSec,
-                    currentTimeSec: 0,
-                  }
-                : prev
-            );
+            triggerUnavailable(target);
           }
         });
-        return { mode: 'youtube', durationSec: song.durationSec || 240 };
+        return { ok: true, mode: 'youtube', durationSec: song.durationSec || 240 };
       }
 
-      return startSynthFallback();
+      if (ytCandidates.length > 0) {
+        launchYoutubeCandidates(ytCandidates);
+        return { ok: true, mode: 'youtube', durationSec: song.durationSec || 240 };
+      }
+
+      youtubePlayer.stop();
+      audioEngine.stopBackgroundSession();
+      return { ok: false, mode: 'youtube', durationSec: song.durationSec || 240 };
     },
-    [ensureSongDetails]
+    [ensureSongDetails, triggerUnavailable]
   );
 
   const playSong = useCallback(
@@ -2809,13 +3061,32 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     ) => {
       const song = getSongById(songId);
       if (!song) return;
+
+      const isExternalWithoutLyrics =
+        !song.isAuthorial &&
+        !song.id.startsWith('song-') &&
+        song.detailsLoaded === true &&
+        song.lyricsFound === false;
+
+      if (isExternalWithoutLyrics) {
+        youtubePlayer.pauseInline();
+        youtubePlayer.stop();
+        audioEngine.stopBackgroundSession();
+        setUnavailableSong({ title: song.title, artistName: song.artistName });
+        return;
+      }
+
       youtubePlayer.pauseInline();
       const queue = options?.queueIds && options.queueIds.length > 0 ? options.queueIds : [songId];
       const idx = Math.max(0, queue.indexOf(songId));
       const inst = options?.instrument || playerRef.current.activeInstrument || local.preferences.defaultInstrument;
       const transpose = options?.transpose ?? 0;
 
-      const started = startTrackAudio(song, playerRef.current.volume, playerRef.current.muted, transpose);
+      const started = startTrackAudio(song, playerRef.current.volume, playerRef.current.muted);
+      if (!started.ok) {
+        setUnavailableSong({ title: song.title, artistName: song.artistName });
+        return;
+      }
 
       setPlayer((prev) => ({
         ...prev,
@@ -2828,16 +3099,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         durationSec: started.durationSec,
         activeInstrument: inst,
         transposeSteps: transpose,
-        playbackMode: started.mode,
+        playbackMode: 'youtube',
       }));
 
-      beatStepRef.current = 1;
-      recordListeningProgress(
-        songId,
-        1,
-        started.durationSec,
-        started.mode === 'youtube' ? 'Música Completa' : 'Cifra'
-      );
+      recordListeningProgress(songId, 1, started.durationSec, 'Música Completa');
     },
     [getSongById, local.preferences.defaultInstrument, startTrackAudio, recordListeningProgress]
   );
@@ -2861,30 +3126,34 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const togglePlayPause = useCallback(() => {
-    setPlayer((prev) => {
-      if (!prev.currentSongId) return prev;
-      const song = getSongById(prev.currentSongId);
-      const nextPlaying = !prev.isPlaying;
-      if (nextPlaying && song) {
-        youtubePlayer.pauseInline();
+    const prev = playerRef.current;
+    if (!prev.currentSongId) return;
+    const song = getSongById(prev.currentSongId);
+    const nextPlaying = !prev.isPlaying;
+    if (nextPlaying && song) {
+      youtubePlayer.pauseInline();
+      if (youtubePlayer.isActive()) {
         audioEngine.startBackgroundSession();
-        if (prev.playbackMode === 'youtube' && youtubePlayer.isActive()) {
-          youtubePlayer.play();
-          return { ...prev, isPlaying: true };
-        }
-        const started = startTrackAudio(song, prev.volume, prev.muted, prev.transposeSteps);
-        return {
-          ...prev,
-          isPlaying: true,
-          playbackMode: started.mode,
-          durationSec: started.durationSec,
-        };
-      } else {
-        youtubePlayer.pause();
-        audioEngine.pauseBackgroundSession();
-        return { ...prev, isPlaying: false };
+        youtubePlayer.play();
+        setPlayer((p) => ({ ...p, isPlaying: true }));
+        return;
       }
-    });
+      const started = startTrackAudio(song, prev.volume, prev.muted);
+      if (!started.ok) {
+        setUnavailableSong({ title: song.title, artistName: song.artistName });
+        return;
+      }
+      setPlayer((p) => ({
+        ...p,
+        isPlaying: true,
+        playbackMode: 'youtube',
+        durationSec: started.durationSec,
+      }));
+    } else {
+      youtubePlayer.pause();
+      audioEngine.pauseBackgroundSession();
+      setPlayer((p) => ({ ...p, isPlaying: false }));
+    }
   }, [getSongById, startTrackAudio]);
 
   const seekTo = useCallback((sec: number) => {
@@ -2896,59 +3165,81 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const nextTrack = useCallback(() => {
-    setPlayer((prev) => {
-      if (prev.queueSongIds.length === 0) return prev;
-      let nextIdx = prev.queueIndex + 1;
-      if (prev.shuffle && prev.queueSongIds.length > 1) {
-        nextIdx = Math.floor(Math.random() * prev.queueSongIds.length);
-      } else if (nextIdx >= prev.queueSongIds.length) {
-        if (prev.repeat === 'all') nextIdx = 0;
-        else {
-          youtubePlayer.stop();
-          audioEngine.stopBackgroundSession();
-          return { ...prev, isPlaying: false, currentTimeSec: 0 };
-        }
+    const prev = playerRef.current;
+    if (prev.queueSongIds.length === 0) return;
+    let nextIdx = prev.queueIndex + 1;
+    if (prev.shuffle && prev.queueSongIds.length > 1) {
+      nextIdx = Math.floor(Math.random() * prev.queueSongIds.length);
+    } else if (nextIdx >= prev.queueSongIds.length) {
+      if (prev.repeat === 'all') nextIdx = 0;
+      else {
+        youtubePlayer.stop();
+        audioEngine.stopBackgroundSession();
+        setPlayer((p) => ({ ...p, isPlaying: false, currentTimeSec: 0 }));
+        return;
       }
-      const nextId = prev.queueSongIds[nextIdx];
-      const song = getSongById(nextId);
-      if (!song) return prev;
-      const started = startTrackAudio(song, prev.volume, prev.muted, prev.transposeSteps);
-      return {
-        ...prev,
+    }
+    const nextId = prev.queueSongIds[nextIdx];
+    const song = getSongById(nextId);
+    if (!song) return;
+    const started = startTrackAudio(song, prev.volume, prev.muted);
+    if (!started.ok) {
+      setUnavailableSong({ title: song.title, artistName: song.artistName });
+      setPlayer((p) => ({
+        ...p,
         currentSongId: nextId,
         queueIndex: nextIdx,
         currentTimeSec: 0,
-        durationSec: started.durationSec,
-        playbackMode: started.mode,
-        isPlaying: true,
-      };
-    });
+        isPlaying: false,
+      }));
+      return;
+    }
+    setPlayer((p) => ({
+      ...p,
+      currentSongId: nextId,
+      queueIndex: nextIdx,
+      currentTimeSec: 0,
+      durationSec: started.durationSec,
+      playbackMode: 'youtube',
+      isPlaying: true,
+    }));
   }, [getSongById, startTrackAudio]);
 
   advanceNextTrackRef.current = nextTrack;
 
   const prevTrack = useCallback(() => {
-    setPlayer((prev) => {
-      if (prev.currentTimeSec > 4) {
-        youtubePlayer.seekTo(0);
-        return { ...prev, currentTimeSec: 0 };
-      }
-      if (prev.queueSongIds.length === 0) return prev;
-      const prevIdx = prev.queueIndex > 0 ? prev.queueIndex - 1 : prev.queueSongIds.length - 1;
-      const prevId = prev.queueSongIds[prevIdx];
-      const song = getSongById(prevId);
-      if (!song) return prev;
-      const started = startTrackAudio(song, prev.volume, prev.muted, prev.transposeSteps);
-      return {
-        ...prev,
+    const prev = playerRef.current;
+    if (prev.currentTimeSec > 4) {
+      youtubePlayer.seekTo(0);
+      setPlayer((p) => ({ ...p, currentTimeSec: 0 }));
+      return;
+    }
+    if (prev.queueSongIds.length === 0) return;
+    const prevIdx = prev.queueIndex > 0 ? prev.queueIndex - 1 : prev.queueSongIds.length - 1;
+    const prevId = prev.queueSongIds[prevIdx];
+    const song = getSongById(prevId);
+    if (!song) return;
+    const started = startTrackAudio(song, prev.volume, prev.muted);
+    if (!started.ok) {
+      setUnavailableSong({ title: song.title, artistName: song.artistName });
+      setPlayer((p) => ({
+        ...p,
         currentSongId: prevId,
         queueIndex: prevIdx,
         currentTimeSec: 0,
-        durationSec: started.durationSec,
-        playbackMode: started.mode,
-        isPlaying: true,
-      };
-    });
+        isPlaying: false,
+      }));
+      return;
+    }
+    setPlayer((p) => ({
+      ...p,
+      currentSongId: prevId,
+      queueIndex: prevIdx,
+      currentTimeSec: 0,
+      durationSec: started.durationSec,
+      playbackMode: 'youtube',
+      isPlaying: true,
+    }));
   }, [getSongById, startTrackAudio]);
 
   const setVolume = useCallback((vol: number) => {
@@ -2987,74 +3278,53 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setPlayer((prev) => ({ ...prev, transposeSteps: steps }));
   }, []);
 
-  // Playback progress sync (YouTube full-song clock / guitar synth fallback)
+  // Playback progress sync (YouTube full-song clock)
   useEffect(() => {
     if (!player.isPlaying || !player.currentSongId) return;
     const song = getSongById(player.currentSongId);
     if (!song) return;
 
     const tick = window.setInterval(() => {
-      setPlayer((prev) => {
-        if (!prev.isPlaying) return prev;
-
-        // Sync live clock directly from YouTube player when playing full track
-        if (prev.playbackMode === 'youtube' && youtubePlayer.isActive()) {
-          const ytTime = Math.floor(youtubePlayer.getCurrentTime());
-          const ytDur = Math.round(youtubePlayer.getDuration());
-          return {
-            ...prev,
-            currentTimeSec: ytTime,
-            durationSec: ytDur > 0 ? ytDur : prev.durationSec,
-          };
-        }
-
-        const nextTime = prev.currentTimeSec + 1;
-        if (nextTime >= prev.durationSec) {
-          if (prev.repeat === 'one') {
-            youtubePlayer.seekTo(0);
-            return { ...prev, currentTimeSec: 0 };
-          }
-          const hasNext = prev.queueIndex + 1 < prev.queueSongIds.length || prev.repeat === 'all';
-          if (hasNext && prev.queueSongIds.length > 0) {
-            const nextIdx = (prev.queueIndex + 1) % prev.queueSongIds.length;
-            const nextId = prev.queueSongIds[nextIdx];
-            const nextSong = getSongById(nextId);
-            if (nextSong) {
-              const started = startTrackAudio(nextSong, prev.volume, prev.muted, prev.transposeSteps);
-              return {
+      if (youtubePlayer.isActive()) {
+        const ytTime = Math.floor(youtubePlayer.getCurrentTime());
+        const ytDur = Math.round(youtubePlayer.getDuration());
+        setPlayer((prev) =>
+          prev.isPlaying
+            ? {
                 ...prev,
-                currentSongId: nextId,
-                queueIndex: nextIdx,
-                currentTimeSec: 0,
-                durationSec: started.durationSec,
-                playbackMode: started.mode,
-              };
-            }
-          }
-          youtubePlayer.stop();
-          audioEngine.stopBackgroundSession();
-          return { ...prev, isPlaying: false, currentTimeSec: 0 };
-        }
+                currentTimeSec: ytTime,
+                durationSec: ytDur > 0 ? ytDur : prev.durationSec,
+              }
+            : prev
+        );
+        return;
+      }
 
-        // Synthesize acoustic guitar chord pulses in pure chord-sheet mode
-        if (
-          prev.playbackMode === 'synth' &&
-          nextTime % 3 === 0 &&
-          song.audioDemoPattern &&
-          song.audioDemoPattern.length > 0
-        ) {
-          const chordIdx = beatStepRef.current % song.audioDemoPattern.length;
-          beatStepRef.current += 1;
-          const chord = transposeChord(song.audioDemoPattern[chordIdx], prev.transposeSteps);
-          audioEngine.playChord(chord, 2.4);
+      const prev = playerRef.current;
+      if (!prev.isPlaying) return;
+      const nextTime = prev.currentTimeSec + 1;
+      if (nextTime >= prev.durationSec && prev.durationSec > 0) {
+        if (prev.repeat === 'one') {
+          youtubePlayer.seekTo(0);
+          setPlayer((p) => ({ ...p, currentTimeSec: 0 }));
+          return;
         }
+        const hasNext = prev.queueIndex + 1 < prev.queueSongIds.length || prev.repeat === 'all';
+        if (hasNext && prev.queueSongIds.length > 0) {
+          advanceNextTrackRef.current();
+          return;
+        }
+        youtubePlayer.stop();
+        audioEngine.stopBackgroundSession();
+        setPlayer((p) => ({ ...p, isPlaying: false, currentTimeSec: 0 }));
+        return;
+      }
 
-        return { ...prev, currentTimeSec: nextTime };
-      });
+      setPlayer((p) => (p.isPlaying ? { ...p, currentTimeSec: nextTime } : p));
     }, 1000);
 
     return () => window.clearInterval(tick);
-  }, [player.isPlaying, player.currentSongId, getSongById, startTrackAudio]);
+  }, [player.isPlaying, player.currentSongId, getSongById]);
 
   // Background & Lock-Screen Media Session integration (available free to all users)
   useEffect(() => {
@@ -3199,6 +3469,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setStudioModalSongId,
     reportModalSongId,
     setReportModalSongId,
+    unavailableSong,
+    setUnavailableSong,
+    recentSearches,
+    addRecentSearch,
+    removeRecentSearch,
+    clearRecentSearches,
     registerExternalArtist,
     registerExternalSong,
     ensureSongDetails,
@@ -3257,6 +3533,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     playPlaylist,
     togglePlayPause,
     pausePlayback,
+    stopAndClosePlayer,
     seekTo,
     nextTrack,
     prevTrack,

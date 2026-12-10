@@ -5,6 +5,7 @@ import {
   Check,
   Clock,
   Disc3,
+  GripVertical,
   Heart,
   Pencil,
   Play,
@@ -36,6 +37,7 @@ export const LibraryPage: React.FC<{
     addSongToPlaylist,
     removeSongFromPlaylist,
     moveSongInPlaylist,
+    reorderPlaylistSongs,
     toggleFavorite,
   } = useStudio();
 
@@ -50,6 +52,7 @@ export const LibraryPage: React.FC<{
   const [editDesc, setEditDesc] = useState('');
   const [editCover, setEditCover] = useState('');
   const [addTrackPick, setAddTrackPick] = useState<Record<string, string>>({});
+  const [dragTrack, setDragTrack] = useState<{ playlistId: string; fromIndex: number } | null>(null);
 
   return (
     <div className="space-y-6">
@@ -273,7 +276,7 @@ export const LibraryPage: React.FC<{
                       </div>
                     </div>
 
-                    {/* Playlist Tracks with Reorder & Remove */}
+                    {/* Playlist Tracks with Reorder (Up/Down + Drag) & Remove */}
                     <div className="divide-y divide-zinc-100 dark:divide-white/5 border-t border-zinc-100 dark:border-white/5 pt-2">
                       {pl.songIds.map((songId, idx) => {
                         const s = getSongById(songId);
@@ -281,10 +284,30 @@ export const LibraryPage: React.FC<{
                         return (
                           <div
                             key={`${pl.id}-${songId}-${idx}`}
-                            className="py-2 flex items-center justify-between gap-2 text-xs"
+                            draggable
+                            onDragStart={() =>
+                              setDragTrack({ playlistId: pl.id, fromIndex: idx })
+                            }
+                            onDragOver={(e) => {
+                              if (dragTrack?.playlistId === pl.id) e.preventDefault();
+                            }}
+                            onDrop={() => {
+                              if (dragTrack && dragTrack.playlistId === pl.id) {
+                                reorderPlaylistSongs(pl.id, dragTrack.fromIndex, idx);
+                              }
+                              setDragTrack(null);
+                            }}
+                            onDragEnd={() => setDragTrack(null)}
+                            className="py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs"
                           >
-                            <div className="flex items-center gap-2.5 flex-1 min-w-0">
-                              <span className="w-4 font-mono-chord text-zinc-400 shrink-0">{idx + 1}</span>
+                            <div className="flex items-center gap-2 flex-1 min-w-[160px]">
+                              <GripVertical
+                                className="w-3.5 h-3.5 text-zinc-400 shrink-0 cursor-grab"
+                                aria-hidden="true"
+                              />
+                              <span className="w-4 font-mono-chord text-zinc-400 shrink-0">
+                                {idx + 1}
+                              </span>
                               <button
                                 type="button"
                                 onClick={() => navigate({ page: 'song', songId: s.id })}
@@ -297,13 +320,14 @@ export const LibraryPage: React.FC<{
                               </span>
                             </div>
 
-                            <div className="flex items-center gap-1 shrink-0">
+                            <div className="flex items-center gap-1 shrink-0 ml-auto">
                               <button
                                 type="button"
                                 onClick={() => moveSongInPlaylist(pl.id, idx, -1)}
                                 disabled={idx === 0}
-                                className="p-1 text-zinc-400 hover:text-zinc-900 dark:hover:text-white disabled:opacity-30 cursor-pointer"
+                                className="p-1.5 rounded text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-30 cursor-pointer"
                                 title={t.library.moveUp}
+                                aria-label={t.library.moveUp}
                               >
                                 <ArrowUp className="w-3.5 h-3.5" />
                               </button>
@@ -311,8 +335,9 @@ export const LibraryPage: React.FC<{
                                 type="button"
                                 onClick={() => moveSongInPlaylist(pl.id, idx, 1)}
                                 disabled={idx === pl.songIds.length - 1}
-                                className="p-1 text-zinc-400 hover:text-zinc-900 dark:hover:text-white disabled:opacity-30 cursor-pointer"
+                                className="p-1.5 rounded text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-30 cursor-pointer"
                                 title={t.library.moveDown}
+                                aria-label={t.library.moveDown}
                               >
                                 <ArrowDown className="w-3.5 h-3.5" />
                               </button>
@@ -321,15 +346,17 @@ export const LibraryPage: React.FC<{
                                 onClick={() =>
                                   playSong(s.id, { queueIds: pl.songIds, queueLabel: pl.title })
                                 }
-                                className="p-1 text-violet-500 hover:text-violet-400 cursor-pointer"
+                                className="p-1.5 rounded bg-violet-600/15 text-violet-600 dark:text-violet-300 hover:bg-violet-600 hover:text-white cursor-pointer"
+                                title={t.common.play}
                               >
                                 <Play className="w-3.5 h-3.5" />
                               </button>
                               <button
                                 type="button"
                                 onClick={() => removeSongFromPlaylist(pl.id, s.id)}
-                                className="p-1 text-zinc-400 hover:text-rose-500 cursor-pointer"
+                                className="p-1.5 rounded text-zinc-400 hover:text-rose-500 cursor-pointer"
                                 title={t.library.removeTrack}
+                                aria-label={t.library.removeTrack}
                               >
                                 <X className="w-3.5 h-3.5" />
                               </button>

@@ -100,8 +100,10 @@ export interface Song {
   youtubeId?: string;
   youtubeEmbedAllowed?: boolean;
   youtubeFallbackIds?: string[];
-  audioDemoPattern?: string[]; // chord progression fallback when no audio preview URL is present
+  audioDemoPattern?: string[];
   accessCount: number;
+  lyricsFound?: boolean;
+  detailsLoaded?: boolean;
   sections: SongSection[];
   arrangements: Partial<Record<InstrumentType, InstrumentArrangement>>;
   createdAt: string;
@@ -284,5 +286,5 @@ export interface PlayerState {
   repeat: 'off' | 'all' | 'one';
   activeInstrument: InstrumentType;
   transposeSteps: number;
-  playbackMode?: 'youtube' | 'synth';
+  playbackMode?: 'youtube';
 }

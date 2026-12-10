@@ -354,18 +354,45 @@ export function createMusicApiRouter() {
     });
   });
 
-  // 2. Real Multi-API Search (Deezer + iTunes Brazil)
+  // 2. Real Multi-API Search (Deezer + iTunes Brazil, preserving Ao Vivo / Medley / Acoustic versions)
   router.get('/music/search', async (req: Request, res: Response) => {
     const q = String(req.query.q || '').trim();
     if (!q) {
       return res.json({ artists: [], songs: [], albums: [] });
     }
 
+    const normText = (s: string) =>
+      s
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[()[\]{}\-–—/:,;!?'"`~.]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const cleanedQ = cleanTrackTitle(q);
+    const strippedParensQ = q.replace(/[()[\]]/g, ' ').replace(/\s{2,}/g, ' ').trim();
+    const medleyFirst = q.includes('/') ? q.split('/')[0].trim() : '';
+
     const encoded = encodeURIComponent(q);
-    const [dzTracks, dzArtists, dzAlbums, itunesSongs] = await Promise.all([
+    const extraTrackQuery =
+      cleanedQ && cleanedQ.toLowerCase() !== q.toLowerCase()
+        ? cleanedQ
+        : strippedParensQ && strippedParensQ.toLowerCase() !== q.toLowerCase()
+        ? strippedParensQ
+        : medleyFirst && medleyFirst.length >= 3
+        ? medleyFirst
+        : '';
+
+    const [dzTracks, dzExtraTracks, dzArtists, dzAlbums, itunesSongs] = await Promise.all([
       fetchJson<{ data?: Array<Record<string, unknown>> }>(
-        `https://api.deezer.com/search/track?q=${encoded}&limit=16`
+        `https://api.deezer.com/search/track?q=${encoded}&limit=25`
       ),
+      extraTrackQuery
+        ? fetchJson<{ data?: Array<Record<string, unknown>> }>(
+            `https://api.deezer.com/search/track?q=${encodeURIComponent(extraTrackQuery)}&limit=15`
+          )
+        : Promise.resolve(null),
       fetchJson<{ data?: Array<Record<string, unknown>> }>(
         `https://api.deezer.com/search/artist?q=${encoded}&limit=12`
       ),
@@ -373,7 +400,7 @@ export function createMusicApiRouter() {
         `https://api.deezer.com/search/album?q=${encoded}&limit=10`
       ),
       fetchJson<{ results?: Array<Record<string, unknown>> }>(
-        `https://itunes.apple.com/search?term=${encoded}&entity=song&country=BR&limit=12`
+        `https://itunes.apple.com/search?term=${encoded}&entity=song&country=BR&limit=20`
       ),
     ]);
 
@@ -391,15 +418,24 @@ export function createMusicApiRouter() {
     }));
 
     const songs: NormalizedSong[] = [];
-    const seenKeys = new Set<string>();
+    const seenIds = new Set<string>();
+    const seenVersions = new Set<string>();
 
-    for (const t of dzTracks?.data || []) {
+    const pushDeezerTrack = (t: Record<string, unknown>) => {
+      const id = `dz-${t.id}`;
+      if (seenIds.has(id)) return;
+      seenIds.add(id);
       const artistObj = (t.artist as Record<string, unknown>) || {};
       const albumObj = (t.album as Record<string, unknown>) || {};
-      const key = `${String(t.title).toLowerCase()}::${String(artistObj.name).toLowerCase()}`;
-      seenKeys.add(key);
+      const durationSec = Number(t.duration || 210);
+      const versionKey = `${normText(String(t.title || ''))}::${normText(
+        String(artistObj.name || '')
+      )}::${Math.round(durationSec / 10)}`;
+      if (seenVersions.has(versionKey)) return;
+      seenVersions.add(versionKey);
+
       songs.push({
-        id: `dz-${t.id}`,
+        id,
         deezerId: Number(t.id),
         title: String(t.title || ''),
         artistId: `dz-art-${artistObj.id}`,
@@ -407,7 +443,7 @@ export function createMusicApiRouter() {
         album: String(albumObj.title || ''),
         albumId: albumObj.id ? `dz-alb-${albumObj.id}` : undefined,
         genre: 'Pop',
-        durationSec: Number(t.duration || 210),
+        durationSec,
         bpm: Number(t.bpm || 0),
         coverImage: String(
           albumObj.cover_xl || albumObj.cover_big || albumObj.cover_medium || ''
@@ -416,24 +452,33 @@ export function createMusicApiRouter() {
         rank: Number(t.rank || 0),
         source: 'deezer',
       });
-    }
+    };
+
+    for (const t of dzTracks?.data || []) pushDeezerTrack(t);
+    for (const t of dzExtraTracks?.data || []) pushDeezerTrack(t);
 
     for (const it of itunesSongs?.results || []) {
+      const id = `it-${it.trackId}`;
+      if (seenIds.has(id)) continue;
+      seenIds.add(id);
       const title = String(it.trackName || '');
       const artistName = String(it.artistName || '');
-      const key = `${title.toLowerCase()}::${artistName.toLowerCase()}`;
-      if (seenKeys.has(key)) continue;
-      seenKeys.add(key);
+      const durationSec = Math.round(Number(it.trackTimeMillis || 210000) / 1000);
+      const versionKey = `${normText(title)}::${normText(artistName)}::${Math.round(
+        durationSec / 10
+      )}`;
+      if (seenVersions.has(versionKey)) continue;
+      seenVersions.add(versionKey);
       const artUrl = String(it.artworkUrl100 || '').replace('100x100bb', '600x600bb');
       songs.push({
-        id: `it-${it.trackId}`,
+        id,
         itunesId: Number(it.trackId),
         title,
         artistId: `it-art-${it.artistId}`,
         artistName,
         album: String(it.collectionName || ''),
         genre: mapGenreToCategory(String(it.primaryGenreName || '')),
-        durationSec: Math.round(Number(it.trackTimeMillis || 210000) / 1000),
+        durationSec,
         bpm: 0,
         coverImage: artUrl,
         previewUrl: it.previewUrl ? String(it.previewUrl) : undefined,
@@ -663,7 +708,9 @@ export function createMusicApiRouter() {
         title
           ? findVerifiedYoutubeVideo(
               `${artist} ${cleanTitle || title} oficial`,
-              `${artist} ${cleanTitle || title} audio`
+              cleanTitle && cleanTitle !== title
+                ? `${artist} ${title}`
+                : `${artist} ${cleanTitle || title} audio`
             )
           : Promise.resolve(null),
       ]);
