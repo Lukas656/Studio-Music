@@ -3207,18 +3207,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     ): { ok: boolean; mode: 'youtube'; durationSec: number } => {
       youtubePlayer.pauseInline();
 
-      const isExternalWithoutLyrics =
-        !song.isAuthorial &&
-        !song.id.startsWith('song-') &&
-        song.detailsLoaded === true &&
-        song.lyricsFound === false;
-
-      if (isExternalWithoutLyrics) {
-        youtubePlayer.stop();
-        audioEngine.stopBackgroundSession();
-        return { ok: false, mode: 'youtube', durationSec: song.durationSec || 240 };
-      }
-
       audioEngine.startBackgroundSession();
 
       const launchYoutubeCandidates = (ytCandidates: string[]) => {
@@ -3272,16 +3260,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             return;
           }
           const target = enriched || song;
-          const externalMissingLyrics =
-            !target.isAuthorial &&
-            !target.id.startsWith('song-') &&
-            target.detailsLoaded === true &&
-            target.lyricsFound === false;
-
-          if (externalMissingLyrics) {
-            triggerUnavailable(target);
-            return;
-          }
 
           const resolvedCandidates = [
             ...(target.youtubeId && target.youtubeEmbedAllowed !== false ? [target.youtubeId] : []),
@@ -3326,20 +3304,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     ) => {
       const song = getSongById(songId);
       if (!song) return;
-
-      const isExternalWithoutLyrics =
-        !song.isAuthorial &&
-        !song.id.startsWith('song-') &&
-        song.detailsLoaded === true &&
-        song.lyricsFound === false;
-
-      if (isExternalWithoutLyrics) {
-        youtubePlayer.pauseInline();
-        youtubePlayer.stop();
-        audioEngine.stopBackgroundSession();
-        setUnavailableSong({ title: song.title, artistName: song.artistName });
-        return;
-      }
 
       youtubePlayer.pauseInline();
       const queue = options?.queueIds && options.queueIds.length > 0 ? options.queueIds : [songId];

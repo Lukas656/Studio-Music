@@ -872,23 +872,43 @@ export const SongPage: React.FC<{
                   <Music className="w-6 h-6" />
                 </div>
                 <h2 className="font-display font-bold text-lg text-zinc-900 dark:text-white">
-                  Ainda não encontramos esta música
+                  {song.youtubeId
+                    ? 'Letra e notas ainda não disponíveis'
+                    : 'Ainda não encontramos esta música'}
                 </h2>
                 <p className="text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed">
-                  Ainda não encontramos a letra oficial e as notas desta música no momento. Aguarde, em breve ela estará disponível aqui na Synora.
+                  {song.youtubeId
+                    ? 'Ainda não encontramos a letra oficial nem as notas desta música, mas você já pode ouvir o áudio completo no player e adicioná-la às suas playlists.'
+                    : 'Ainda não encontramos a letra oficial e as notas desta música no momento. Aguarde, em breve ela estará disponível aqui na Synora.'}
                 </p>
-                <button
-                  type="button"
-                  onClick={() => requestMissingSong(song.title, song.artistName)}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs sm:text-sm font-semibold cursor-pointer"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>
-                    {isPro
-                      ? 'Solicitar música (Fila Prioritária Pro)'
-                      : 'Solicitar inclusão desta música'}
-                  </span>
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-2.5">
+                  {song.youtubeId && (
+                    <button
+                      type="button"
+                      onClick={() => playSong(song.id, { instrument, transpose: effectiveSemitones })}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs sm:text-sm font-semibold cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      <span>Ouvir música</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => requestMissingSong(song.title, song.artistName)}
+                    className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer ${
+                      song.youtubeId
+                        ? 'border border-zinc-200 dark:border-[#2E2740] text-zinc-700 dark:text-zinc-200 hover:border-violet-500'
+                        : 'bg-violet-600 hover:bg-violet-500 text-white'
+                    }`}
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>
+                      {isPro
+                        ? 'Solicitar letra/cifra (Fila Pro)'
+                        : 'Solicitar inclusão desta música'}
+                    </span>
+                  </button>
+                </div>
               </div>
             ) : (
               <div
@@ -1025,7 +1045,11 @@ export const SongPage: React.FC<{
                 {t.instruments[instrument]}
               </p>
               <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-                {arrangement
+                {!hasOfficialLyrics
+                  ? song.youtubeId
+                    ? 'Áudio completo disponível (letra e cifra pendentes)'
+                    : 'Aguardando letra e cifra oficial'
+                  : arrangement
                   ? arrangement.availableFormats.map((f) => t.formats[f]).join(' · ')
                   : isSingerMode
                   ? t.formats.letra
