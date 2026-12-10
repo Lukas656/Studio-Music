@@ -148,6 +148,44 @@
         "createdAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["reporterId", "songId", "reason", "details"]
+    },
+    "PlaybackSync": {
+      "title": "PlaybackSync",
+      "description": "Cross-device playback synchronization state and active audio output device per user",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "activeDeviceId": { "type": "string", "maxLength": 128 },
+        "activeDeviceName": { "type": "string", "maxLength": 80 },
+        "activeDeviceType": { "type": "string", "enum": ["mobile", "desktop"] },
+        "songId": { "type": "string", "maxLength": 128 },
+        "songSnapshot": { "type": "object" },
+        "queueSongIds": { "type": "array" },
+        "queueSnapshots": { "type": "array" },
+        "queueIndex": { "type": "number" },
+        "queueLabel": { "type": "string", "maxLength": 140 },
+        "activeInstrument": {
+          "type": "string",
+          "enum": ["voz", "violao", "guitarra", "teclado", "baixo", "violino", "cavaquinho"]
+        },
+        "transposeSteps": { "type": "number" },
+        "isPlaying": { "type": "boolean" },
+        "positionSec": { "type": "number" },
+        "durationSec": { "type": "number" },
+        "positionUpdatedAtMs": { "type": "number" },
+        "commandId": { "type": "string", "maxLength": 128 },
+        "devices": { "type": "object" },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "uid",
+        "activeDeviceId",
+        "activeDeviceName",
+        "activeDeviceType",
+        "isPlaying",
+        "commandId",
+        "devices"
+      ]
     }
   },
   "firestore": {
@@ -178,6 +216,10 @@
     "/reports/{reportId}": {
       "schema": { "$ref": "ModerationReport" },
       "description": "Moderation and copyright reports"
+    },
+    "/playbackSync/{userId}": {
+      "schema": { "$ref": "PlaybackSync" },
+      "description": "Real-time cross-device playback state and registered devices isolated to owner"
     }
   }
 }

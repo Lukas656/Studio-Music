@@ -268,6 +268,40 @@ service cloud.firestore {
         && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40));
     }
 
+    function isValidPlaybackSync(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'activeDeviceId', 'activeDeviceName', 'activeDeviceType',
+          'isPlaying', 'commandId', 'devices'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'activeDeviceId', 'activeDeviceName', 'activeDeviceType',
+          'songId', 'songSnapshot', 'queueSongIds', 'queueSnapshots', 'queueIndex', 'queueLabel',
+          'activeInstrument', 'transposeSteps', 'isPlaying',
+          'positionSec', 'durationSec', 'positionUpdatedAtMs',
+          'commandId', 'devices', 'updatedAt'
+        ])
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.activeDeviceId is string && data.activeDeviceId.size() <= 128
+        && data.activeDeviceName is string && data.activeDeviceName.size() <= 80
+        && data.activeDeviceType in ['mobile', 'desktop']
+        && data.isPlaying is bool
+        && data.commandId is string && data.commandId.size() >= 1 && data.commandId.size() <= 128
+        && data.devices is map && data.devices.size() <= 12
+        && (!('songId' in data) || (data.songId is string && data.songId.size() <= 128))
+        && (!('songSnapshot' in data) || (data.songSnapshot is map && data.songSnapshot.size() <= 20))
+        && (!('queueSongIds' in data) || (data.queueSongIds is list && data.queueSongIds.size() <= 100 && (data.queueSongIds.size() == 0 || data.queueSongIds[0] is string)))
+        && (!('queueSnapshots' in data) || (data.queueSnapshots is list && data.queueSnapshots.size() <= 50))
+        && (!('queueIndex' in data) || (data.queueIndex is number && data.queueIndex >= 0 && data.queueIndex <= 100))
+        && (!('queueLabel' in data) || (data.queueLabel is string && data.queueLabel.size() <= 140))
+        && (!('activeInstrument' in data) || data.activeInstrument in ['voz', 'violao', 'guitarra', 'teclado', 'baixo', 'violino', 'cavaquinho'])
+        && (!('transposeSteps' in data) || (data.transposeSteps is number && data.transposeSteps >= -12 && data.transposeSteps <= 12))
+        && (!('positionSec' in data) || (data.positionSec is number && data.positionSec >= 0 && data.positionSec <= 14400))
+        && (!('durationSec' in data) || (data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 14400))
+        && (!('positionUpdatedAtMs' in data) || (data.positionUpdatedAtMs is number && data.positionUpdatedAtMs >= 0))
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
+    }
+
     // Users: strict owner-only read/write; Pro tier gated to allowlisted or existing Pro claims
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
