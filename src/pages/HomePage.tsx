@@ -16,6 +16,7 @@ import { formatDuration } from '../components/IntegratedPlayer';
 export const HomePage: React.FC = () => {
   const {
     t,
+    isPro,
     artists,
     visibleSongs,
     loadingCharts,
@@ -367,8 +368,10 @@ export const HomePage: React.FC = () => {
                 <div className="mt-4 pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-300">
                   <span className="inline-flex items-center gap-1.5">
                     <Users className="w-3.5 h-3.5 text-violet-400" />
-                    {studio.members.length} músicos · {studio.sessions.length}/{studio.maxSessions}{' '}
-                    {t.home.activeSessions}
+                    {studio.members.length} músicos ·{' '}
+                    {isPro || studio.planName === 'Plano Pro'
+                      ? `${studio.sessions.length} ${t.home.activeSessions} (Ilimitadas · Pro)`
+                      : `${studio.sessions.length}/${Math.min(studio.maxSessions || 2, 2)} ${t.home.activeSessions}`}
                   </span>
                   <span className="font-mono-chord text-violet-300">
                     {studio.sessions[0]?.name || '0 sessões'}

@@ -5,6 +5,7 @@ import {
   ArrowUp,
   Check,
   Copy,
+  Crown,
   Disc3,
   GripVertical,
   Link2,
@@ -15,6 +16,7 @@ import {
   Pencil,
   Play,
   Plus,
+  Printer,
   Send,
   Settings,
   SkipBack,
@@ -46,6 +48,8 @@ export const StudioPage: React.FC<{
   const {
     t,
     user,
+    isPro,
+    openUpgradeModal,
     studios,
     studio,
     activeStudioRole,
@@ -131,6 +135,7 @@ export const StudioPage: React.FC<{
   const [editPlCover, setEditPlCover] = useState('');
   const [addPlSongPick, setAddPlSongPick] = useState<Record<string, string>>({});
   const [dragTrack, setDragTrack] = useState<{ playlistId: string; fromIndex: number } | null>(null);
+  const [printingPlaylistId, setPrintingPlaylistId] = useState<string | null>(null);
 
   // Studio settings form
   const [studioName, setStudioName] = useState(studio?.name || '');
@@ -226,17 +231,55 @@ export const StudioPage: React.FC<{
   const sessionNotes = activeSession
     ? studio.notes.filter((n) => n.sessionId === activeSession.id)
     : [];
-  const atLimit = studio.sessions.length >= studio.maxSessions;
+  const studioIsPro = isPro || studio.planName === 'Plano Pro';
+  const effectiveMaxSessions = studioIsPro ? 50 : Math.min(studio.maxSessions || 2, 2);
+  const effectiveMaxMembers = studioIsPro ? 50 : 5;
+  const atLimit = studio.sessions.length >= effectiveMaxSessions;
   const isOwner = Boolean(user && studio.ownerId === user.id);
   const effectiveRole = activeStudioRole || (isOwner ? 'admin' : 'viewer');
   const isAdmin = effectiveRole === 'admin';
   const canEdit = effectiveRole === 'admin' || effectiveRole === 'editor';
   const isViewer = !canEdit;
+  const printingPlaylist = printingPlaylistId
+    ? studioPlaylists.find((p) => p.id === printingPlaylistId) || null
+    : null;
 
   return (
     <div className="space-y-6">
+      {printingPlaylist && (
+        <div className="print-only space-y-4">
+          <div className="border-b border-zinc-300 pb-3">
+            <div className="text-xs uppercase tracking-widest text-zinc-500">
+              Synora · Repertório do Studio
+            </div>
+            <h1 className="text-2xl font-bold text-black mt-1">
+              {studio.name} — {printingPlaylist.title}
+            </h1>
+            {printingPlaylist.description && (
+              <p className="text-sm text-zinc-700 mt-0.5">{printingPlaylist.description}</p>
+            )}
+          </div>
+          <ol className="space-y-2 text-sm text-black">
+            {printingPlaylist.songIds.map((id, i) => {
+              const s = getSongById(id);
+              if (!s) return null;
+              return (
+                <li key={`${id}-${i}`} className="flex justify-between border-b border-zinc-200 pb-1.5">
+                  <span>
+                    <strong>{i + 1}.</strong> {s.title} — {s.artistName}
+                  </span>
+                  <span className="font-mono-chord">
+                    Tom: {s.originalKey} · {s.bpm} BPM
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      )}
+
       {/* Studio Header */}
-      <section className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 sm:p-6">
+      <section className="no-print rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 sm:p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             {studio.coverImage ? (
@@ -276,8 +319,10 @@ export const StudioPage: React.FC<{
                 )}
               </div>
               <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
-                {studio.members.length} músicos · {studio.sessions.length} {t.studio.ofMax}{' '}
-                {studio.maxSessions} sessões ({studio.planName})
+                {studio.members.length}/{effectiveMaxMembers} músicos ·{' '}
+                {studioIsPro
+                  ? `${studio.sessions.length} sessões (Ilimitadas · Plano Pro)`
+                  : `${studio.sessions.length} ${t.studio.ofMax} ${effectiveMaxSessions} sessões (Plano Free)`}
               </p>
             </div>
           </div>
@@ -336,9 +381,9 @@ export const StudioPage: React.FC<{
         )}
       </section>
 
-      {/* TAB 1: 3-Column Collaborative Sessions View (0 to 3 sessions allowed) */}
+      {/* TAB 1: 3-Column Collaborative Sessions View */}
       {tab === 'sessions' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="no-print grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Column 1: Minhas Sessões */}
           <section className="lg:col-span-4 rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 space-y-4">
             <div className="flex items-center justify-between gap-2">
@@ -347,7 +392,9 @@ export const StudioPage: React.FC<{
                   {t.studio.mySessions}
                 </h2>
                 <p className="text-xs font-mono-chord text-zinc-500 dark:text-zinc-400">
-                  {studio.sessions.length} {t.studio.ofMax} {studio.maxSessions}
+                  {studioIsPro
+                    ? `${studio.sessions.length} ativas · Ilimitadas (Pro)`
+                    : `${studio.sessions.length} ${t.studio.ofMax} ${effectiveMaxSessions}`}
                 </p>
               </div>
               {canEdit && (
@@ -366,13 +413,27 @@ export const StudioPage: React.FC<{
             {atLimit && (
               <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 flex items-start gap-2.5 text-xs">
                 <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-                <div>
+                <div className="space-y-1.5">
                   <div className="font-semibold text-zinc-900 dark:text-white">
                     {t.studio.limitReachedTitle}
                   </div>
-                  <div className="text-zinc-600 dark:text-zinc-300 mt-0.5">
+                  <div className="text-zinc-600 dark:text-zinc-300">
                     {t.studio.limitReachedDesc}
                   </div>
+                  {!studioIsPro && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openUpgradeModal(
+                          'Desbloqueie sessões ilimitadas, até 50 músicos e playlists ilimitadas no Plano Pro!'
+                        )
+                      }
+                      className="inline-flex items-center gap-1 text-xs font-bold text-amber-500 hover:underline cursor-pointer"
+                    >
+                      <Crown className="w-3.5 h-3.5" />
+                      <span>Conhecer Plano Pro</span>
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -739,7 +800,7 @@ export const StudioPage: React.FC<{
 
       {/* TAB 2: Shared Studio Playlists */}
       {tab === 'playlists' && (
-        <section className="space-y-4">
+        <section className="no-print space-y-4">
           <div className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 space-y-4">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <p className="text-sm text-zinc-600 dark:text-zinc-300">{t.studio.sharedPlaylistsDesc}</p>
@@ -851,6 +912,27 @@ export const StudioPage: React.FC<{
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">
+                        {!isEditingPl && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!isPro) {
+                                openUpgradeModal(
+                                  'Exportar o repertório do Estúdio em PDF para palco faz parte do Plano Pro.'
+                                );
+                                return;
+                              }
+                              setPrintingPlaylistId(pl.id);
+                              window.setTimeout(() => window.print(), 80);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-[#2E2740] text-xs font-semibold text-zinc-600 dark:text-zinc-300 hover:border-violet-500 cursor-pointer"
+                            title="Exportar setlist do Estúdio em PDF (Pro)"
+                          >
+                            {!isPro && <Crown className="w-3 h-3 text-amber-500" />}
+                            <Printer className="w-3.5 h-3.5 text-violet-500" />
+                            <span className="hidden sm:inline">PDF</span>
+                          </button>
+                        )}
                         {isEditingPl ? (
                           <>
                             <button

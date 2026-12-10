@@ -31,6 +31,7 @@ import {
   ListeningEntry,
   ModerationReport,
   PlayerState,
+  PlanTier,
   Playlist,
   Song,
   Studio,
@@ -56,11 +57,19 @@ import {
   getTemplateForKey,
 } from '../services/musicApi';
 import { youtubePlayer } from '../utils/youtubePlayer';
+import {
+  getPlanLabel,
+  isProWhitelistedEmail,
+  PLAN_QUOTAS,
+  PlanQuotaConfig,
+  resolvePlanTier,
+} from '../utils/plans';
 
 const STORAGE_KEY = 'studio_app_state_v4';
 const LEGACY_STORAGE_KEY = 'studio_app_state_v3';
 const ROUTE_STORAGE_KEY = 'synora_last_route_v1';
 const RECENT_SEARCHES_KEY = 'synora_recent_searches_v1';
+const OFFLINE_STAGE_KEY = 'synora_offline_stage_v1';
 
 const VALID_EXPLORE_TABS = new Set(['all', 'artists', 'songs', 'bands', 'albums', 'playlists']);
 const VALID_STUDIO_TABS = new Set(['sessions', 'playlists', 'chat', 'members', 'settings']);
@@ -196,6 +205,18 @@ function loadRecentSearches(): string[] {
     return arr.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 5);
   } catch {
     return [];
+  }
+}
+
+function loadOfflineStageCache(): Record<string, Song> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(OFFLINE_STAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, Song>) : {};
+  } catch {
+    return {};
   }
 }
 
@@ -347,6 +368,16 @@ interface StudioContextValue {
   googlePhotoURL: string | null;
   authReady: boolean;
   isVisitor: boolean;
+  planTier: PlanTier;
+  isPro: boolean;
+  planQuotas: PlanQuotaConfig;
+  upgradeModalOpen: boolean;
+  upgradeModalReason: string | null;
+  openUpgradeModal: (reason?: string) => void;
+  closeUpgradeModal: () => void;
+  offlineStageSongIds: string[];
+  toggleOfflineStageSong: (songId: string) => void;
+  getOfflineCachedSong: (songId: string) => Song | undefined;
   preferences: AppPreferences;
   t: TranslationDictionary;
   route: AppRoute;
@@ -466,8 +497,9 @@ interface StudioContextValue {
   declineIncomingInvite: (invite: CloudStudioInvite) => Promise<void>;
   getInviteShareUrl: (invite: { id: string; token?: string }) => string;
 
-  // Moderation
+  // Moderation & Missing Song Requests
   submitReport: (songId: string, reason: ModerationReport['reason'], details: string) => void;
+  requestMissingSong: (title: string, artistName: string) => void;
 
   // Player controls
   playSong: (songId: string, options?: { queueIds?: string[]; queueLabel?: string; instrument?: InstrumentType; transpose?: number }) => void;
@@ -484,6 +516,7 @@ interface StudioContextValue {
   cycleRepeat: () => void;
   setPlayerInstrument: (inst: InstrumentType) => void;
   setPlayerTranspose: (steps: number) => void;
+  setLoopRange: (startSec: number | null, endSec: number | null) => void;
 }
 
 const StudioContext = createContext<StudioContextValue | null>(null);
@@ -507,6 +540,17 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const [route, setRoute] = useState<AppRoute>(loadInitialRoute);
   const [recentSearches, setRecentSearches] = useState<string[]>(loadRecentSearches);
+  const [offlineStageCache, setOfflineStageCache] = useState<Record<string, Song>>(loadOfflineStageCache);
+  const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
+  const [upgradeModalReason, setUpgradeModalReason] = useState<string | null>(null);
+  const openUpgradeModal = useCallback((reason?: string) => {
+    setUpgradeModalReason(reason || null);
+    setUpgradeModalOpen(true);
+  }, []);
+  const closeUpgradeModal = useCallback(() => {
+    setUpgradeModalOpen(false);
+    setUpgradeModalReason(null);
+  }, []);
   const [unavailableSong, setUnavailableSong] = useState<{ title: string; artistName: string } | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [authModalOpen, setAuthModalOpenState] = useState(false);
@@ -526,6 +570,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   });
   const [pendingLinkInvite, setPendingLinkInvite] = useState<CloudStudioInvite | null>(null);
 
+  const planTier: PlanTier = useMemo(() => {
+    if (!user) return 'free';
+    if (user.provider === 'google' && isProWhitelistedEmail(user.email)) return 'pro';
+    return user.planTier === 'pro' ? 'pro' : 'free';
+  }, [user]);
+  const isPro = planTier === 'pro';
+  const planQuotas = useMemo(() => PLAN_QUOTAS[planTier], [planTier]);
+  const offlineStageSongIds = useMemo(() => Object.keys(offlineStageCache), [offlineStageCache]);
+
   const [player, setPlayer] = useState<PlayerState>({
     currentSongId: null,
     queueSongIds: [],
@@ -541,6 +594,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     activeInstrument: local.preferences.defaultInstrument,
     transposeSteps: 0,
     playbackMode: 'youtube',
+    loopStartSec: null,
+    loopEndSec: null,
   });
 
   const playerRef = useRef<PlayerState>(player);
@@ -660,6 +715,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         .map((w) => w[0]?.toUpperCase() || '')
         .join('');
 
+      const initialTier = resolvePlanTier(fbUser.email, fbUser.emailVerified);
       let profile: UserProfile = {
         id: fbUser.uid,
         name: fbUser.displayName || 'Músico Synora',
@@ -668,7 +724,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         mainInstrument: local.preferences.defaultInstrument,
         avatarImage: fbUser.photoURL || undefined,
         initials: initials || 'MS',
-        planLabel: 'Plano V1 · Colaborativo',
+        planTier: initialTier,
+        planLabel: getPlanLabel(initialTier),
         joinedAt: new Date().toISOString().slice(0, 10),
         provider: 'google',
       };
@@ -678,6 +735,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const snap = await getDoc(userDocRef);
         if (snap.exists()) {
           const data = snap.data() as Record<string, unknown>;
+          const resolvedTier = resolvePlanTier(fbUser.email, fbUser.emailVerified, data.planTier);
+          const resolvedLabel = getPlanLabel(resolvedTier);
           profile = {
             ...profile,
             name: String(data.name || profile.name),
@@ -685,7 +744,24 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             mainInstrument: (data.mainInstrument as InstrumentType) || profile.mainInstrument,
             // Use custom uploaded photo if user saved one, otherwise always default to Google account photoURL!
             avatarImage: data.photoURL ? String(data.photoURL) : fbUser.photoURL || undefined,
+            planTier: resolvedTier,
+            planLabel: resolvedLabel,
           };
+          if (
+            data.planTier !== resolvedTier ||
+            data.planLabel !== resolvedLabel ||
+            (isProWhitelistedEmail(fbUser.email) && data.planTier !== 'pro')
+          ) {
+            void setDoc(
+              userDocRef,
+              {
+                planTier: resolvedTier,
+                planLabel: resolvedLabel,
+                updatedAt: new Date().toISOString(),
+              },
+              { merge: true }
+            ).catch(() => {});
+          }
         } else {
           await setDoc(userDocRef, {
             uid: fbUser.uid,
@@ -694,6 +770,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             photoURL: fbUser.photoURL || '',
             bio: profile.bio,
             mainInstrument: profile.mainInstrument,
+            planTier: profile.planTier,
             planLabel: profile.planLabel,
             joinedAt: profile.joinedAt,
             provider: 'google',
@@ -743,10 +820,25 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const data = docSnap.data() as Studio;
           cloudStudioMap.set(docSnap.id, { ...data, id: data.id || docSnap.id });
         }
-        const cloudStudios = Array.from(cloudStudioMap.values()).map((st) => ({
-          ...st,
-          invites: stripResolvedStudioInvites(st, resolvedInviteIdsRef.current),
-        }));
+        const cloudStudios = Array.from(cloudStudioMap.values()).map((st) => {
+          const base: Studio = {
+            ...st,
+            invites: stripResolvedStudioInvites(st, resolvedInviteIdsRef.current),
+          };
+          if (
+            profile.planTier === 'pro' &&
+            base.ownerId === fbUser.uid &&
+            (base.planName !== 'Plano Pro' || (base.maxSessions ?? 0) < 50)
+          ) {
+            void updateDoc(doc(db, 'studios', base.id), {
+              planName: 'Plano Pro',
+              maxSessions: 50,
+              updatedAt: new Date().toISOString(),
+            }).catch(() => {});
+            return { ...base, planName: 'Plano Pro', maxSessions: 50 };
+          }
+          return base;
+        });
         if (cloudStudios.length > 0) {
           setLocal((prev) => {
             const merged = [...cloudStudios];
@@ -1251,8 +1343,50 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const getSongById = useCallback(
-    (songId: string) => allSongs.find((s) => s.id === songId),
-    [allSongs]
+    (songId: string) => allSongs.find((s) => s.id === songId) || offlineStageCache[songId],
+    [allSongs, offlineStageCache]
+  );
+
+  const getOfflineCachedSong = useCallback(
+    (songId: string) => offlineStageCache[songId],
+    [offlineStageCache]
+  );
+
+  const toggleOfflineStageSong = useCallback(
+    (songId: string) => {
+      if (!isPro) {
+        openUpgradeModal('Salvar cifras e partituras para acesso offline de palco faz parte do Plano Pro.');
+        return;
+      }
+      const alreadySaved = Boolean(offlineStageCache[songId]);
+      if (alreadySaved) {
+        setOfflineStageCache((prev) => {
+          const copy = { ...prev };
+          delete copy[songId];
+          try {
+            window.localStorage.setItem(OFFLINE_STAGE_KEY, JSON.stringify(copy));
+          } catch {
+            // ignore
+          }
+          return copy;
+        });
+        showToast('Música removida do modo offline de palco.');
+        return;
+      }
+      const song = getSongById(songId);
+      if (!song) return;
+      setOfflineStageCache((prev) => {
+        const next = { ...prev, [songId]: song };
+        try {
+          window.localStorage.setItem(OFFLINE_STAGE_KEY, JSON.stringify(next));
+        } catch {
+          // ignore storage quota
+        }
+        return next;
+      });
+      showToast('Cifra e partitura salvas no dispositivo para acesso offline no palco.');
+    },
+    [isPro, offlineStageCache, getSongById, openUpgradeModal, showToast]
   );
 
   // Dynamically enrich ANY song with real LRCLIB lyrics, real Deezer BPM/preview, and real verified YouTube video!
@@ -1477,7 +1611,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         bio: 'Músico colaborador na Synora.',
         mainInstrument: instrument,
         initials: initials || 'MS',
-        planLabel: 'Plano V1 · Colaborativo',
+        planTier: 'free',
+        planLabel: 'Plano Free',
         joinedAt: new Date().toISOString().slice(0, 10),
         provider: 'demo',
       };
@@ -1524,7 +1659,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               photoURL: updated.avatarImage || '',
               bio: updated.bio,
               mainInstrument: updated.mainInstrument,
-              planLabel: updated.planLabel,
+              planTier: updated.planTier || 'free',
+              planLabel: updated.planLabel || 'Plano Free',
               joinedAt: updated.joinedAt,
               provider: updated.provider,
               updatedAt: new Date().toISOString(),
@@ -1644,6 +1780,21 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           showToast('Visualizadores têm acesso apenas de leitura neste Studio.');
           return null;
         }
+        const studioPlaylistsCount = local.playlists.filter((p) => p.studioId === studioId).length;
+        if (studioPlaylistsCount >= planQuotas.maxPlaylistsPerStudio) {
+          openUpgradeModal(
+            'No Plano Free você pode criar 1 playlist por Estúdio. No Plano Pro as playlists do grupo são ilimitadas!'
+          );
+          return null;
+        }
+      } else {
+        const personalPlaylistsCount = local.playlists.filter((p) => !p.studioId).length;
+        if (personalPlaylistsCount >= planQuotas.maxPersonalPlaylists) {
+          openUpgradeModal(
+            'Você atingiu o limite de 3 playlists pessoais do Plano Free. Assine o Plano Pro para criar playlists ilimitadas!'
+          );
+          return null;
+        }
       }
       const pl: Playlist = {
         id: `pl-${Date.now()}`,
@@ -1662,7 +1813,16 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       showToast(`Playlist "${pl.title}" criada.`);
       return pl;
     },
-    [user, getUserRoleInStudio, savePlaylistCloud, showToast]
+    [
+      user,
+      local.playlists,
+      planQuotas.maxPersonalPlaylists,
+      planQuotas.maxPlaylistsPerStudio,
+      getUserRoleInStudio,
+      openUpgradeModal,
+      savePlaylistCloud,
+      showToast,
+    ]
   );
 
   const updatePlaylist = useCallback(
@@ -1823,11 +1983,21 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setAuthModalOpen(true);
         return null;
       }
+      if (!existingId) {
+        const userAuthorialCount = authorialSongs.filter((s) => s.authorId === user.id).length;
+        if (userAuthorialCount >= planQuotas.maxAuthorialSongs) {
+          openUpgradeModal(
+            'Você atingiu o limite de 3 músicas autorais do Plano Free. Desbloqueie criações ilimitadas e destaque no catálogo com o Plano Pro!'
+          );
+          return null;
+        }
+      }
       const prevSong = authorialSongs.find((s) => s.id === existingId);
       const created: Song = {
         ...songData,
         id: existingId || `song-auth-${Date.now()}`,
         isAuthorial: true,
+        proFeatured: isPro,
         authorId: user.id,
         artistId: user.id,
         accessCount: prevSong?.accessCount ?? 1,
@@ -1852,6 +2022,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           durationSec: created.durationSec,
           coverAccent: created.coverAccent,
           isAuthorial: true,
+          proFeatured: Boolean(created.proFeatured),
           visibility: created.visibility || 'private',
           youtubeEmbedAllowed: created.youtubeEmbedAllowed ?? true,
           accessCount: created.accessCount,
@@ -1884,7 +2055,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       showToast(existingId ? 'Composição atualizada.' : 'Composição autoral salva!');
       return created;
     },
-    [user, authorialSongs, showToast]
+    [user, authorialSongs, isPro, planQuotas.maxAuthorialSongs, openUpgradeModal, showToast]
   );
 
   const deleteAuthorialSong = useCallback(
@@ -1912,14 +2083,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       ])
     )
       .filter((u) => /^[a-zA-Z0-9_\-]+$/.test(u))
-      .slice(0, 20);
+      .slice(0, 50);
     const memberRoles = buildMemberRolesMap(st, ownerId);
     const fbUid = auth.currentUser.uid;
     const isAdmin = ownerId === fbUid || memberRoles[fbUid] === 'admin';
     const isEditor = memberRoles[fbUid] === 'editor';
     const nowIso = new Date().toISOString();
 
-    const boundedMembers = (st.members || []).slice(0, 20).map((m) => ({
+    const boundedMembers = (st.members || []).slice(0, 50).map((m) => ({
       id: m.id,
       uid: m.uid || '',
       name: m.name.slice(0, 120),
@@ -1931,7 +2102,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       online: Boolean(m.online),
       ...(m.viewingSongId ? { viewingSongId: m.viewingSongId.slice(0, 128) } : {}),
     }));
-    const boundedSessions = (st.sessions || []).slice(0, 10);
+    const boundedSessions = (st.sessions || []).slice(0, 50);
     const boundedNotes = (st.notes || []).slice(0, 100);
     const boundedChat = (st.chat || []).slice(-200);
     const boundedInvites = (st.invites || []).slice(0, 50);
@@ -1948,8 +2119,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             avatarInitials: (st.avatarInitials || 'ST').slice(0, 10),
             coverImage: st.coverImage && st.coverImage.length <= 350000 ? st.coverImage : '',
             accentColor: (st.accentColor || '#7C3AED').slice(0, 24),
-            planName: (st.planName || 'Plano V1').slice(0, 40),
-            maxSessions: Math.min(10, Math.max(0, Number(st.maxSessions ?? 3))),
+            planName: (st.planName || 'Plano Free').slice(0, 40),
+            maxSessions: Math.min(50, Math.max(0, Number(st.maxSessions ?? 2))),
             memberUids,
             memberRoles,
             members: boundedMembers,
@@ -2006,6 +2177,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setAuthModalOpen(true);
         return null;
       }
+      const ownedStudiosCount = myStudios.filter((st) => st.ownerId === user.id).length;
+      if (ownedStudiosCount >= planQuotas.maxStudios) {
+        openUpgradeModal(
+          'O Plano Free permite criar 1 Estúdio próprio. No Plano Pro crie Estúdios ilimitados para suas bandas e ministérios!'
+        );
+        return null;
+      }
       const cleanName = name.trim() || `Studio de ${user.name.split(' ')[0]}`;
       const initials = cleanName
         .split(/\s+/)
@@ -2025,8 +2203,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         avatarInitials: initials,
         coverImage: coverImage.trim() || undefined,
         accentColor: '#7C3AED',
-        planName: 'Plano V1',
-        maxSessions: 3,
+        planName: isPro ? 'Plano Pro' : 'Plano Free',
+        maxSessions: planQuotas.maxSessionsPerStudio,
         members: [
           {
             id: `mem-${user.id}`,
@@ -2056,7 +2234,16 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       showToast(`Studio "${cleanName}" criado.`);
       return newStudio;
     },
-    [user, saveStudioCloud, showToast]
+    [
+      user,
+      myStudios,
+      isPro,
+      planQuotas.maxStudios,
+      planQuotas.maxSessionsPerStudio,
+      openUpgradeModal,
+      saveStudioCloud,
+      showToast,
+    ]
   );
 
   const deleteStudio = useCallback(
@@ -2156,7 +2343,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('Visualizadores têm acesso apenas de leitura neste Studio.');
         return { ok: false };
       }
-      if (activeStudio.sessions.length >= activeStudio.maxSessions) {
+      const studioIsPro = isPro || activeStudio.planName === 'Plano Pro';
+      const effectiveMax = studioIsPro ? 50 : Math.min(activeStudio.maxSessions || 2, 2);
+      if (activeStudio.sessions.length >= effectiveMax) {
+        openUpgradeModal(
+          'Você atingiu o limite de 2 sessões ativas no Plano Free. Assine o Plano Pro para criar sessões ilimitadas!'
+        );
         showToast(t.studio.limitReachedTitle);
         return { ok: false, error: t.studio.limitReachedTitle };
       }
@@ -2173,7 +2365,16 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       showToast(`Sessão "${newSess.name}" criada.`);
       return { ok: true };
     },
-    [user, activeStudio, activeStudioRole, updateActiveStudio, showToast, t.studio.limitReachedTitle]
+    [
+      user,
+      activeStudio,
+      activeStudioRole,
+      isPro,
+      openUpgradeModal,
+      updateActiveStudio,
+      showToast,
+      t.studio.limitReachedTitle,
+    ]
   );
 
   const deleteSession = useCallback(
@@ -2367,6 +2568,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('Este integrante já faz parte do Studio.');
         return null;
       }
+      const studioIsPro = isPro || activeStudio.planName === 'Plano Pro';
+      const maxMembers = studioIsPro ? 50 : 5;
+      if (activeStudio.members.length >= maxMembers) {
+        openUpgradeModal(
+          'O Plano Free permite até 5 membros por Estúdio. Assine o Plano Pro para liberar até 50 integrantes!'
+        );
+        showToast(`Limite de ${maxMembers} membros atingido.`);
+        return null;
+      }
 
       // Cancel any older pending invite for the same email so re-inviting is clean
       const oldPendingSameEmail = (activeStudio.invites || []).filter(
@@ -2449,7 +2659,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       showToast(`Convite enviado para ${cleanEmail}! Link pronto para compartilhar.`);
       return { inviteId, shareUrl };
     },
-    [activeStudio, activeStudioRole, user, getInviteShareUrl, saveStudioCloud, showToast]
+    [activeStudio, activeStudioRole, isPro, user, openUpgradeModal, getInviteShareUrl, saveStudioCloud, showToast]
   );
 
   const addMemberDirect = useCallback(
@@ -2457,6 +2667,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!activeStudio) return;
       if (activeStudioRole !== 'admin') {
         showToast('Apenas o Administrador pode adicionar integrantes.');
+        return;
+      }
+      const studioIsPro = isPro || activeStudio.planName === 'Plano Pro';
+      const maxMembers = studioIsPro ? 50 : 5;
+      if (activeStudio.members.length >= maxMembers) {
+        openUpgradeModal(
+          'O Plano Free permite até 5 membros por Estúdio. Assine o Plano Pro para liberar até 50 integrantes!'
+        );
+        showToast(`Limite de ${maxMembers} membros atingido.`);
         return;
       }
       const cleanName = name.trim();
@@ -2496,7 +2715,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       if (added) showToast(`Integrante "${displayName}" adicionado ao Studio.`);
     },
-    [activeStudio, activeStudioRole, updateActiveStudio, showToast]
+    [activeStudio, activeStudioRole, isPro, openUpgradeModal, updateActiveStudio, showToast]
   );
 
   const removeStudioMember = useCallback(
@@ -2862,11 +3081,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const submitReport = useCallback(
     (songId: string, reason: ModerationReport['reason'], details: string) => {
       const song = getSongById(songId);
+      const priority: ModerationReport['priority'] = isPro ? 'pro' : 'standard';
       const report: ModerationReport = {
         id: `rep-${Date.now()}`,
         songId,
         songTitle: song?.title || 'Música',
         reason,
+        priority,
         details: details.trim(),
         createdAt: new Date().toISOString(),
       };
@@ -2877,9 +3098,51 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           reporterId: auth.currentUser.uid,
         }).catch((err) => handleFirestoreError(err, OperationType.WRITE, `reports/${report.id}`));
       }
-      showToast('Solicitação enviada para a equipe de moderação.');
+      showToast(
+        isPro
+          ? 'Solicitação enviada com prioridade Pro para a moderação!'
+          : 'Solicitação enviada para a fila padrão de moderação.'
+      );
     },
-    [getSongById, showToast]
+    [getSongById, isPro, showToast]
+  );
+
+  const requestMissingSong = useCallback(
+    (title: string, artistName: string) => {
+      if (!user) {
+        setAuthModalOpen(true);
+        return;
+      }
+      const cleanTitle = title.trim().slice(0, 160) || 'Música solicitada';
+      const cleanArtist = artistName.trim().slice(0, 100) || 'Artista';
+      const safeId = `missing-${cleanTitle}-${cleanArtist}`
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '-')
+        .slice(0, 100);
+      const priority: ModerationReport['priority'] = isPro ? 'pro' : 'standard';
+      const report: ModerationReport = {
+        id: `req-${Date.now()}`,
+        songId: safeId || `missing-${Date.now()}`,
+        songTitle: cleanTitle,
+        reason: 'missing_song',
+        priority,
+        details: `Solicitação de inclusão de letra/cifra no catálogo: ${cleanTitle} — ${cleanArtist}`,
+        createdAt: new Date().toISOString(),
+      };
+      setLocal((prev) => ({ ...prev, reports: [report, ...prev.reports] }));
+      if (auth.currentUser) {
+        void setDoc(doc(db, 'reports', report.id), {
+          ...report,
+          reporterId: auth.currentUser.uid,
+        }).catch((err) => handleFirestoreError(err, OperationType.WRITE, `reports/${report.id}`));
+      }
+      showToast(
+        isPro
+          ? `Pedido de "${cleanTitle}" enviado para a fila prioritária Pro!`
+          : `Pedido de "${cleanTitle}" enviado para a fila padrão de inclusão.`
+      );
+    },
+    [user, isPro, showToast]
   );
 
   const recordListeningProgress = useCallback(
@@ -2931,6 +3194,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       isPlaying: false,
       currentTimeSec: 0,
       durationSec: 0,
+      loopStartSec: null,
+      loopEndSec: null,
     }));
   }, []);
 
@@ -3100,6 +3365,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         activeInstrument: inst,
         transposeSteps: transpose,
         playbackMode: 'youtube',
+        loopStartSec: null,
+        loopEndSec: null,
       }));
 
       recordListeningProgress(songId, 1, started.durationSec, 'Música Completa');
@@ -3202,6 +3469,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       durationSec: started.durationSec,
       playbackMode: 'youtube',
       isPlaying: true,
+      loopStartSec: null,
+      loopEndSec: null,
     }));
   }, [getSongById, startTrackAudio]);
 
@@ -3239,6 +3508,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       durationSec: started.durationSec,
       playbackMode: 'youtube',
       isPlaying: true,
+      loopStartSec: null,
+      loopEndSec: null,
     }));
   }, [getSongById, startTrackAudio]);
 
@@ -3278,7 +3549,22 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setPlayer((prev) => ({ ...prev, transposeSteps: steps }));
   }, []);
 
-  // Playback progress sync (YouTube full-song clock)
+  const setLoopRange = useCallback(
+    (startSec: number | null, endSec: number | null) => {
+      if ((startSec !== null || endSec !== null) && !isPro) {
+        openUpgradeModal('O Loop A-B sincronizado para ensaios faz parte do Plano Pro.');
+        return;
+      }
+      setPlayer((prev) => ({
+        ...prev,
+        loopStartSec: startSec,
+        loopEndSec: endSec,
+      }));
+    },
+    [isPro, openUpgradeModal]
+  );
+
+  // Playback progress sync (YouTube full-song clock + Pro A-B loop)
   useEffect(() => {
     if (!player.isPlaying || !player.currentSongId) return;
     const song = getSongById(player.currentSongId);
@@ -3288,6 +3574,26 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (youtubePlayer.isActive()) {
         const ytTime = Math.floor(youtubePlayer.getCurrentTime());
         const ytDur = Math.round(youtubePlayer.getDuration());
+        const loopStart = playerRef.current.loopStartSec;
+        const loopEnd = playerRef.current.loopEndSec;
+        if (
+          loopStart != null &&
+          loopEnd != null &&
+          loopEnd > loopStart + 1 &&
+          ytTime >= loopEnd
+        ) {
+          youtubePlayer.seekTo(loopStart);
+          setPlayer((prev) =>
+            prev.isPlaying
+              ? {
+                  ...prev,
+                  currentTimeSec: Math.floor(loopStart),
+                  durationSec: ytDur > 0 ? ytDur : prev.durationSec,
+                }
+              : prev
+          );
+          return;
+        }
         setPlayer((prev) =>
           prev.isPlaying
             ? {
@@ -3303,6 +3609,16 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const prev = playerRef.current;
       if (!prev.isPlaying) return;
       const nextTime = prev.currentTimeSec + 1;
+      if (
+        prev.loopStartSec != null &&
+        prev.loopEndSec != null &&
+        prev.loopEndSec > prev.loopStartSec + 1 &&
+        nextTime >= prev.loopEndSec
+      ) {
+        youtubePlayer.seekTo(prev.loopStartSec);
+        setPlayer((p) => (p.isPlaying ? { ...p, currentTimeSec: Math.floor(prev.loopStartSec!) } : p));
+        return;
+      }
       if (nextTime >= prev.durationSec && prev.durationSec > 0) {
         if (prev.repeat === 'one') {
           youtubePlayer.seekTo(0);
@@ -3437,6 +3753,16 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     googlePhotoURL,
     authReady,
     isVisitor: !user,
+    planTier,
+    isPro,
+    planQuotas,
+    upgradeModalOpen,
+    upgradeModalReason,
+    openUpgradeModal,
+    closeUpgradeModal,
+    offlineStageSongIds,
+    toggleOfflineStageSong,
+    getOfflineCachedSong,
     preferences: local.preferences,
     t,
     route,
@@ -3529,6 +3855,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     declineIncomingInvite,
     getInviteShareUrl,
     submitReport,
+    requestMissingSong,
     playSong,
     playPlaylist,
     togglePlayPause,
@@ -3543,6 +3870,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     cycleRepeat,
     setPlayerInstrument,
     setPlayerTranspose,
+    setLoopRange,
   };
 
   return <StudioContext.Provider value={value}>{children}</StudioContext.Provider>;

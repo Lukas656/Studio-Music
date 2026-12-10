@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Clock,
+  Crown,
   Disc,
   Disc3,
   Heart,
@@ -32,6 +33,8 @@ export const ExplorePage: React.FC<{
 }> = ({ initialQuery = '', initialTab = 'all' }) => {
   const {
     t,
+    user,
+    isPro,
     artists,
     visibleSongs,
     playlists,
@@ -567,13 +570,22 @@ export const ExplorePage: React.FC<{
                       />
                     </button>
                     <div className="flex-1 min-w-0">
-                      <button
-                        type="button"
-                        onClick={() => navigate({ page: 'song', songId: song.id })}
-                        className="w-full font-display font-semibold text-sm sm:text-base text-zinc-900 dark:text-white hover:text-violet-600 dark:hover:text-violet-400 text-left break-words line-clamp-2 leading-snug cursor-pointer"
-                      >
-                        {song.title}
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => navigate({ page: 'song', songId: song.id })}
+                          className="font-display font-semibold text-sm sm:text-base text-zinc-900 dark:text-white hover:text-violet-600 dark:hover:text-violet-400 text-left break-words line-clamp-2 leading-snug cursor-pointer"
+                        >
+                          {song.title}
+                        </button>
+                        {song.isAuthorial &&
+                          (song.proFeatured || (user?.id && song.authorId === user.id && isPro)) && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-[10px] font-bold text-amber-500 shrink-0">
+                              <Crown className="w-2.5 h-2.5" />
+                              <span>Destaque Pro</span>
+                            </span>
+                          )}
+                      </div>
                       <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
                         {song.artistName} · {song.album} ·{' '}
                         <span className="font-mono-chord">{song.originalKey}</span> · {song.bpm} BPM

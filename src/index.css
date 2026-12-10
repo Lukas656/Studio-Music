@@ -74,3 +74,34 @@ html[data-high-contrast="true"]:not(.dark) body {
   scrollbar-width: none;
 }
 
+.print-only {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 14mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #09090b !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-sheet {
+    border: none !important;
+    background: #ffffff !important;
+    color: #09090b !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
+}

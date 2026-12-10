@@ -1,6 +1,7 @@
 export type Locale = 'pt-BR' | 'en' | 'es';
 export type ThemeMode = 'dark' | 'light';
 export type FontScale = 'normal' | 'large' | 'xlarge';
+export type PlanTier = 'free' | 'pro';
 
 export type InstrumentType =
   | 'voz'
@@ -92,6 +93,7 @@ export interface Song {
   coverAccent: string;
   previewUrl?: string;
   isAuthorial?: boolean;
+  proFeatured?: boolean;
   authorId?: string;
   collaborators?: string[];
   visibility?: VisibilityType;
@@ -249,6 +251,7 @@ export interface UserProfile {
   mainInstrument: InstrumentType;
   avatarImage?: string;
   initials: string;
+  planTier?: PlanTier;
   planLabel: string;
   joinedAt: string;
   provider: 'google' | 'demo';
@@ -267,7 +270,8 @@ export interface ModerationReport {
   id: string;
   songId: string;
   songTitle: string;
-  reason: 'copyright' | 'chords_error' | 'inappropriate' | 'other';
+  reason: 'copyright' | 'chords_error' | 'inappropriate' | 'missing_song' | 'other';
+  priority?: 'standard' | 'pro';
   details: string;
   createdAt: string;
 }
@@ -287,4 +291,6 @@ export interface PlayerState {
   activeInstrument: InstrumentType;
   transposeSteps: number;
   playbackMode?: 'youtube';
+  loopStartSec?: number | null;
+  loopEndSec?: number | null;
 }

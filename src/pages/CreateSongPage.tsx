@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { Globe, Lock, Plus, Save, Trash2, Users } from 'lucide-react';
+import { Crown, Globe, Lock, Plus, Save, Trash2, Users } from 'lucide-react';
 import { useStudio } from '../context/StudioContext';
 import { buildCompleteArrangements } from '../services/musicApi';
-import { GenreType, SongSection, VisibilityType } from '../types/studio';
+import { GenreType, SongSection, StaffNote, VisibilityType } from '../types/studio';
 
 const GENRES: GenreType[] = ['Gospel', 'Rock', 'Pop', 'Reggae', 'MPB', 'Outro'];
 const QUICK_CHORDS = ['G', 'D/F#', 'Em7', 'C9', 'Am7', 'F7M', 'Bm7', 'A', 'E'];
@@ -14,10 +14,24 @@ function extractYoutubeId(input: string): string | undefined {
   return match ? match[1] : clean.length >= 6 && !clean.includes(' ') ? clean : undefined;
 }
 
+function parseStaffPitches(input: string): StaffNote[] | undefined {
+  const tokens = input
+    .split(/[\s,;]+/)
+    .map((x) => x.trim())
+    .filter((x) => /^[A-G][#b]?\d$/.test(x))
+    .slice(0, 32);
+  if (tokens.length === 0) return undefined;
+  return tokens.map((pitch) => ({ pitch, duration: 'q' }));
+}
+
 export const CreateSongPage: React.FC<{ editSongId?: string }> = ({ editSongId }) => {
   const {
     t,
     user,
+    isPro,
+    planQuotas,
+    openUpgradeModal,
+    visibleSongs,
     studios,
     studio,
     getUserRoleInStudio,
@@ -28,6 +42,9 @@ export const CreateSongPage: React.FC<{ editSongId?: string }> = ({ editSongId }
 
   const editableStudios = studios.filter((st) => getUserRoleInStudio(st.id) !== 'viewer');
   const existing = editSongId ? getSongById(editSongId) : undefined;
+  const userAuthorialCount = user
+    ? visibleSongs.filter((s) => s.isAuthorial && s.authorId === user.id).length
+    : 0;
   const [targetStudioId, setTargetStudioId] = useState(
     existing?.sharedStudioId ||
       (studio && getUserRoleInStudio(studio.id) !== 'viewer' ? studio.id : editableStudios[0]?.id || '')
@@ -48,6 +65,15 @@ export const CreateSongPage: React.FC<{ editSongId?: string }> = ({ editSongId }
   );
   const [guitarTab, setGuitarTab] = useState(
     existing?.arrangements.guitarra?.tablature || ''
+  );
+  const [basslineTab, setBasslineTab] = useState(
+    existing?.arrangements.baixo?.basslineTab || ''
+  );
+  const [soloTab, setSoloTab] = useState(
+    existing?.arrangements.guitarra?.soloTab || ''
+  );
+  const [staffNotesInput, setStaffNotesInput] = useState(
+    existing?.arrangements.voz?.staffNotes?.map((n) => n.pitch).join(', ') || ''
   );
 
   const [sections, setSections] = useState<SongSection[]>(
@@ -118,6 +144,35 @@ export const CreateSongPage: React.FC<{ editSongId?: string }> = ({ editSongId }
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const ytId = extractYoutubeId(youtubeInput);
+    const customStaff = isPro ? parseStaffPitches(staffNotesInput) : undefined;
+    const baseExistingArrangements = { ...(existing?.arrangements || {}) };
+    if (isPro) {
+      if (basslineTab.trim()) {
+        baseExistingArrangements.baixo = {
+          ...(baseExistingArrangements.baixo || {}),
+          instrument: 'baixo',
+          availableFormats: baseExistingArrangements.baixo?.availableFormats || ['cifra', 'tablatura'],
+          basslineTab: basslineTab.trim(),
+        };
+      }
+      if (soloTab.trim()) {
+        baseExistingArrangements.guitarra = {
+          ...(baseExistingArrangements.guitarra || {}),
+          instrument: 'guitarra',
+          availableFormats: baseExistingArrangements.guitarra?.availableFormats || ['cifra', 'tablatura'],
+          soloTab: soloTab.trim(),
+        };
+      }
+      if (customStaff && customStaff.length > 0) {
+        baseExistingArrangements.voz = {
+          ...(baseExistingArrangements.voz || {}),
+          instrument: 'voz',
+          availableFormats: baseExistingArrangements.voz?.availableFormats || ['letra', 'partitura'],
+          staffNotes: customStaff,
+        };
+      }
+    }
+
     const saved = saveAuthorialSong(
       {
         title: title.trim() || 'Nova Composição',
@@ -146,7 +201,7 @@ export const CreateSongPage: React.FC<{ editSongId?: string }> = ({ editSongId }
           key: originalKey.trim() || 'G',
           bpm: Number(bpm) || 80,
           lyricsFound: true,
-          existingArrangements: existing?.arrangements,
+          existingArrangements: baseExistingArrangements,
           existingGuitarTab: guitarTab,
         }),
       },
@@ -159,11 +214,30 @@ export const CreateSongPage: React.FC<{ editSongId?: string }> = ({ editSongId }
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-zinc-900 dark:text-white">
-          {existing ? t.create.editingTitle : t.create.title}
-        </h1>
-        <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">{t.create.subtitle}</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-zinc-900 dark:text-white">
+            {existing ? t.create.editingTitle : t.create.title}
+          </h1>
+          <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">{t.create.subtitle}</p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => openUpgradeModal()}
+          className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+            isPro
+              ? 'border-amber-500/40 bg-amber-500/10 text-amber-500'
+              : 'border-zinc-200 dark:border-[#2A2438] bg-white dark:bg-[#14111E] text-zinc-700 dark:text-zinc-200 hover:border-violet-500'
+          }`}
+        >
+          <Crown className="w-3.5 h-3.5 text-amber-500" />
+          <span>
+            {isPro
+              ? 'Plano Pro · Criações ilimitadas + Destaque no catálogo'
+              : `Plano Free · ${userAuthorialCount}/${planQuotas.maxAuthorialSongs} músicas autorais`}
+          </span>
+        </button>
       </div>
 
       <form onSubmit={handleSubmit} className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
@@ -400,6 +474,93 @@ export const CreateSongPage: React.FC<{ editSongId?: string }> = ({ editSongId }
                 placeholder="e|---10--12--10---|"
                 className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] font-mono-chord text-xs"
               />
+            </div>
+
+            {/* Notação & Arranjo Avançado (Pro) */}
+            <div className="pt-4 border-t border-zinc-100 dark:border-white/5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-zinc-700 dark:text-zinc-200">
+                  <Crown className="w-3.5 h-3.5 text-amber-500" />
+                  <span>Notação e Tablaturas Avançadas (Pro)</span>
+                </div>
+                {!isPro && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openUpgradeModal(
+                        'A edição de partitura melódica, tablatura de baixo e solo de guitarra faz parte do Plano Pro.'
+                      )
+                    }
+                    className="text-xs font-semibold text-amber-500 hover:underline cursor-pointer"
+                  >
+                    Desbloquear no Pro
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                    Tablatura de Baixo (Pro)
+                  </label>
+                  <textarea
+                    rows={3}
+                    readOnly={!isPro}
+                    onClick={() => {
+                      if (!isPro) {
+                        openUpgradeModal(
+                          'A edição avançada de tablatura de baixo faz parte do Plano Pro.'
+                        );
+                      }
+                    }}
+                    value={basslineTab}
+                    onChange={(e) => setBasslineTab(e.target.value)}
+                    placeholder="G|---5--7---|"
+                    className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] font-mono-chord text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                    Tablatura de Solo / Guitarra (Pro)
+                  </label>
+                  <textarea
+                    rows={3}
+                    readOnly={!isPro}
+                    onClick={() => {
+                      if (!isPro) {
+                        openUpgradeModal(
+                          'A edição de tablatura solo de guitarra faz parte do Plano Pro.'
+                        );
+                      }
+                    }}
+                    value={soloTab}
+                    onChange={(e) => setSoloTab(e.target.value)}
+                    placeholder="B|---8--10--12---|"
+                    className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] font-mono-chord text-xs"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                  Notas da Partitura Melódica (Pro · ex: G4, A4, B4, D5, E5)
+                </label>
+                <input
+                  type="text"
+                  readOnly={!isPro}
+                  onClick={() => {
+                    if (!isPro) {
+                      openUpgradeModal(
+                        'A edição manual de notas da partitura faz parte do Plano Pro.'
+                      );
+                    }
+                  }}
+                  value={staffNotesInput}
+                  onChange={(e) => setStaffNotesInput(e.target.value)}
+                  placeholder="G4, A4, B4, D5, D5, C5, B4, A4"
+                  className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] font-mono-chord text-xs"
+                />
+              </div>
             </div>
           </section>
         </div>

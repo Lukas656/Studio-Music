@@ -27,9 +27,27 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isProWhitelistEmail() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'lucassantosnasc.21@gmail.com';
+    }
+
+    function isProUser() {
+      return isProWhitelistEmail()
+        || (
+          isSignedIn()
+          && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.planTier == 'pro'
+        );
+    }
+
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'name', 'email', 'mainInstrument'])
-        && data.keys().hasOnly(['uid', 'name', 'email', 'photoURL', 'bio', 'mainInstrument', 'planLabel', 'joinedAt', 'provider', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'name', 'email', 'photoURL', 'bio', 'mainInstrument',
+          'planTier', 'planLabel', 'joinedAt', 'provider', 'updatedAt'
+        ])
         && data.uid == userId
         && data.uid == request.auth.uid
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
@@ -37,6 +55,7 @@ service cloud.firestore {
         && data.mainInstrument in ['voz', 'violao', 'guitarra', 'teclado', 'baixo', 'violino', 'cavaquinho']
         && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 350000))
         && (!('bio' in data) || (data.bio is string && data.bio.size() <= 1000))
+        && (!('planTier' in data) || data.planTier in ['free', 'pro'])
         && (!('planLabel' in data) || (data.planLabel is string && data.planLabel.size() <= 80))
         && (!('joinedAt' in data) || (data.joinedAt is string && data.joinedAt.size() <= 40))
         && (!('provider' in data) || (data.provider is string && data.provider.size() <= 30))
@@ -76,7 +95,7 @@ service cloud.firestore {
       return data.keys().hasAll(['authorId', 'title', 'artistName', 'originalKey', 'visibility'])
         && data.keys().hasOnly([
           'id', 'authorId', 'artistId', 'title', 'artistName', 'album', 'genre',
-          'originalKey', 'bpm', 'durationSec', 'coverAccent', 'isAuthorial',
+          'originalKey', 'bpm', 'durationSec', 'coverAccent', 'isAuthorial', 'proFeatured',
           'collaborators', 'visibility', 'sharedStudioId', 'description',
           'youtubeId', 'youtubeEmbedAllowed', 'audioDemoPattern', 'accessCount',
           'sections', 'arrangements', 'createdAt', 'updatedAt'
@@ -94,6 +113,7 @@ service cloud.firestore {
         && (!('durationSec' in data) || (data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 7200))
         && (!('coverAccent' in data) || (data.coverAccent is string && data.coverAccent.size() <= 24))
         && (!('isAuthorial' in data) || data.isAuthorial is bool)
+        && (!('proFeatured' in data) || data.proFeatured is bool)
         && (!('youtubeEmbedAllowed' in data) || data.youtubeEmbedAllowed is bool)
         && (!('accessCount' in data) || (data.accessCount is number && data.accessCount >= 0))
         && (!('audioDemoPattern' in data) || (data.audioDemoPattern is list && data.audioDemoPattern.size() <= 16 && (data.audioDemoPattern.size() == 0 || data.audioDemoPattern[0] is string)))
@@ -122,13 +142,13 @@ service cloud.firestore {
         && (!('coverImage' in data) || (data.coverImage is string && data.coverImage.size() <= 350000))
         && (!('accentColor' in data) || (data.accentColor is string && data.accentColor.size() <= 24))
         && (!('planName' in data) || (data.planName is string && data.planName.size() <= 40))
-        && (!('maxSessions' in data) || (data.maxSessions is number && data.maxSessions >= 0 && data.maxSessions <= 10))
-        && data.memberUids is list && data.memberUids.size() <= 20
+        && (!('maxSessions' in data) || (data.maxSessions is number && data.maxSessions >= 0 && data.maxSessions <= 50))
+        && data.memberUids is list && data.memberUids.size() <= 50
         && (data.memberUids.size() == 0 || data.memberUids[0] is string)
-        && (!('memberRoles' in data) || (data.memberRoles is map && data.memberRoles.size() <= 20))
-        && (!('members' in data) || (data.members is list && data.members.size() <= 20))
+        && (!('memberRoles' in data) || (data.memberRoles is map && data.memberRoles.size() <= 50))
+        && (!('members' in data) || (data.members is list && data.members.size() <= 50))
         && (!('invites' in data) || (data.invites is list && data.invites.size() <= 50))
-        && (!('sessions' in data) || (data.sessions is list && data.sessions.size() <= 10))
+        && (!('sessions' in data) || (data.sessions is list && data.sessions.size() <= 50))
         && (!('notes' in data) || (data.notes is list && data.notes.size() <= 100))
         && (!('chat' in data) || (data.chat is list && data.chat.size() <= 200))
         && (!('lastInviteId' in data) || isValidId(data.lastInviteId))
@@ -237,24 +257,33 @@ service cloud.firestore {
 
     function isValidReport(data) {
       return data.keys().hasAll(['reporterId', 'songId', 'reason', 'details'])
-        && data.keys().hasOnly(['id', 'reporterId', 'songId', 'songTitle', 'reason', 'details', 'createdAt'])
+        && data.keys().hasOnly(['id', 'reporterId', 'songId', 'songTitle', 'reason', 'priority', 'details', 'createdAt'])
         && (!('id' in data) || isValidId(data.id))
         && data.reporterId == request.auth.uid
         && data.songId is string && data.songId.size() >= 1 && data.songId.size() <= 128
         && (!('songTitle' in data) || (data.songTitle is string && data.songTitle.size() <= 160))
-        && data.reason in ['copyright', 'chords_error', 'inappropriate', 'other']
+        && data.reason in ['copyright', 'chords_error', 'inappropriate', 'missing_song', 'other']
+        && (!('priority' in data) || data.priority in ['standard', 'pro'])
         && data.details is string && data.details.size() >= 1 && data.details.size() <= 1500
         && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40));
     }
 
-    // Users: strict owner-only read/write (protects email PII and custom avatar)
+    // Users: strict owner-only read/write; Pro tier gated to allowlisted or existing Pro claims
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
       allow list: if false;
-      allow create: if isValidId(userId) && isOwner(userId) && isValidUserProfile(incoming(), userId);
+      allow create: if isValidId(userId) && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && (!('planTier' in incoming()) || incoming().planTier == 'free' || (incoming().planTier == 'pro' && isProWhitelistEmail()));
       allow update: if isValidId(userId) && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
-        && incoming().uid == existing().uid;
+        && incoming().uid == existing().uid
+        && (
+          !('planTier' in incoming())
+          || incoming().planTier == 'free'
+          || isProWhitelistEmail()
+          || (('planTier' in existing()) && incoming().planTier == existing().planTier)
+        );
       allow delete: if isValidId(userId) && isOwner(userId);
     }
 
@@ -353,6 +382,7 @@ service cloud.firestore {
         );
       allow create: if isValidId(songId) && isSignedIn()
         && isValidAuthorialSong(incoming())
+        && (!('proFeatured' in incoming()) || incoming().proFeatured == false || isProUser())
         && (
           incoming().visibility != 'studio'
           || (
@@ -366,6 +396,7 @@ service cloud.firestore {
         && existing().authorId == request.auth.uid
         && isValidAuthorialSong(incoming())
         && incoming().authorId == existing().authorId
+        && (!('proFeatured' in incoming()) || incoming().proFeatured == false || isProUser())
         && (
           incoming().visibility != 'studio'
           || (
@@ -378,7 +409,7 @@ service cloud.firestore {
       allow delete: if isValidId(songId) && isSignedIn() && existing().authorId == request.auth.uid;
     }
 
-    // Collaborative Studios: RBAC enforced (Admin full control, Editor songs/info/notes/chat, Viewer read-only + leave)
+    // Collaborative Studios: RBAC enforced + Free (5 members, 2 sessions) vs Pro (up to 50) quotas
     match /studios/{studioId} {
       allow get: if isValidId(studioId) && isSignedIn()
         && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
@@ -387,10 +418,28 @@ service cloud.firestore {
       allow create: if isValidId(studioId) && isSignedIn()
         && incoming().ownerId == request.auth.uid
         && isValidStudio(incoming())
-        && request.auth.uid in incoming().memberUids;
+        && request.auth.uid in incoming().memberUids
+        && (
+          isProUser()
+          || (
+            incoming().memberUids.size() <= 5
+            && (!('members' in incoming()) || incoming().members.size() <= 5)
+            && (!('sessions' in incoming()) || incoming().sessions.size() <= 2)
+            && (!('maxSessions' in incoming()) || incoming().maxSessions <= 2)
+          )
+        );
       allow update: if isValidId(studioId) && isSignedIn()
         && isValidStudio(incoming())
         && incoming().ownerId == existing().ownerId
+        && (
+          isProUser()
+          || (('planName' in existing()) && existing().planName == 'Plano Pro')
+          || (
+            (incoming().memberUids.size() <= 5 || incoming().memberUids.size() <= existing().memberUids.size())
+            && (!('members' in incoming()) || incoming().members.size() <= 5 || !('members' in existing()) || incoming().members.size() <= existing().members.size())
+            && (!('sessions' in incoming()) || incoming().sessions.size() <= 2 || !('sessions' in existing()) || incoming().sessions.size() <= existing().sessions.size())
+          )
+        )
         && (
           (
             isStudioAdmin(existing())
@@ -486,11 +535,13 @@ service cloud.firestore {
       );
     }
 
-    // Moderation Reports: reporter creates and reads own reports
+    // Moderation Reports & Missing Song Requests: reporter creates and reads own reports; Pro priority requires Pro
     match /reports/{reportId} {
       allow get: if isValidId(reportId) && isSignedIn() && existing().reporterId == request.auth.uid;
       allow list: if isSignedIn() && resource.data.reporterId == request.auth.uid;
-      allow create: if isValidId(reportId) && isSignedIn() && isValidReport(incoming());
+      allow create: if isValidId(reportId) && isSignedIn()
+        && isValidReport(incoming())
+        && (!('priority' in incoming()) || incoming().priority == 'standard' || isProUser());
       allow update: if false;
       allow delete: if false;
     }

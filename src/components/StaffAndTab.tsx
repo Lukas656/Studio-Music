@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Play, Square, Volume2 } from 'lucide-react';
+import { Crown, Play, Square, Volume2 } from 'lucide-react';
 import { StaffNote } from '../types/studio';
 import { audioEngine } from '../utils/audioEngine';
 import { transposeNote } from '../utils/chords';
@@ -91,6 +91,10 @@ export const StaffRenderer: React.FC<{
   playLabel?: string;
   stopLabel?: string;
   notesSubtitle?: string;
+  playbackRate?: number;
+  onPlaybackRateChange?: (rate: number) => void;
+  isPro?: boolean;
+  onRequestPro?: () => void;
 }> = ({
   title,
   notes,
@@ -99,9 +103,15 @@ export const StaffRenderer: React.FC<{
   playLabel = 'Ouvir notas',
   stopLabel = 'Parar',
   notesSubtitle = 'Notas da melodia (clique em qualquer nota para ouvir)',
+  playbackRate,
+  onPlaybackRateChange,
+  isPro = false,
+  onRequestPro,
 }) => {
   const [activeNoteIdx, setActiveNoteIdx] = useState<number | null>(null);
   const [playingMelody, setPlayingMelody] = useState(false);
+  const [internalRate, setInternalRate] = useState<number>(1);
+  const activeRate = playbackRate ?? internalRate;
 
   const transposedNotes = notes.map((n) => ({
     ...n,
@@ -114,6 +124,18 @@ export const StaffRenderer: React.FC<{
     };
   }, []);
 
+  const handleSelectRate = (rate: number) => {
+    if (rate !== 1 && !isPro) {
+      onRequestPro?.();
+      return;
+    }
+    if (onPlaybackRateChange) {
+      onPlaybackRateChange(rate);
+    } else {
+      setInternalRate(rate);
+    }
+  };
+
   const handleToggleMelody = () => {
     if (playingMelody) {
       audioEngine.stopMelody();
@@ -122,7 +144,8 @@ export const StaffRenderer: React.FC<{
       return;
     }
     setPlayingMelody(true);
-    audioEngine.playMelody(transposedNotes, bpm, (idx) => {
+    const effectiveBpm = Math.max(30, Math.round(bpm * activeRate));
+    audioEngine.playMelody(transposedNotes, effectiveBpm, (idx) => {
       setActiveNoteIdx(idx);
       if (idx === null) setPlayingMelody(false);
     });
@@ -147,18 +170,45 @@ export const StaffRenderer: React.FC<{
           <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">{notesSubtitle}</p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleToggleMelody}
-          className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
-            playingMelody
-              ? 'bg-rose-600 hover:bg-rose-500 text-white'
-              : 'bg-violet-600 hover:bg-violet-500 text-white'
-          }`}
-        >
-          {playingMelody ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-          <span>{playingMelody ? stopLabel : playLabel}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="no-print inline-flex items-center gap-1 rounded-xl border border-zinc-200 dark:border-[#2A2438] p-1 bg-zinc-50 dark:bg-[#100D18]">
+            {[0.5, 0.75, 1, 1.25].map((rate) => {
+              const selected = activeRate === rate;
+              const locked = rate !== 1 && !isPro;
+              return (
+                <button
+                  key={rate}
+                  type="button"
+                  onClick={() => handleSelectRate(rate)}
+                  title={locked ? 'Velocidade ajustável disponível no Plano Pro' : `Velocidade ${rate}x`}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-mono-chord font-semibold transition-colors cursor-pointer ${
+                    selected
+                      ? 'bg-violet-600 text-white'
+                      : locked
+                      ? 'text-zinc-400 hover:text-amber-500'
+                      : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/70 dark:hover:bg-white/10'
+                  }`}
+                >
+                  {locked && <Crown className="w-2.5 h-2.5 text-amber-500" />}
+                  <span>{rate}x</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleToggleMelody}
+            className={`no-print inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+              playingMelody
+                ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                : 'bg-violet-600 hover:bg-violet-500 text-white'
+            }`}
+          >
+            {playingMelody ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+            <span>{playingMelody ? stopLabel : playLabel}</span>
+          </button>
+        </div>
       </div>
 
       {/* Staff SVG */}

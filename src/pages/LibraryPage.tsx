@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Check,
   Clock,
+  Crown,
   Disc3,
   GripVertical,
   Heart,
@@ -39,6 +40,9 @@ export const LibraryPage: React.FC<{
     moveSongInPlaylist,
     reorderPlaylistSongs,
     toggleFavorite,
+    isPro,
+    planQuotas,
+    openUpgradeModal,
   } = useStudio();
 
   const [tab, setTab] = useState<'playlists' | 'favorites' | 'history'>(initialTab);
@@ -65,14 +69,32 @@ export const LibraryPage: React.FC<{
         </div>
 
         {tab === 'playlists' && (
-          <button
-            type="button"
-            onClick={() => setCreating((v) => !v)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold self-start cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{t.library.newPlaylist}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5 self-start">
+            <button
+              type="button"
+              onClick={() => openUpgradeModal()}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border cursor-pointer ${
+                isPro
+                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300'
+                  : 'border-zinc-200 dark:border-[#2A2438] bg-white dark:bg-[#15121F] text-zinc-600 dark:text-zinc-300 hover:border-violet-500'
+              }`}
+            >
+              <Crown className="w-3.5 h-3.5 text-amber-500" />
+              <span>
+                {isPro
+                  ? 'Plano Pro · Playlists ilimitadas'
+                  : `Plano Free · ${personalPlaylists.length}/${planQuotas.maxPersonalPlaylists} playlists`}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCreating((v) => !v)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{t.library.newPlaylist}</span>
+            </button>
+          </div>
         )}
       </div>
 

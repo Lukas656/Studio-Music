@@ -61,7 +61,7 @@ export const IntegratedPlayer: React.FC = () => {
     <>
       {/* Persistent Full-Song YouTube Audio/Video Host (invisible unless Mini-Video is toggled on) */}
       <div
-        className={`fixed bottom-24 right-4 sm:right-6 z-40 w-[260px] rounded-2xl border border-zinc-200 dark:border-[#2C253D] bg-black overflow-hidden shadow-2xl transition-opacity duration-200 ${
+        className={`no-print fixed bottom-24 right-4 sm:right-6 z-40 w-[260px] rounded-2xl border border-zinc-200 dark:border-[#2C253D] bg-black overflow-hidden shadow-2xl transition-opacity duration-200 ${
           showMiniVideo && currentSong
             ? 'opacity-100 pointer-events-auto'
             : 'opacity-0 pointer-events-none -z-10'
@@ -87,7 +87,7 @@ export const IntegratedPlayer: React.FC = () => {
 
       {/* Queue Drawer */}
       {queueOpen && (
-        <div className="fixed bottom-24 right-4 sm:right-6 z-40 w-[calc(100%-2rem)] sm:w-96 max-h-[60vh] flex flex-col rounded-2xl border border-zinc-200 dark:border-[#2C253D] bg-white dark:bg-[#161321] shadow-2xl overflow-hidden">
+        <div className="no-print fixed bottom-24 right-4 sm:right-6 z-40 w-[calc(100%-2rem)] sm:w-96 max-h-[60vh] flex flex-col rounded-2xl border border-zinc-200 dark:border-[#2C253D] bg-white dark:bg-[#161321] shadow-2xl overflow-hidden">
           <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-200 dark:border-[#2A2438]">
             <div>
               <h4 className="font-display font-semibold text-sm text-zinc-900 dark:text-white">
@@ -154,7 +154,7 @@ export const IntegratedPlayer: React.FC = () => {
       )}
 
       {/* Persistent Bottom Integrated Player Bar */}
-      <footer className="fixed bottom-0 inset-x-0 z-30 h-20 border-t border-zinc-200 dark:border-[#252035] bg-white/95 dark:bg-[#100E17]/95 backdrop-blur-md px-2.5 sm:px-6 flex items-center justify-between gap-2 sm:gap-3">
+      <footer className="no-print fixed bottom-0 inset-x-0 z-30 h-20 border-t border-zinc-200 dark:border-[#252035] bg-white/95 dark:bg-[#100E17]/95 backdrop-blur-md px-2.5 sm:px-6 flex items-center justify-between gap-2 sm:gap-3">
         {/* Track Info */}
         <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0 sm:flex-none sm:w-64 lg:w-72">
           {currentSong ? (

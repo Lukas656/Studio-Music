@@ -3,7 +3,10 @@ import {
   AlertTriangle,
   ArrowLeft,
   BookOpen,
+  CloudOff,
   Columns,
+  Crown,
+  Download,
   ExternalLink,
   FileText,
   Flag,
@@ -16,7 +19,11 @@ import {
   Pause,
   Play,
   Plus,
+  Printer,
+  Repeat,
+  Send,
   Share2,
+  Timer,
   Users,
   Youtube,
 } from 'lucide-react';
@@ -86,6 +93,13 @@ export const SongPage: React.FC<{
   const {
     t,
     preferences,
+    isPro,
+    openUpgradeModal,
+    offlineStageSongIds,
+    toggleOfflineStageSong,
+    requestMissingSong,
+    player,
+    setLoopRange,
     getSongById,
     ensureSongDetails,
     loadingSongDetailsId,
@@ -116,12 +130,20 @@ export const SongPage: React.FC<{
   const [lyricsOnly, setLyricsOnly] = useState((initialInstrument || preferences.defaultInstrument) === 'voz');
   const [showMelodyNotes, setShowMelodyNotes] = useState(false);
   const [inlineEmbedBlocked, setInlineEmbedBlocked] = useState(false);
+  const [metronomeOn, setMetronomeOn] = useState(false);
+  const [metronomeBeat, setMetronomeBeat] = useState(0);
+  const [countInBeat, setCountInBeat] = useState<number | null>(null);
+  const [staffRate, setStaffRate] = useState(1);
   const lyricsRef = useRef<HTMLDivElement | null>(null);
   const inlineYtContainerRef = useRef<HTMLDivElement | null>(null);
+  const countInTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setShowMelodyNotes(false);
     setInlineEmbedBlocked(false);
+    setMetronomeOn(false);
+    setCountInBeat(null);
+    if (countInTimerRef.current) window.clearInterval(countInTimerRef.current);
     void ensureSongDetails(songId);
   }, [songId, ensureSongDetails]);
 
@@ -174,6 +196,29 @@ export const SongPage: React.FC<{
     }, 50);
     return () => window.clearInterval(interval);
   }, [autoScroll, scrollSpeed, readingMode]);
+
+  useEffect(() => {
+    if (!metronomeOn || !song) return;
+    const msPerBeat = Math.max(250, Math.round(60000 / Math.max(40, song.bpm || 80)));
+    let beat = 0;
+    audioEngine.playClick(true);
+    setMetronomeBeat(1);
+    const id = window.setInterval(() => {
+      beat = (beat + 1) % 4;
+      audioEngine.playClick(beat === 0);
+      setMetronomeBeat(beat + 1);
+    }, msPerBeat);
+    return () => {
+      window.clearInterval(id);
+      setMetronomeBeat(0);
+    };
+  }, [metronomeOn, song]);
+
+  useEffect(() => {
+    return () => {
+      if (countInTimerRef.current) window.clearInterval(countInTimerRef.current);
+    };
+  }, []);
 
   const effectiveSemitones = transpose - capo;
   const isExternalTrack = song ? !song.isAuthorial && !song.id.startsWith('song-') : false;
@@ -234,15 +279,73 @@ export const SongPage: React.FC<{
 
   const arrangement = resolvedArrangements[instrument];
   const isFav = favoriteSongIds.includes(song.id);
+  const isSavedOffline = offlineStageSongIds.includes(song.id);
+  const isActiveLoopSong = player.currentSongId === song.id;
   const displayedKey = transposeChord(song.originalKey, effectiveSemitones);
   const embedBlocked = song.youtubeEmbedAllowed === false || inlineEmbedBlocked;
   const isSingerMode = instrument === 'voz';
   const showUnavailableLyricsState = !isFetchingDetails && !hasOfficialLyrics;
 
+  const formatLoopTime = (sec: number | null | undefined) => {
+    if (sec == null) return '--:--';
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return `${m}:${String(s).padStart(2, '0')}`;
+  };
+
+  const handleToggleMetronome = () => {
+    if (!isPro) {
+      openUpgradeModal('O Metrônomo integrado em BPM faz parte das ferramentas de ensaio do Plano Pro.');
+      return;
+    }
+    setMetronomeOn((v) => !v);
+  };
+
+  const handleStartCountIn = () => {
+    if (!isPro) {
+      openUpgradeModal('A contagem regressiva 1-2-3-4 para iniciar o ensaio faz parte do Plano Pro.');
+      return;
+    }
+    if (countInTimerRef.current) window.clearInterval(countInTimerRef.current);
+    const msPerBeat = Math.max(250, Math.round(60000 / Math.max(40, song.bpm || 80)));
+    let step = 1;
+    setCountInBeat(1);
+    audioEngine.playClick(true);
+    countInTimerRef.current = window.setInterval(() => {
+      step += 1;
+      if (step <= 4) {
+        setCountInBeat(step);
+        audioEngine.playClick(false);
+      } else {
+        if (countInTimerRef.current) window.clearInterval(countInTimerRef.current);
+        countInTimerRef.current = null;
+        setCountInBeat(null);
+        playSong(song.id, { instrument, transpose: effectiveSemitones });
+      }
+    }, msPerBeat);
+  };
+
+  const handleExportPdf = () => {
+    if (!isPro) {
+      openUpgradeModal('A exportação de cifras e partituras para palco em PDF faz parte do Plano Pro.');
+      return;
+    }
+    window.print();
+  };
+
   return (
     <div className="space-y-6">
+      {/* Clean Print-Only Header */}
+      <div className="print-only border-b border-zinc-300 pb-3 mb-4">
+        <div className="text-xs uppercase tracking-widest text-zinc-500">Synora · Modo Palco</div>
+        <h1 className="text-2xl font-bold text-black mt-1">{song.title}</h1>
+        <p className="text-sm text-zinc-700 mt-0.5">
+          {song.artistName} · Tom: {displayedKey} · {song.bpm} BPM · Instrumento: {t.instruments[instrument]}
+        </p>
+      </div>
+
       {/* Top Back & Song Header */}
-      <div className="flex flex-col gap-4 rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 sm:p-6">
+      <div className="no-print flex flex-col gap-4 rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
@@ -254,6 +357,32 @@ export const SongPage: React.FC<{
           </button>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExportPdf}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border border-zinc-200 dark:border-[#2A2438] text-zinc-700 dark:text-zinc-200 hover:border-violet-500 cursor-pointer"
+              title="Exportar cifra/repertório em PDF para palco"
+            >
+              {!isPro && <Crown className="w-3.5 h-3.5 text-amber-500" />}
+              <Printer className="w-3.5 h-3.5 text-violet-500" />
+              <span>Exportar PDF</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => toggleOfflineStageSong(song.id)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                isSavedOffline
+                  ? 'bg-emerald-600/15 border-emerald-500/40 text-emerald-600 dark:text-emerald-400'
+                  : 'border-zinc-200 dark:border-[#2A2438] text-zinc-700 dark:text-zinc-200 hover:border-violet-500'
+              }`}
+              title="Salvar cifra e partitura offline no navegador"
+            >
+              {!isPro && <Crown className="w-3.5 h-3.5 text-amber-500" />}
+              {isSavedOffline ? <CloudOff className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5 text-violet-500" />}
+              <span>{isSavedOffline ? 'Salvo Offline' : 'Offline Palco'}</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setReadingMode((v) => !v)}
@@ -415,7 +544,8 @@ export const SongPage: React.FC<{
 
       {/* Musical Controls Toolbar */}
       {!readingMode && hasOfficialLyrics && (
-        <div className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="no-print space-y-3">
+          <div className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
             {/* Transpose Control */}
             <div className="flex items-center gap-1.5 rounded-xl border border-zinc-200 dark:border-[#2A2438] px-2.5 py-1.5">
@@ -540,6 +670,91 @@ export const SongPage: React.FC<{
             </button>
           </div>
         </div>
+
+          {/* Ferramentas de Ensaio (Pro) */}
+          <div className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-zinc-600 dark:text-zinc-300">
+              <Crown className="w-3.5 h-3.5 text-amber-500" />
+              <span>Ferramentas de Ensaio</span>
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-500 text-[10px] font-bold">
+                Pro
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleToggleMetronome}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                  metronomeOn
+                    ? 'bg-violet-600 border-violet-600 text-white'
+                    : 'border-zinc-200 dark:border-[#2A2438] text-zinc-700 dark:text-zinc-200 hover:border-violet-500'
+                }`}
+              >
+                <Timer className="w-3.5 h-3.5" />
+                <span>
+                  {metronomeOn
+                    ? `Metrônomo ${song.bpm} BPM (${metronomeBeat}/4)`
+                    : `Metrônomo (${song.bpm} BPM)`}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleStartCountIn}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                  countInBeat !== null
+                    ? 'bg-emerald-600 border-emerald-600 text-white'
+                    : 'border-zinc-200 dark:border-[#2A2438] text-zinc-700 dark:text-zinc-200 hover:border-violet-500'
+                }`}
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>
+                  {countInBeat !== null ? `Contando: ${countInBeat}...` : 'Contagem 1-2-3-4'}
+                </span>
+              </button>
+
+              <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-zinc-200 dark:border-[#2A2438] px-2.5 py-1 bg-zinc-50 dark:bg-[#100D18] text-xs">
+                <Repeat className="w-3.5 h-3.5 text-violet-500 mr-1" />
+                <span className="text-zinc-500 dark:text-zinc-400 mr-1">Loop A-B:</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const currentSec = isActiveLoopSong ? player.currentTimeSec : 0;
+                    setLoopRange(currentSec, player.loopEndSec ?? null);
+                    showToast(`Ponto A marcado em ${formatLoopTime(currentSec)}`);
+                  }}
+                  className="px-2 py-0.5 rounded-lg bg-white dark:bg-[#1B1728] border border-zinc-200 dark:border-[#2E2740] font-mono-chord font-semibold hover:border-violet-500 cursor-pointer"
+                >
+                  A: {isActiveLoopSong ? formatLoopTime(player.loopStartSec) : '--:--'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const start = isActiveLoopSong ? (player.loopStartSec ?? 0) : 0;
+                    const end = isActiveLoopSong
+                      ? Math.max(start + 4, player.currentTimeSec)
+                      : start + 16;
+                    setLoopRange(start, end);
+                    showToast(`Loop A-B ativo: ${formatLoopTime(start)} → ${formatLoopTime(end)}`);
+                  }}
+                  className="px-2 py-0.5 rounded-lg bg-white dark:bg-[#1B1728] border border-zinc-200 dark:border-[#2E2740] font-mono-chord font-semibold hover:border-violet-500 cursor-pointer"
+                >
+                  B: {isActiveLoopSong ? formatLoopTime(player.loopEndSec) : '--:--'}
+                </button>
+                {(player.loopStartSec != null || player.loopEndSec != null) && (
+                  <button
+                    type="button"
+                    onClick={() => setLoopRange(null, null)}
+                    className="px-1.5 py-0.5 text-[11px] text-rose-500 hover:underline cursor-pointer"
+                  >
+                    Limpar
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Main Song Workspace Grid */}
@@ -630,13 +845,21 @@ export const SongPage: React.FC<{
               playLabel={t.song.playMelody}
               stopLabel={t.song.stopMelody}
               notesSubtitle={t.song.melodyNotesTitle}
+              playbackRate={staffRate}
+              onPlaybackRateChange={setStaffRate}
+              isPro={isPro}
+              onRequestPro={() =>
+                openUpgradeModal(
+                  'A velocidade ajustável da partitura (0.5x, 0.75x e 1.25x) faz parte do Plano Pro.'
+                )
+              }
             />
           )}
 
           {/* Complete Structured Lyrics (& Chords) OR Waiting State when official lyrics were not found */}
           <section
             ref={lyricsRef}
-            className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 sm:p-8"
+            className="print-sheet rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 sm:p-8"
           >
             {isFetchingDetails && !hasOfficialLyrics ? (
               <div className="py-10 flex flex-col items-center justify-center text-center gap-3 text-sm text-zinc-500 dark:text-zinc-400">
@@ -644,7 +867,7 @@ export const SongPage: React.FC<{
                 <span>Buscando a letra oficial desta música...</span>
               </div>
             ) : showUnavailableLyricsState ? (
-              <div className="py-10 px-4 text-center space-y-3 max-w-md mx-auto">
+              <div className="py-10 px-4 text-center space-y-4 max-w-md mx-auto">
                 <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-500 flex items-center justify-center mx-auto">
                   <Music className="w-6 h-6" />
                 </div>
@@ -654,6 +877,18 @@ export const SongPage: React.FC<{
                 <p className="text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed">
                   Ainda não encontramos a letra oficial e as notas desta música no momento. Aguarde, em breve ela estará disponível aqui na Synora.
                 </p>
+                <button
+                  type="button"
+                  onClick={() => requestMissingSong(song.title, song.artistName)}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs sm:text-sm font-semibold cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>
+                    {isPro
+                      ? 'Solicitar música (Fila Prioritária Pro)'
+                      : 'Solicitar inclusão desta música'}
+                  </span>
+                </button>
               </div>
             ) : (
               <div
@@ -697,7 +932,7 @@ export const SongPage: React.FC<{
 
         {/* Right Sticky Panel: Public YouTube Embed (Always accessible to Visitors!) */}
         {!readingMode && (
-          <aside className="xl:col-span-4 min-w-0 space-y-4 xl:sticky xl:top-22">
+          <aside className="no-print xl:col-span-4 min-w-0 space-y-4 xl:sticky xl:top-22">
             <section className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-4 sm:p-5 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">

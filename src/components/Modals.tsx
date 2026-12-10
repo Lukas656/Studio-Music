@@ -1,8 +1,23 @@
 import React, { useState } from 'react';
-import { AlertCircle, Check, CheckCircle2, Flag, ListPlus, LogIn, Music, Plus, Users, X } from 'lucide-react';
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Crown,
+  Flag,
+  ListPlus,
+  Lock,
+  LogIn,
+  Music,
+  Plus,
+  Send,
+  Users,
+  X,
+} from 'lucide-react';
 import { useStudio } from '../context/StudioContext';
 import { InstrumentType, ModerationReport } from '../types/studio';
 import { SafeArtwork } from './Artwork';
+import { PLAN_COMPARISON_ROWS } from '../utils/plans';
 
 const ALL_INSTRUMENTS: InstrumentType[] = [
   'voz',
@@ -53,6 +68,11 @@ export const StudioModals: React.FC = () => {
     dismissPendingLinkInvite,
     acceptIncomingInvite,
     declineIncomingInvite,
+    isPro,
+    upgradeModalOpen,
+    upgradeModalReason,
+    closeUpgradeModal,
+    requestMissingSong,
   } = useStudio();
 
   // Auth custom form
@@ -81,7 +101,7 @@ export const StudioModals: React.FC = () => {
     <>
       {/* Global Toast */}
       {toastMessage && (
-        <div className="fixed top-5 right-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl border border-violet-500/40 bg-zinc-900 dark:bg-[#1E192E] text-white shadow-xl text-sm font-medium">
+        <div className="no-print fixed top-5 right-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl border border-violet-500/40 bg-zinc-900 dark:bg-[#1E192E] text-white shadow-xl text-sm font-medium">
           <CheckCircle2 className="w-4 h-4 text-violet-400 shrink-0" />
           <span>{toastMessage}</span>
         </div>
@@ -521,6 +541,7 @@ export const StudioModals: React.FC = () => {
                 >
                   <option value="copyright">{t.modals.reportReasons.copyright}</option>
                   <option value="chords_error">{t.modals.reportReasons.chords_error}</option>
+                  <option value="missing_song">{t.modals.reportReasons.missing_song}</option>
                   <option value="inappropriate">{t.modals.reportReasons.inappropriate}</option>
                   <option value="other">{t.modals.reportReasons.other}</option>
                 </select>
@@ -697,7 +718,18 @@ export const StudioModals: React.FC = () => {
               Ainda não encontramos esta música com áudio e letra oficial no momento, mas em breve ela estará disponível na Synora.
             </p>
 
-            <div className="flex justify-end pt-1">
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  requestMissingSong(unavailableSong.title, unavailableSong.artistName);
+                  setUnavailableSong(null);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-violet-500/40 text-violet-600 dark:text-violet-300 hover:bg-violet-500/10 text-sm font-semibold cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{isPro ? 'Solicitar com prioridade Pro' : 'Solicitar esta música'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setUnavailableSong(null)}
@@ -705,6 +737,196 @@ export const StudioModals: React.FC = () => {
               >
                 Entendi
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Plano Free vs Plano Pro Modal */}
+      {upgradeModalOpen && (
+        <div className="no-print fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#151220] shadow-2xl overflow-hidden">
+            <div className="px-6 py-5 border-b border-zinc-200 dark:border-[#2A2438] flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0">
+                  <Crown className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-display font-bold text-lg text-zinc-900 dark:text-white">
+                      Planos Synora: Free vs Pro
+                    </h3>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-bold uppercase tracking-wider ${
+                        isPro
+                          ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                          : 'bg-zinc-100 dark:bg-white/10 text-zinc-700 dark:text-zinc-200'
+                      }`}
+                    >
+                      {isPro ? 'Plano Pro Ativo' : 'Plano Free Atual'}
+                    </span>
+                  </div>
+                  <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-1">
+                    {isPro
+                      ? 'Sua conta está liberada com todos os recursos profissionais de palco, estúdio e notação.'
+                      : 'Curta áudio em segundo plano e busca ilimitada no Free, ou desbloqueie palco offline, PDF e ensaio avançado no Pro.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closeUpgradeModal}
+                className="p-1.5 rounded-lg text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/5 cursor-pointer shrink-0"
+                aria-label={t.modals.close}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 sm:p-6 overflow-y-auto space-y-4">
+              {upgradeModalReason && (
+                <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs sm:text-sm text-amber-800 dark:text-amber-200">
+                  {upgradeModalReason}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+                {/* Card Plano Free */}
+                <div
+                  className={`flex flex-col rounded-2xl border p-5 transition-colors ${
+                    !isPro
+                      ? 'border-violet-500/50 bg-violet-500/[0.04] dark:bg-violet-500/[0.06]'
+                      : 'border-zinc-200 dark:border-[#2A2438] bg-zinc-50/70 dark:bg-[#110E1A]'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2 pb-4 border-b border-zinc-200/80 dark:border-white/10">
+                    <div>
+                      <h4 className="font-display font-bold text-base text-zinc-900 dark:text-white">
+                        Plano Free
+                      </h4>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                        Essencial para estudar, ouvir e tocar
+                      </p>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-bold uppercase tracking-wider shrink-0 ${
+                        !isPro
+                          ? 'bg-violet-600 text-white'
+                          : 'bg-zinc-200/80 dark:bg-white/10 text-zinc-700 dark:text-zinc-300'
+                      }`}
+                    >
+                      {!isPro ? 'Atual' : 'Gratuito'}
+                    </span>
+                  </div>
+
+                  <ul className="mt-4 space-y-2.5 flex-1">
+                    {PLAN_COMPARISON_ROWS.map((row) => {
+                      const isProOnly = row.freeValue === 'Plano Pro';
+                      return (
+                        <li
+                          key={`free-${row.feature}`}
+                          className={`flex items-start gap-2.5 text-xs leading-relaxed ${
+                            isProOnly
+                              ? 'text-zinc-400 dark:text-zinc-500'
+                              : 'text-zinc-700 dark:text-zinc-200'
+                          }`}
+                        >
+                          {isProOnly ? (
+                            <Lock className="w-3.5 h-3.5 text-zinc-400 shrink-0 mt-0.5" />
+                          ) : (
+                            <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0 mt-0.5" />
+                          )}
+                          <div className="min-w-0">
+                            <span className="font-medium">{row.feature}:</span>{' '}
+                            <span className={isProOnly ? 'italic' : 'font-semibold text-zinc-900 dark:text-white'}>
+                              {row.freeValue}
+                            </span>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+
+                {/* Card Plano Pro */}
+                <div
+                  className={`flex flex-col rounded-2xl border p-5 transition-colors ${
+                    isPro
+                      ? 'border-amber-500/60 bg-gradient-to-b from-amber-500/[0.08] to-violet-500/[0.06]'
+                      : 'border-amber-500/45 bg-gradient-to-b from-amber-500/[0.05] to-violet-500/[0.05]'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2 pb-4 border-b border-amber-500/25">
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        <Crown className="w-4 h-4 text-amber-500 shrink-0" />
+                        <h4 className="font-display font-bold text-base text-zinc-900 dark:text-white">
+                          Plano Pro
+                        </h4>
+                      </div>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                        Palco offline, PDF, ensaio e estúdio ilimitado
+                      </p>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-bold uppercase tracking-wider shrink-0 ${
+                        isPro
+                          ? 'bg-amber-500 text-zinc-950'
+                          : 'bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/30'
+                      }`}
+                    >
+                      {isPro ? 'Ativo' : 'Recomendado'}
+                    </span>
+                  </div>
+
+                  <ul className="mt-4 space-y-2.5 flex-1">
+                    {PLAN_COMPARISON_ROWS.map((row) => (
+                      <li
+                        key={`pro-${row.feature}`}
+                        className="flex items-start gap-2.5 text-xs leading-relaxed text-zinc-800 dark:text-zinc-100"
+                      >
+                        <Check className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+                        <div className="min-w-0">
+                          <span className="font-medium">{row.feature}:</span>{' '}
+                          <span className="font-semibold text-violet-700 dark:text-violet-300">
+                            {row.proValue}
+                          </span>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </div>
+
+            <div className="px-6 py-4 border-t border-zinc-200 dark:border-[#2A2438] bg-zinc-50/70 dark:bg-white/[0.02] flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                {user?.provider === 'google' && isPro
+                  ? `Conta Google verificada (${user.email}) com acesso Pro ativo.`
+                  : 'Entre com uma conta Google autorizada para ativar automaticamente o Plano Pro.'}
+              </p>
+              <div className="flex items-center gap-2 ml-auto">
+                {(!user || user.provider !== 'google') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeUpgradeModal();
+                      void signInWithGoogle();
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs sm:text-sm font-semibold cursor-pointer"
+                  >
+                    <LogIn className="w-4 h-4" />
+                    <span>Entrar com Google</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={closeUpgradeModal}
+                  className="px-4 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] text-xs sm:text-sm font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/5 cursor-pointer"
+                >
+                  {isPro ? 'Continuar na Synora' : t.modals.close}
+                </button>
+              </div>
             </div>
           </div>
         </div>
