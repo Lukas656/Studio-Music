@@ -35,6 +35,7 @@ import {
   Playlist,
   Song,
   Studio,
+  StudioChatNotification,
   StudioMember,
   StudioRole,
   UserProfile,
@@ -400,6 +401,11 @@ interface StudioContextValue {
   player: PlayerState;
   toastMessage: string | null;
   showToast: (msg: string) => void;
+  chatToast: StudioChatNotification | null;
+  dismissChatToast: () => void;
+  chatNotifications: StudioChatNotification[];
+  markChatNotificationsRead: (studioId?: string) => void;
+  clearChatNotifications: () => void;
   authModalOpen: boolean;
   setAuthModalOpen: (open: boolean) => void;
   authError: string | null;
@@ -553,6 +559,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
   const [unavailableSong, setUnavailableSong] = useState<{ title: string; artistName: string } | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [chatToast, setChatToast] = useState<StudioChatNotification | null>(null);
+  const [chatNotifications, setChatNotifications] = useState<StudioChatNotification[]>([]);
   const [authModalOpen, setAuthModalOpenState] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const setAuthModalOpen = useCallback((open: boolean) => {
@@ -607,12 +615,40 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   });
   const advanceNextTrackRef = useRef<() => void>(() => {});
   const toastTimerRef = useRef<number | null>(null);
+  const chatToastTimerRef = useRef<number | null>(null);
+  const seenChatMsgIdsRef = useRef<Set<string>>(new Set());
+  const primedStudioIdsRef = useRef<Set<string>>(new Set());
   const resolvedInviteIdsRef = useRef<Set<string>>(new Set());
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 3400);
+  }, []);
+
+  const triggerChatNotification = useCallback((notif: StudioChatNotification) => {
+    setChatNotifications((prev) => {
+      if (prev.some((n) => n.id === notif.id)) return prev;
+      return [notif, ...prev].slice(0, 20);
+    });
+    setChatToast(notif);
+    if (chatToastTimerRef.current) window.clearTimeout(chatToastTimerRef.current);
+    chatToastTimerRef.current = window.setTimeout(() => setChatToast(null), 1000);
+  }, []);
+
+  const dismissChatToast = useCallback(() => {
+    if (chatToastTimerRef.current) window.clearTimeout(chatToastTimerRef.current);
+    setChatToast(null);
+  }, []);
+
+  const markChatNotificationsRead = useCallback((studioId?: string) => {
+    setChatNotifications((prev) =>
+      prev.map((n) => (!studioId || n.studioId === studioId ? { ...n, read: true } : n))
+    );
+  }, []);
+
+  const clearChatNotifications = useCallback(() => {
+    setChatNotifications([]);
   }, []);
 
   const addRecentSearch = useCallback((term: string) => {
@@ -1294,6 +1330,104 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       unsubStudioSongs();
     };
   }, [authReady, activeStudio?.id, user]);
+
+  // Real-time sync of all user Studios & incoming group chat messages across participants
+  useEffect(() => {
+    if (!authReady || !auth.currentUser) {
+      primedStudioIdsRef.current.clear();
+      setChatNotifications([]);
+      setChatToast(null);
+      return;
+    }
+    const uid = auth.currentUser.uid;
+
+    const applyCloudStudiosSnapshot = (docs: Array<{ id: string; data: () => unknown }>) => {
+      if (docs.length === 0) return;
+      const incomingList: Studio[] = docs.map((d) => {
+        const raw = d.data() as Studio;
+        return {
+          ...raw,
+          id: raw.id || d.id,
+          invites: stripResolvedStudioInvites(raw, resolvedInviteIdsRef.current),
+        };
+      });
+
+      const newlyArrivedChat: StudioChatNotification[] = [];
+      for (const st of incomingList) {
+        const msgs = st.chat || [];
+        if (!primedStudioIdsRef.current.has(st.id)) {
+          primedStudioIdsRef.current.add(st.id);
+          for (const m of msgs) seenChatMsgIdsRef.current.add(m.id);
+        } else {
+          for (const m of msgs) {
+            if (!seenChatMsgIdsRef.current.has(m.id)) {
+              seenChatMsgIdsRef.current.add(m.id);
+              newlyArrivedChat.push({
+                id: m.id,
+                studioId: st.id,
+                studioName: st.name,
+                senderName: m.senderName,
+                text: m.text,
+                timestamp: m.timestamp,
+                read: false,
+              });
+            }
+          }
+        }
+      }
+
+      setLocal((prev) => {
+        const byId = new Map<string, Studio>(prev.studios.map((s) => [s.id, s]));
+        let changed = false;
+        for (const st of incomingList) {
+          const existing = byId.get(st.id);
+          if (!existing || existing.updatedAt !== st.updatedAt || (existing.chat?.length || 0) !== (st.chat?.length || 0)) {
+            byId.set(st.id, st);
+            changed = true;
+          }
+        }
+        if (!changed) return prev;
+        const merged = Array.from(byId.values());
+        return {
+          ...prev,
+          studios: merged,
+          activeStudioId:
+            prev.activeStudioId && merged.some((s) => s.id === prev.activeStudioId)
+              ? prev.activeStudioId
+              : merged[0]?.id || prev.activeStudioId,
+        };
+      });
+
+      if (newlyArrivedChat.length > 0) {
+        for (const n of newlyArrivedChat) {
+          triggerChatNotification(n);
+        }
+      }
+    };
+
+    const qMember = query(
+      collection(db, 'studios'),
+      where('memberUids', 'array-contains', uid),
+      limit(20)
+    );
+    const qOwner = query(collection(db, 'studios'), where('ownerId', '==', uid), limit(20));
+
+    const unsubMember = onSnapshot(
+      qMember,
+      (snap) => applyCloudStudiosSnapshot(snap.docs),
+      () => {}
+    );
+    const unsubOwner = onSnapshot(
+      qOwner,
+      (snap) => applyCloudStudiosSnapshot(snap.docs),
+      () => {}
+    );
+
+    return () => {
+      unsubMember();
+      unsubOwner();
+    };
+  }, [authReady, user?.id, triggerChatNotification]);
 
   const visibleSongs = useMemo(() => {
     return allSongs.filter((song) => {
@@ -2500,23 +2634,40 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('Visualizadores têm acesso apenas de leitura no chat.');
         return;
       }
+      const cleanText = text.trim();
       const now = new Date();
       const timestamp = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const msgId = `chat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const senderName = user.name.split(' ')[0];
+
+      seenChatMsgIdsRef.current.add(msgId);
+      primedStudioIdsRef.current.add(activeStudio.id);
+
       updateActiveStudio((st) => ({
         ...st,
         chat: [
           ...st.chat,
           {
-            id: `chat-${Date.now()}`,
-            senderName: user.name.split(' ')[0],
+            id: msgId,
+            senderName,
             senderInstrument: user.mainInstrument,
-            text: text.trim(),
+            text: cleanText,
             timestamp,
           },
         ],
       }));
+
+      triggerChatNotification({
+        id: msgId,
+        studioId: activeStudio.id,
+        studioName: activeStudio.name,
+        senderName,
+        text: cleanText,
+        timestamp,
+        read: false,
+      });
     },
-    [user, activeStudio, activeStudioRole, updateActiveStudio, showToast]
+    [user, activeStudio, activeStudioRole, updateActiveStudio, showToast, triggerChatNotification]
   );
 
   const deleteChatMessage = useCallback(
@@ -3749,6 +3900,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     player,
     toastMessage,
     showToast,
+    chatToast,
+    dismissChatToast,
+    chatNotifications,
+    markChatNotificationsRead,
+    clearChatNotifications,
     authModalOpen,
     setAuthModalOpen,
     authError,

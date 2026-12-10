@@ -105,3 +105,28 @@ html[data-high-contrast="true"]:not(.dark) body {
     padding: 0 !important;
   }
 }
+
+@keyframes synora-eq {
+  0%, 100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.synora-eq-bar {
+  transform-origin: bottom;
+  animation: synora-eq 0.85s ease-in-out infinite;
+}
+
+.synora-eq-bar-2 {
+  animation-delay: 0.22s;
+  animation-duration: 0.68s;
+}
+
+.synora-eq-bar-3 {
+  animation-delay: 0.44s;
+  animation-duration: 1.02s;
+}
+

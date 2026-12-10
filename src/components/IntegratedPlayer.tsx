@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  GripHorizontal,
   ListMusic,
   Pause,
   Play,
   Repeat,
   Repeat1,
+  RotateCcw,
   Shuffle,
   SkipBack,
   SkipForward,
@@ -17,6 +19,9 @@ import {
 import { useStudio } from '../context/StudioContext';
 import { SafeArtwork } from './Artwork';
 import { transposeChord } from '../utils/chords';
+import { PlayingBars } from './PlayingIndicator';
+
+const MINI_VIDEO_POS_KEY = 'synora_mini_video_pos_v1';
 
 export function formatDuration(sec: number): string {
   const safe = Math.max(0, Math.floor(sec));
@@ -28,6 +33,8 @@ export function formatDuration(sec: number): string {
 export const IntegratedPlayer: React.FC = () => {
   const {
     player,
+    isPro,
+    openUpgradeModal,
     getSongById,
     togglePlayPause,
     seekTo,
@@ -45,6 +52,119 @@ export const IntegratedPlayer: React.FC = () => {
 
   const [queueOpen, setQueueOpen] = useState(false);
   const [showMiniVideo, setShowMiniVideo] = useState(false);
+  const [isDraggingVideo, setIsDraggingVideo] = useState(false);
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const dragStateRef = useRef<{
+    active: boolean;
+    startClientX: number;
+    startClientY: number;
+    startPosX: number;
+    startPosY: number;
+    triggeredUpgrade?: boolean;
+  } | null>(null);
+
+  const [miniVideoPos, setMiniVideoPos] = useState<{ x: number; y: number } | null>(() => {
+    try {
+      const raw = window.localStorage.getItem(MINI_VIDEO_POS_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { x?: unknown; y?: unknown };
+      if (typeof parsed?.x === 'number' && typeof parsed?.y === 'number') {
+        return { x: parsed.x, y: parsed.y };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  });
+
+  const clampMiniVideoPos = useCallback((x: number, y: number) => {
+    const w = frameRef.current?.offsetWidth || 260;
+    const h = frameRef.current?.offsetHeight || 180;
+    const maxX = Math.max(8, window.innerWidth - w - 8);
+    const maxY = Math.max(8, window.innerHeight - h - 8);
+    return {
+      x: Math.min(Math.max(8, x), maxX),
+      y: Math.min(Math.max(8, y), maxY),
+    };
+  }, []);
+
+  useEffect(() => {
+    const handlePointerMove = (e: PointerEvent) => {
+      const drag = dragStateRef.current;
+      if (!drag || !drag.active) return;
+      const dx = e.clientX - drag.startClientX;
+      const dy = e.clientY - drag.startClientY;
+
+      if (!isPro) {
+        if (!drag.triggeredUpgrade && Math.hypot(dx, dy) > 10) {
+          drag.triggeredUpgrade = true;
+          drag.active = false;
+          openUpgradeModal(
+            'Mover o frame do vídeo livremente pela tela é um recurso exclusivo do Plano Pro.'
+          );
+        }
+        return;
+      }
+
+      setMiniVideoPos(clampMiniVideoPos(drag.startPosX + dx, drag.startPosY + dy));
+    };
+
+    const handlePointerUp = () => {
+      if (!dragStateRef.current?.active && !isDraggingVideo) return;
+      dragStateRef.current = null;
+      setIsDraggingVideo(false);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  }, [isPro, isDraggingVideo, clampMiniVideoPos, openUpgradeModal]);
+
+  useEffect(() => {
+    if (!isPro) return;
+    try {
+      if (miniVideoPos) {
+        window.localStorage.setItem(MINI_VIDEO_POS_KEY, JSON.stringify(miniVideoPos));
+      } else {
+        window.localStorage.removeItem(MINI_VIDEO_POS_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [isPro, miniVideoPos]);
+
+  useEffect(() => {
+    if (!isPro || !showMiniVideo) return;
+    const syncBounds = () => {
+      setMiniVideoPos((prev) => (prev ? clampMiniVideoPos(prev.x, prev.y) : prev));
+    };
+    syncBounds();
+    window.addEventListener('resize', syncBounds);
+    return () => window.removeEventListener('resize', syncBounds);
+  }, [isPro, showMiniVideo, clampMiniVideoPos]);
+
+  const handleVideoHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const frame = frameRef.current;
+    if (!frame) return;
+    const rect = frame.getBoundingClientRect();
+    dragStateRef.current = {
+      active: true,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startPosX: isPro && miniVideoPos ? miniVideoPos.x : rect.left,
+      startPosY: isPro && miniVideoPos ? miniVideoPos.y : rect.top,
+      triggeredUpgrade: false,
+    };
+    if (isPro) {
+      setIsDraggingVideo(true);
+    }
+  };
 
   const currentSong = player.currentSongId ? getSongById(player.currentSongId) : undefined;
   if (!currentSong) {
@@ -56,31 +176,75 @@ export const IntegratedPlayer: React.FC = () => {
     player.durationSec > 0
       ? Math.min(100, Math.round((player.currentTimeSec / player.durationSec) * 100))
       : 0;
+  const hasCustomVideoPos = isPro && miniVideoPos !== null;
 
   return (
     <>
       {/* Persistent Full-Song YouTube Audio/Video Host (invisible unless Mini-Video is toggled on) */}
       <div
-        className={`no-print fixed bottom-24 right-4 sm:right-6 z-40 w-[260px] rounded-2xl border border-zinc-200 dark:border-[#2C253D] bg-black overflow-hidden shadow-2xl transition-opacity duration-200 ${
+        ref={frameRef}
+        style={
+          hasCustomVideoPos && miniVideoPos
+            ? { left: miniVideoPos.x, top: miniVideoPos.y }
+            : undefined
+        }
+        className={`no-print fixed z-40 w-[260px] rounded-2xl border border-zinc-200 dark:border-[#2C253D] bg-black overflow-hidden shadow-2xl transition-opacity duration-200 ${
+          hasCustomVideoPos ? '' : 'bottom-24 right-4 sm:right-6'
+        } ${
           showMiniVideo && currentSong
             ? 'opacity-100 pointer-events-auto'
             : 'opacity-0 pointer-events-none -z-10'
         }`}
       >
-        <div className="flex items-center justify-between px-3 py-1.5 bg-zinc-900 text-white text-[11px]">
-          <span className="truncate font-medium">
-            {currentSong ? `${currentSong.title} — ${currentSong.artistName}` : 'Player'}
-          </span>
-          <button
-            type="button"
-            onClick={() => setShowMiniVideo(false)}
-            className="p-0.5 rounded hover:bg-white/10 cursor-pointer"
-            aria-label={t.modals.close}
+        <div
+          onPointerDown={handleVideoHeaderPointerDown}
+          title={isPro ? 'Arraste para mover o vídeo pela tela' : undefined}
+          className={`flex items-center justify-between gap-2 px-3 py-1.5 bg-zinc-900 text-white text-[11px] select-none touch-none ${
+            isPro
+              ? isDraggingVideo
+                ? 'cursor-grabbing'
+                : 'cursor-grab'
+              : ''
+          }`}
+        >
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            {isPro && (
+              <GripHorizontal className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+            )}
+            <span className="truncate font-medium">
+              {currentSong ? `${currentSong.title} — ${currentSong.artistName}` : 'Player'}
+            </span>
+          </div>
+          <div
+            className="flex items-center gap-0.5 shrink-0"
+            onPointerDown={(e) => e.stopPropagation()}
           >
-            <X className="w-3.5 h-3.5" />
-          </button>
+            {hasCustomVideoPos && (
+              <button
+                type="button"
+                onClick={() => setMiniVideoPos(null)}
+                className="p-0.5 rounded text-zinc-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                title="Restaurar posição padrão"
+                aria-label="Restaurar posição padrão"
+              >
+                <RotateCcw className="w-3 h-3" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowMiniVideo(false)}
+              className="p-0.5 rounded hover:bg-white/10 cursor-pointer"
+              aria-label={t.modals.close}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
-        <div className="aspect-video w-full bg-black">
+        <div
+          className={`aspect-video w-full bg-black ${
+            isDraggingVideo ? 'pointer-events-none' : ''
+          }`}
+        >
           <div id="studio-yt-player-slot" className="w-full h-full" />
         </div>
       </div>
@@ -115,21 +279,25 @@ export const IntegratedPlayer: React.FC = () => {
                 <button
                   key={`${id}-${idx}`}
                   type="button"
-                  onClick={() =>
-                    playSong(id, {
-                      queueIds: player.queueSongIds,
-                      queueLabel: player.queueLabel,
-                      instrument: player.activeInstrument,
-                    })
-                  }
+                  onClick={() => {
+                    if (isCurrent) {
+                      togglePlayPause();
+                    } else {
+                      playSong(id, {
+                        queueIds: player.queueSongIds,
+                        queueLabel: player.queueLabel,
+                        instrument: player.activeInstrument,
+                      });
+                    }
+                  }}
                   className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors cursor-pointer ${
                     isCurrent
                       ? 'bg-violet-500/10 text-violet-700 dark:text-violet-300'
                       : 'hover:bg-zinc-50 dark:hover:bg-white/5'
                   }`}
                 >
-                  <span className="w-5 text-xs font-mono-chord text-zinc-400 text-center">
-                    {isCurrent && player.isPlaying ? '▶' : idx + 1}
+                  <span className="w-5 flex items-center justify-center text-xs font-mono-chord text-zinc-400 shrink-0">
+                    {isCurrent ? <PlayingBars active={player.isPlaying} /> : idx + 1}
                   </span>
                   <SafeArtwork
                     src={s.coverImage}

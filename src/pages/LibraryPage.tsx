@@ -8,8 +8,8 @@ import {
   Disc3,
   GripVertical,
   Heart,
+  Pause,
   Pencil,
-  Play,
   Plus,
   Trash2,
   X,
@@ -18,6 +18,7 @@ import { useStudio } from '../context/StudioContext';
 import { SafeArtwork } from '../components/Artwork';
 import { CoverPicker } from '../components/CoverPicker';
 import { formatDuration } from '../components/IntegratedPlayer';
+import { PlayingBars, TrackPlayButton } from '../components/PlayingIndicator';
 
 export const LibraryPage: React.FC<{
   initialTab?: 'playlists' | 'favorites' | 'history';
@@ -30,8 +31,10 @@ export const LibraryPage: React.FC<{
     visibleSongs,
     getSongById,
     navigate,
+    player,
     playSong,
     playPlaylist,
+    togglePlayPause,
     createPlaylist,
     updatePlaylist,
     deletePlaylist,
@@ -183,10 +186,19 @@ export const LibraryPage: React.FC<{
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               {personalPlaylists.map((pl) => {
                 const isEditing = editingPlaylistId === pl.id;
+                const isPlaylistQueueActive = Boolean(
+                  player.currentSongId &&
+                    player.queueLabel === pl.title &&
+                    pl.songIds.includes(player.currentSongId)
+                );
                 return (
                   <section
                     key={pl.id}
-                    className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 space-y-4"
+                    className={`rounded-2xl border p-5 space-y-4 transition-colors ${
+                      isPlaylistQueueActive
+                        ? 'border-violet-500/60 bg-white dark:bg-[#14111E]'
+                        : 'border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E]'
+                    }`}
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-start gap-3.5 min-w-0 flex-1">
@@ -266,11 +278,29 @@ export const LibraryPage: React.FC<{
                           <>
                             <button
                               type="button"
-                              onClick={() => playPlaylist(pl.id)}
-                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold cursor-pointer"
+                              onClick={() => {
+                                if (isPlaylistQueueActive) togglePlayPause();
+                                else playPlaylist(pl.id);
+                              }}
+                              aria-pressed={isPlaylistQueueActive}
+                              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-white text-xs font-semibold transition-all cursor-pointer ${
+                                isPlaylistQueueActive && player.isPlaying
+                                  ? 'bg-violet-500 ring-2 ring-violet-300 dark:ring-violet-400/70'
+                                  : 'bg-violet-600 hover:bg-violet-500'
+                              }`}
                             >
-                              <Disc3 className="w-3.5 h-3.5" />
-                              <span className="hidden sm:inline">{t.library.playQueue}</span>
+                              {isPlaylistQueueActive && player.isPlaying ? (
+                                <>
+                                  <Pause className="w-3.5 h-3.5" />
+                                  <PlayingBars tone="white" />
+                                  <span className="hidden sm:inline">{t.player.pause}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Disc3 className="w-3.5 h-3.5" />
+                                  <span className="hidden sm:inline">{t.library.playQueue}</span>
+                                </>
+                              )}
                             </button>
                             <button
                               type="button"
@@ -303,6 +333,7 @@ export const LibraryPage: React.FC<{
                       {pl.songIds.map((songId, idx) => {
                         const s = getSongById(songId);
                         if (!s) return null;
+                        const isCurrentSong = player.currentSongId === s.id;
                         return (
                           <div
                             key={`${pl.id}-${songId}-${idx}`}
@@ -320,20 +351,30 @@ export const LibraryPage: React.FC<{
                               setDragTrack(null);
                             }}
                             onDragEnd={() => setDragTrack(null)}
-                            className="py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs"
+                            className={`py-2.5 px-1.5 rounded-lg flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs transition-colors ${
+                              isCurrentSong ? 'bg-violet-500/10' : ''
+                            }`}
                           >
                             <div className="flex items-center gap-2 flex-1 min-w-[160px]">
                               <GripVertical
                                 className="w-3.5 h-3.5 text-zinc-400 shrink-0 cursor-grab"
                                 aria-hidden="true"
                               />
-                              <span className="w-4 font-mono-chord text-zinc-400 shrink-0">
-                                {idx + 1}
+                              <span className="w-4 flex items-center justify-center font-mono-chord text-zinc-400 shrink-0">
+                                {isCurrentSong ? (
+                                  <PlayingBars active={player.isPlaying} />
+                                ) : (
+                                  idx + 1
+                                )}
                               </span>
                               <button
                                 type="button"
                                 onClick={() => navigate({ page: 'song', songId: s.id })}
-                                className="flex-1 min-w-0 font-semibold text-zinc-800 dark:text-zinc-200 hover:text-violet-500 text-left break-words line-clamp-2 leading-snug cursor-pointer"
+                                className={`flex-1 min-w-0 font-semibold text-left break-words line-clamp-2 leading-snug cursor-pointer ${
+                                  isCurrentSong
+                                    ? 'text-violet-600 dark:text-violet-300'
+                                    : 'text-zinc-800 dark:text-zinc-200 hover:text-violet-500'
+                                }`}
                               >
                                 {s.title}
                               </button>
@@ -343,6 +384,9 @@ export const LibraryPage: React.FC<{
                             </div>
 
                             <div className="flex items-center gap-1 shrink-0 ml-auto">
+                              <span className="text-[11px] font-mono-chord text-zinc-400 mr-1">
+                                {formatDuration(s.durationSec)}
+                              </span>
                               <button
                                 type="button"
                                 onClick={() => moveSongInPlaylist(pl.id, idx, -1)}
@@ -363,16 +407,18 @@ export const LibraryPage: React.FC<{
                               >
                                 <ArrowDown className="w-3.5 h-3.5" />
                               </button>
-                              <button
-                                type="button"
-                                onClick={() =>
+                              <TrackPlayButton
+                                size="sm"
+                                variant="soft"
+                                isCurrent={isCurrentSong}
+                                isPlaying={player.isPlaying}
+                                onPlay={() =>
                                   playSong(s.id, { queueIds: pl.songIds, queueLabel: pl.title })
                                 }
-                                className="p-1.5 rounded bg-violet-600/15 text-violet-600 dark:text-violet-300 hover:bg-violet-600 hover:text-white cursor-pointer"
-                                title={t.common.play}
-                              >
-                                <Play className="w-3.5 h-3.5" />
-                              </button>
+                                onTogglePause={togglePlayPause}
+                                playTitle={t.common.play}
+                                pauseTitle={t.player.pause}
+                              />
                               <button
                                 type="button"
                                 onClick={() => removeSongFromPlaylist(pl.id, s.id)}
@@ -439,8 +485,14 @@ export const LibraryPage: React.FC<{
             favoriteSongIds.map((songId) => {
               const s = getSongById(songId);
               if (!s) return null;
+              const isCurrentSong = player.currentSongId === s.id;
               return (
-                <div key={s.id} className="p-3.5 sm:p-4 flex items-center justify-between gap-3 min-w-0">
+                <div
+                  key={s.id}
+                  className={`p-3.5 sm:p-4 flex items-center justify-between gap-3 min-w-0 transition-colors ${
+                    isCurrentSong ? 'bg-violet-500/10' : ''
+                  }`}
+                >
                   <div className="flex items-center gap-3 flex-1 min-w-0">
                     <SafeArtwork
                       src={s.coverImage}
@@ -449,13 +501,20 @@ export const LibraryPage: React.FC<{
                       className="w-11 h-11 shrink-0"
                     />
                     <div className="flex-1 min-w-0">
-                      <button
-                        type="button"
-                        onClick={() => navigate({ page: 'song', songId: s.id })}
-                        className="w-full font-display font-semibold text-sm text-zinc-900 dark:text-white hover:text-violet-500 text-left break-words line-clamp-2 leading-snug cursor-pointer"
-                      >
-                        {s.title}
-                      </button>
+                      <div className="flex items-center gap-2 min-w-0">
+                        {isCurrentSong && <PlayingBars active={player.isPlaying} />}
+                        <button
+                          type="button"
+                          onClick={() => navigate({ page: 'song', songId: s.id })}
+                          className={`flex-1 min-w-0 font-display font-semibold text-sm text-left break-words line-clamp-2 leading-snug cursor-pointer ${
+                            isCurrentSong
+                              ? 'text-violet-600 dark:text-violet-300'
+                              : 'text-zinc-900 dark:text-white hover:text-violet-500'
+                          }`}
+                        >
+                          {s.title}
+                        </button>
+                      </div>
                       <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
                         {s.artistName} · <span className="font-mono-chord">{s.originalKey}</span>
                       </p>
@@ -469,18 +528,19 @@ export const LibraryPage: React.FC<{
                     >
                       <Heart className="w-4 h-4 fill-rose-500" />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() =>
+                    <TrackPlayButton
+                      isCurrent={isCurrentSong}
+                      isPlaying={player.isPlaying}
+                      onPlay={() =>
                         playSong(s.id, {
                           queueIds: favoriteSongIds,
                           queueLabel: t.library.tabs.favorites,
                         })
                       }
-                      className="p-2 rounded-lg bg-violet-600 text-white cursor-pointer"
-                    >
-                      <Play className="w-4 h-4" />
-                    </button>
+                      onTogglePause={togglePlayPause}
+                      playTitle={t.common.play}
+                      pauseTitle={t.player.pause}
+                    />
                   </div>
                 </div>
               );
@@ -498,19 +558,33 @@ export const LibraryPage: React.FC<{
             history.map((entry) => {
               const s = getSongById(entry.songId);
               if (!s) return null;
+              const isCurrentSong = player.currentSongId === s.id;
               const pct = Math.min(
                 100,
                 Math.round((entry.progressSec / (entry.durationSec || s.durationSec)) * 100)
               );
               return (
-                <div key={entry.songId} className="p-3.5 sm:p-4 flex items-center justify-between gap-3 sm:gap-4 min-w-0">
+                <div
+                  key={entry.songId}
+                  className={`p-3.5 sm:p-4 flex items-center justify-between gap-3 sm:gap-4 min-w-0 transition-colors ${
+                    isCurrentSong ? 'bg-violet-500/10' : ''
+                  }`}
+                >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <Clock className="w-4 h-4 text-zinc-400 shrink-0" />
+                    {isCurrentSong ? (
+                      <PlayingBars active={player.isPlaying} />
+                    ) : (
+                      <Clock className="w-4 h-4 text-zinc-400 shrink-0" />
+                    )}
                     <div className="min-w-0 flex-1">
                       <button
                         type="button"
                         onClick={() => navigate({ page: 'song', songId: s.id })}
-                        className="w-full font-display font-semibold text-sm text-zinc-900 dark:text-white hover:text-violet-500 text-left break-words line-clamp-2 leading-snug cursor-pointer"
+                        className={`w-full font-display font-semibold text-sm text-left break-words line-clamp-2 leading-snug cursor-pointer ${
+                          isCurrentSong
+                            ? 'text-violet-600 dark:text-violet-300'
+                            : 'text-zinc-900 dark:text-white hover:text-violet-500'
+                        }`}
                       >
                         {s.title}
                       </button>
@@ -523,13 +597,14 @@ export const LibraryPage: React.FC<{
                       </p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => playSong(s.id)}
-                    className="p-2 rounded-lg bg-violet-600 text-white shrink-0 cursor-pointer"
-                  >
-                    <Play className="w-4 h-4" />
-                  </button>
+                  <TrackPlayButton
+                    isCurrent={isCurrentSong}
+                    isPlaying={player.isPlaying}
+                    onPlay={() => playSong(s.id)}
+                    onTogglePause={togglePlayPause}
+                    playTitle={t.common.play}
+                    pauseTitle={t.player.pause}
+                  />
                 </div>
               );
             })

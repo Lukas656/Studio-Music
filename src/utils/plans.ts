@@ -103,6 +103,11 @@ export const PLAN_COMPARISON_ROWS: PlanComparisonRow[] = [
     proValue: 'Ilimitadas',
   },
   {
+    feature: 'Lista de músicas do artista / banda',
+    freeValue: 'Toca tudo em ordem padrão',
+    proValue: 'Reordenar e salvar sequência',
+  },
+  {
     feature: 'Estúdios / Grupos musicais',
     freeValue: '1 Estúdio (até 5 membros)',
     proValue: 'Ilimitados (50 membros)',

@@ -8,6 +8,7 @@ import {
   ListPlus,
   Lock,
   LogIn,
+  MessageCircle,
   Music,
   Plus,
   Send,
@@ -73,6 +74,9 @@ export const StudioModals: React.FC = () => {
     upgradeModalReason,
     closeUpgradeModal,
     requestMissingSong,
+    chatToast,
+    dismissChatToast,
+    markChatNotificationsRead,
   } = useStudio();
 
   // Auth custom form
@@ -105,6 +109,37 @@ export const StudioModals: React.FC = () => {
           <CheckCircle2 className="w-4 h-4 text-violet-400 shrink-0" />
           <span>{toastMessage}</span>
         </div>
+      )}
+
+      {/* 1-Second Lateral Studio Group Chat Toast */}
+      {chatToast && (
+        <button
+          type="button"
+          onClick={() => {
+            selectStudio(chatToast.studioId);
+            markChatNotificationsRead(chatToast.studioId);
+            dismissChatToast();
+            navigate({ page: 'studio', tab: 'chat' });
+          }}
+          className="no-print fixed top-20 right-4 sm:right-5 z-50 w-[min(21rem,calc(100vw-2rem))] text-left flex items-start gap-3 px-4 py-3 rounded-xl border border-violet-500/45 bg-white/95 dark:bg-[#1A1629]/95 backdrop-blur-md shadow-2xl hover:border-violet-500 transition-all cursor-pointer"
+        >
+          <div className="w-8 h-8 rounded-lg bg-violet-600/15 text-violet-600 dark:text-violet-300 flex items-center justify-center shrink-0 mt-0.5">
+            <MessageCircle className="w-4 h-4" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-zinc-900 dark:text-white truncate">
+                {chatToast.senderName} · {chatToast.studioName}
+              </span>
+              <span className="text-[10px] font-mono-chord text-zinc-400 shrink-0">
+                {chatToast.timestamp}
+              </span>
+            </div>
+            <p className="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5 line-clamp-2 break-words">
+              {chatToast.text}
+            </p>
+          </div>
+        </button>
       )}
 
       {/* Auth Modal (Real Google Sign-In / Custom / Visitor) */}

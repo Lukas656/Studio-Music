@@ -8,6 +8,7 @@ import {
   Lock,
   LogIn,
   LogOut,
+  Pause,
   Plus,
   RotateCcw,
   Save,
@@ -17,6 +18,7 @@ import {
 import { useStudio } from '../context/StudioContext';
 import { InstrumentType, VisibilityType } from '../types/studio';
 import { SafeArtwork } from '../components/Artwork';
+import { PlayingBars } from '../components/PlayingIndicator';
 
 const INSTRUMENTS: InstrumentType[] = [
   'voz',
@@ -72,7 +74,9 @@ export const ProfilePage: React.FC = () => {
     switchToVisitor,
     updateProfile,
     navigate,
+    player,
     playPlaylist,
+    togglePlayPause,
     deleteAuthorialSong,
     showToast,
     isPro,
@@ -476,28 +480,61 @@ export const ProfilePage: React.FC = () => {
             </button>
           </div>
           <div className="space-y-2.5">
-            {personalPlaylists.map((pl) => (
-              <div
-                key={pl.id}
-                className="flex items-center justify-between gap-3 p-2.5 rounded-xl border border-zinc-200/80 dark:border-[#262038]"
-              >
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-zinc-900 dark:text-white truncate">
-                    {pl.title}
-                  </div>
-                  <div className="text-xs text-zinc-500">
-                    {pl.songIds.length} {t.common.songsCount}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => playPlaylist(pl.id)}
-                  className="p-2 rounded-lg bg-violet-600 text-white cursor-pointer"
+            {personalPlaylists.map((pl) => {
+              const isPlActive = Boolean(
+                player.currentSongId &&
+                  player.queueLabel === pl.title &&
+                  pl.songIds.includes(player.currentSongId)
+              );
+              return (
+                <div
+                  key={pl.id}
+                  className={`flex items-center justify-between gap-3 p-2.5 rounded-xl border transition-colors ${
+                    isPlActive
+                      ? 'border-violet-500 bg-violet-500/10'
+                      : 'border-zinc-200/80 dark:border-[#262038]'
+                  }`}
                 >
-                  <Disc3 className="w-4 h-4" />
-                </button>
-              </div>
-            ))}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {isPlActive && <PlayingBars active={player.isPlaying} />}
+                      <div
+                        className={`text-sm font-semibold truncate ${
+                          isPlActive
+                            ? 'text-violet-600 dark:text-violet-300'
+                            : 'text-zinc-900 dark:text-white'
+                        }`}
+                      >
+                        {pl.title}
+                      </div>
+                    </div>
+                    <div className="text-xs text-zinc-500">
+                      {pl.songIds.length} {t.common.songsCount}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isPlActive) togglePlayPause();
+                      else playPlaylist(pl.id);
+                    }}
+                    aria-pressed={isPlActive}
+                    className={`p-2 rounded-lg text-white transition-all cursor-pointer ${
+                      isPlActive && player.isPlaying
+                        ? 'bg-violet-500 ring-2 ring-violet-300 dark:ring-violet-400/70'
+                        : 'bg-violet-600 hover:bg-violet-500'
+                    }`}
+                    title={isPlActive && player.isPlaying ? t.player.pause : t.library.playQueue}
+                  >
+                    {isPlActive && player.isPlaying ? (
+                      <Pause className="w-4 h-4" />
+                    ) : (
+                      <Disc3 className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              );
+            })}
           </div>
         </section>
       </div>

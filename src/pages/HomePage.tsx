@@ -5,13 +5,14 @@ import {
   ChevronRight,
   Disc3,
   Heart,
-  Play,
+  Pause,
   Users,
 } from 'lucide-react';
 import { useStudio } from '../context/StudioContext';
 import { STUDIO_ASSETS } from '../utils/assets';
 import { SafeArtwork } from '../components/Artwork';
 import { formatDuration } from '../components/IntegratedPlayer';
+import { PlayingBars, TrackPlayButton } from '../components/PlayingIndicator';
 
 export const HomePage: React.FC = () => {
   const {
@@ -26,8 +27,10 @@ export const HomePage: React.FC = () => {
     favoriteSongIds,
     isVisitor,
     navigate,
+    player,
     playSong,
     playPlaylist,
+    togglePlayPause,
     toggleFavorite,
     requireAuth,
     getSongById,
@@ -203,14 +206,21 @@ export const HomePage: React.FC = () => {
           <div className="divide-y divide-zinc-100 dark:divide-white/5">
             {topSongs.map((song, idx) => {
               const isFav = favoriteSongIds.includes(song.id);
+              const isCurrentSong = player.currentSongId === song.id;
               return (
                 <div
                   key={song.id}
-                  className="py-3 flex items-center justify-between gap-3 group"
+                  className={`py-3 px-2 -mx-2 rounded-xl flex items-center justify-between gap-3 group transition-colors ${
+                    isCurrentSong ? 'bg-violet-500/10' : ''
+                  }`}
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <span className="w-5 text-sm font-mono-chord font-bold text-zinc-400 text-center shrink-0">
-                      {idx + 1}
+                    <span className="w-5 flex items-center justify-center text-sm font-mono-chord font-bold text-zinc-400 shrink-0">
+                      {isCurrentSong ? (
+                        <PlayingBars active={player.isPlaying} />
+                      ) : (
+                        idx + 1
+                      )}
                     </span>
                     <button
                       type="button"
@@ -228,7 +238,11 @@ export const HomePage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => navigate({ page: 'song', songId: song.id })}
-                        className="w-full text-sm font-display font-semibold text-zinc-900 dark:text-white hover:text-violet-600 dark:hover:text-violet-400 text-left break-words line-clamp-2 leading-snug cursor-pointer"
+                        className={`w-full text-sm font-display font-semibold text-left break-words line-clamp-2 leading-snug cursor-pointer ${
+                          isCurrentSong
+                            ? 'text-violet-600 dark:text-violet-300'
+                            : 'text-zinc-900 dark:text-white hover:text-violet-600 dark:hover:text-violet-400'
+                        }`}
                       >
                         {song.title}
                       </button>
@@ -255,14 +269,16 @@ export const HomePage: React.FC = () => {
                     >
                       <Heart className={`w-4 h-4 ${isFav ? 'fill-rose-500' : ''}`} />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => playSong(song.id)}
-                      className="p-2 rounded-lg bg-zinc-100 dark:bg-white/5 hover:bg-violet-600 hover:text-white text-zinc-700 dark:text-zinc-200 transition-colors cursor-pointer"
-                      aria-label={t.common.play}
-                    >
-                      <Play className="w-3.5 h-3.5" />
-                    </button>
+                    <TrackPlayButton
+                      size="sm"
+                      variant="soft"
+                      isCurrent={isCurrentSong}
+                      isPlaying={player.isPlaying}
+                      onPlay={() => playSong(song.id)}
+                      onTogglePause={togglePlayPause}
+                      playTitle={t.common.play}
+                      pauseTitle={t.player.pause}
+                    />
                   </div>
                 </div>
               );
@@ -281,6 +297,7 @@ export const HomePage: React.FC = () => {
               {history.slice(0, 3).map((entry) => {
                 const song = getSongById(entry.songId);
                 if (!song) return null;
+                const isCurrentSong = player.currentSongId === song.id;
                 const pct = Math.min(
                   100,
                   Math.max(4, Math.round((entry.progressSec / (entry.durationSec || song.durationSec)) * 100))
@@ -288,7 +305,11 @@ export const HomePage: React.FC = () => {
                 return (
                   <div
                     key={entry.songId}
-                    className="p-3 rounded-xl border border-zinc-200/80 dark:border-[#262038] bg-zinc-50 dark:bg-[#191525] flex items-center gap-3"
+                    className={`p-3 rounded-xl border flex items-center gap-3 transition-colors ${
+                      isCurrentSong
+                        ? 'border-violet-500 bg-violet-500/10'
+                        : 'border-zinc-200/80 dark:border-[#262038] bg-zinc-50 dark:bg-[#191525]'
+                    }`}
                   >
                     <SafeArtwork
                       src={song.coverImage}
@@ -298,13 +319,20 @@ export const HomePage: React.FC = () => {
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start justify-between gap-2 min-w-0">
-                        <button
-                          type="button"
-                          onClick={() => navigate({ page: 'song', songId: song.id })}
-                          className="flex-1 min-w-0 text-sm font-semibold text-zinc-900 dark:text-white hover:text-violet-500 text-left break-words line-clamp-2 leading-snug cursor-pointer"
-                        >
-                          {song.title}
-                        </button>
+                        <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                          {isCurrentSong && <PlayingBars active={player.isPlaying} />}
+                          <button
+                            type="button"
+                            onClick={() => navigate({ page: 'song', songId: song.id })}
+                            className={`flex-1 min-w-0 text-sm font-semibold text-left break-words line-clamp-2 leading-snug cursor-pointer ${
+                              isCurrentSong
+                                ? 'text-violet-600 dark:text-violet-300'
+                                : 'text-zinc-900 dark:text-white hover:text-violet-500'
+                            }`}
+                          >
+                            {song.title}
+                          </button>
+                        </div>
                         <span className="text-[11px] font-mono-chord text-zinc-500 dark:text-zinc-400 shrink-0 pt-0.5">
                           {formatDuration(entry.progressSec)} / {formatDuration(entry.durationSec)}
                         </span>
@@ -316,14 +344,14 @@ export const HomePage: React.FC = () => {
                         <div className="h-full bg-violet-600 rounded-full" style={{ width: `${pct}%` }} />
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => playSong(song.id)}
-                      className="p-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-white shrink-0 cursor-pointer"
-                      aria-label={t.common.play}
-                    >
-                      <Play className="w-4 h-4" />
-                    </button>
+                    <TrackPlayButton
+                      isCurrent={isCurrentSong}
+                      isPlaying={player.isPlaying}
+                      onPlay={() => playSong(song.id)}
+                      onTogglePause={togglePlayPause}
+                      playTitle={t.common.play}
+                      pauseTitle={t.player.pause}
+                    />
                   </div>
                 );
               })}
@@ -420,40 +448,70 @@ export const HomePage: React.FC = () => {
             </button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {personalPlaylists.map((pl) => (
-              <div
-                key={pl.id}
-                className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-4 flex items-center gap-4 hover:border-violet-500/60 transition-colors"
-              >
-                <SafeArtwork
-                  src={pl.coverImage}
-                  alt={pl.title}
-                  accentColor={pl.accentColor}
-                  variant="playlist"
-                  className="w-14 h-14 shrink-0"
-                />
-                <div className="min-w-0 flex-1">
+            {personalPlaylists.map((pl) => {
+              const isPlActive = Boolean(
+                player.currentSongId &&
+                  player.queueLabel === pl.title &&
+                  pl.songIds.includes(player.currentSongId)
+              );
+              return (
+                <div
+                  key={pl.id}
+                  className={`rounded-2xl border p-4 flex items-center gap-4 transition-colors ${
+                    isPlActive
+                      ? 'border-violet-500 bg-violet-500/10'
+                      : 'border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] hover:border-violet-500/60'
+                  }`}
+                >
+                  <SafeArtwork
+                    src={pl.coverImage}
+                    alt={pl.title}
+                    accentColor={pl.accentColor}
+                    variant="playlist"
+                    className="w-14 h-14 shrink-0"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {isPlActive && <PlayingBars active={player.isPlaying} />}
+                      <button
+                        type="button"
+                        onClick={() => navigate({ page: 'library', tab: 'playlists' })}
+                        className={`font-display font-semibold text-sm truncate block text-left cursor-pointer ${
+                          isPlActive
+                            ? 'text-violet-600 dark:text-violet-300'
+                            : 'text-zinc-900 dark:text-white hover:text-violet-500'
+                        }`}
+                      >
+                        {pl.title}
+                      </button>
+                    </div>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
+                      {pl.songIds.length} {t.common.songsCount}
+                    </p>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => navigate({ page: 'library', tab: 'playlists' })}
-                    className="font-display font-semibold text-sm text-zinc-900 dark:text-white hover:text-violet-500 truncate block text-left cursor-pointer"
+                    onClick={() => {
+                      if (isPlActive) togglePlayPause();
+                      else playPlaylist(pl.id);
+                    }}
+                    aria-pressed={isPlActive}
+                    className={`p-2.5 rounded-xl text-white shrink-0 transition-all cursor-pointer ${
+                      isPlActive && player.isPlaying
+                        ? 'bg-violet-500 ring-2 ring-violet-300 dark:ring-violet-400/70'
+                        : 'bg-violet-600 hover:bg-violet-500'
+                    }`}
+                    title={isPlActive && player.isPlaying ? t.player.pause : t.library.playQueue}
                   >
-                    {pl.title}
+                    {isPlActive && player.isPlaying ? (
+                      <Pause className="w-4 h-4" />
+                    ) : (
+                      <Disc3 className="w-4 h-4" />
+                    )}
                   </button>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
-                    {pl.songIds.length} {t.common.songsCount}
-                  </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => playPlaylist(pl.id)}
-                  className="p-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white shrink-0 cursor-pointer"
-                  title={t.library.playQueue}
-                >
-                  <Disc3 className="w-4 h-4" />
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}

@@ -36,6 +36,7 @@ import { ChordDiagram } from '../components/ChordDiagram';
 import { StaffRenderer, TablatureBlock } from '../components/StaffAndTab';
 import { SafeArtwork } from '../components/Artwork';
 import { youtubePlayer } from '../utils/youtubePlayer';
+import { PlayingBars } from '../components/PlayingIndicator';
 
 const CHORD_TOKEN_REGEX =
   /([A-G][#b]?(?:maj|min|dim|aug|sus|add|m|M)?[0-9+#b°]*(?:\/[A-G][#b]?)?)/g;
@@ -107,6 +108,7 @@ export const SongPage: React.FC<{
     toggleFavorite,
     navigate,
     playSong,
+    togglePlayPause,
     pausePlayback,
     requireAuth,
     setPlaylistModalSongId,
@@ -448,14 +450,40 @@ export const SongPage: React.FC<{
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => playSong(song.id, { instrument, transpose: effectiveSemitones })}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold cursor-pointer"
-            >
-              <Play className="w-4 h-4" />
-              <span>{t.song.listenInPlayer}</span>
-            </button>
+            {(() => {
+              const isSongInPlayer = player.currentSongId === song.id;
+              const isSongPlayingNow = isSongInPlayer && player.isPlaying;
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isSongInPlayer) togglePlayPause();
+                    else playSong(song.id, { instrument, transpose: effectiveSemitones });
+                  }}
+                  aria-pressed={isSongInPlayer}
+                  className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-white text-sm font-semibold transition-all cursor-pointer ${
+                    isSongPlayingNow
+                      ? 'bg-violet-500 ring-2 ring-violet-300 dark:ring-violet-400/70 shadow-md shadow-violet-600/30'
+                      : 'bg-violet-600 hover:bg-violet-500'
+                  }`}
+                >
+                  {isSongPlayingNow ? (
+                    <>
+                      <Pause className="w-4 h-4" />
+                      <PlayingBars tone="white" />
+                      <span>Pausar no Player</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-4 h-4" />
+                      <span>
+                        {isSongInPlayer ? 'Continuar no Player' : t.song.listenInPlayer}
+                      </span>
+                    </>
+                  )}
+                </button>
+              );
+            })()}
 
             <button
               type="button"
@@ -882,16 +910,38 @@ export const SongPage: React.FC<{
                     : 'Ainda não encontramos a letra oficial e as notas desta música no momento. Aguarde, em breve ela estará disponível aqui na Synora.'}
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2.5">
-                  {song.youtubeId && (
-                    <button
-                      type="button"
-                      onClick={() => playSong(song.id, { instrument, transpose: effectiveSemitones })}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs sm:text-sm font-semibold cursor-pointer"
-                    >
-                      <Play className="w-3.5 h-3.5" />
-                      <span>Ouvir música</span>
-                    </button>
-                  )}
+                  {song.youtubeId && (() => {
+                    const isSongInPlayer = player.currentSongId === song.id;
+                    const isSongPlayingNow = isSongInPlayer && player.isPlaying;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isSongInPlayer) togglePlayPause();
+                          else playSong(song.id, { instrument, transpose: effectiveSemitones });
+                        }}
+                        aria-pressed={isSongInPlayer}
+                        className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-white text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
+                          isSongPlayingNow
+                            ? 'bg-violet-500 ring-2 ring-violet-300 dark:ring-violet-400/70'
+                            : 'bg-violet-600 hover:bg-violet-500'
+                        }`}
+                      >
+                        {isSongPlayingNow ? (
+                          <>
+                            <Pause className="w-3.5 h-3.5" />
+                            <PlayingBars tone="white" />
+                            <span>Pausar música</span>
+                          </>
+                        ) : (
+                          <>
+                            <Play className="w-3.5 h-3.5" />
+                            <span>{isSongInPlayer ? 'Continuar música' : 'Ouvir música'}</span>
+                          </>
+                        )}
+                      </button>
+                    );
+                  })()}
                   <button
                     type="button"
                     onClick={() => requestMissingSong(song.title, song.artistName)}

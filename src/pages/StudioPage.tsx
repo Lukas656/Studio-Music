@@ -31,6 +31,7 @@ import { InstrumentType, StudioRole } from '../types/studio';
 import { SafeArtwork } from '../components/Artwork';
 import { CoverPicker } from '../components/CoverPicker';
 import { formatDuration } from '../components/IntegratedPlayer';
+import { PlayingBars, TrackPlayButton } from '../components/PlayingIndicator';
 
 const ALL_INSTRUMENTS: InstrumentType[] = [
   'voz',
@@ -537,19 +538,30 @@ export const StudioPage: React.FC<{
                           {sess.songs.map((item, sIdx) => {
                             const s = getSongById(item.songId);
                             if (!s) return null;
+                            const isCurrentSong = player.currentSongId === s.id;
                             return (
                               <div
                                 key={item.songId}
-                                className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs py-1 min-w-0"
+                                className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs py-1.5 px-1.5 -mx-1.5 rounded-lg min-w-0 transition-colors ${
+                                  isCurrentSong ? 'bg-violet-500/10' : ''
+                                }`}
                               >
                                 <div className="flex items-center gap-2 flex-1 min-w-[140px]">
-                                  <span className="w-4 font-mono-chord text-zinc-400 shrink-0">
-                                    {sIdx + 1}
+                                  <span className="w-4 flex items-center justify-center font-mono-chord text-zinc-400 shrink-0">
+                                    {isCurrentSong ? (
+                                      <PlayingBars active={player.isPlaying} />
+                                    ) : (
+                                      sIdx + 1
+                                    )}
                                   </span>
                                   <button
                                     type="button"
                                     onClick={() => navigate({ page: 'song', songId: s.id })}
-                                    className="flex-1 min-w-0 font-semibold text-zinc-800 dark:text-zinc-200 hover:text-violet-500 text-left break-words line-clamp-2 leading-snug cursor-pointer"
+                                    className={`flex-1 min-w-0 font-semibold text-left break-words line-clamp-2 leading-snug cursor-pointer ${
+                                      isCurrentSong
+                                        ? 'text-violet-600 dark:text-violet-300'
+                                        : 'text-zinc-800 dark:text-zinc-200 hover:text-violet-500'
+                                    }`}
                                   >
                                     {s.title}
                                   </button>
@@ -580,18 +592,21 @@ export const StudioPage: React.FC<{
                                       </button>
                                     </>
                                   )}
-                                  <button
-                                    type="button"
-                                    onClick={() =>
+                                  <TrackPlayButton
+                                    size="xs"
+                                    variant="soft"
+                                    isCurrent={isCurrentSong}
+                                    isPlaying={player.isPlaying}
+                                    onPlay={() =>
                                       playSong(s.id, {
                                         queueIds: sess.songs.map((x) => x.songId),
                                         queueLabel: sess.name,
                                       })
                                     }
-                                    className="p-1 rounded bg-violet-600/15 text-violet-500 hover:bg-violet-600 hover:text-white cursor-pointer"
-                                  >
-                                    <Play className="w-3 h-3" />
-                                  </button>
+                                    onTogglePause={togglePlayPause}
+                                    playTitle={t.common.play}
+                                    pauseTitle={t.player.pause}
+                                  />
                                   {canEdit && (
                                     <button
                                       type="button"
@@ -1013,11 +1028,17 @@ export const StudioPage: React.FC<{
                             else playPlaylist(pl.id);
                           }}
                           disabled={pl.songIds.length === 0}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                          aria-pressed={isPlaylistQueueActive}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-white text-xs font-semibold disabled:opacity-40 transition-all cursor-pointer ${
+                            isPlaylistQueueActive && player.isPlaying
+                              ? 'bg-violet-500 ring-2 ring-violet-300 dark:ring-violet-400/70'
+                              : 'bg-violet-600 hover:bg-violet-500'
+                          }`}
                         >
                           {isPlaylistQueueActive && player.isPlaying ? (
                             <>
                               <Pause className="w-3.5 h-3.5" />
+                              <PlayingBars tone="white" />
                               <span>{t.player.pause}</span>
                             </>
                           ) : (
@@ -1055,8 +1076,7 @@ export const StudioPage: React.FC<{
                         {pl.songIds.map((songId, idx) => {
                           const s = getSongById(songId);
                           if (!s) return null;
-                          const isCurrentSong =
-                            isPlaylistQueueActive && player.currentSongId === s.id;
+                          const isCurrentSong = player.currentSongId === s.id;
 
                           return (
                             <div
@@ -1094,8 +1114,12 @@ export const StudioPage: React.FC<{
                                     aria-hidden="true"
                                   />
                                 )}
-                                <span className="w-4 font-mono-chord text-zinc-400 shrink-0 text-center">
-                                  {idx + 1}
+                                <span className="w-4 flex items-center justify-center font-mono-chord text-zinc-400 shrink-0">
+                                  {isCurrentSong ? (
+                                    <PlayingBars active={player.isPlaying} />
+                                  ) : (
+                                    idx + 1
+                                  )}
                                 </span>
                                 <button
                                   type="button"
@@ -1141,29 +1165,21 @@ export const StudioPage: React.FC<{
                                     </button>
                                   </>
                                 )}
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (isCurrentSong) togglePlayPause();
-                                    else
-                                      playSong(s.id, {
-                                        queueIds: pl.songIds,
-                                        queueLabel: pl.title,
-                                      });
-                                  }}
-                                  className="p-1.5 rounded bg-violet-600/15 text-violet-600 dark:text-violet-300 hover:bg-violet-600 hover:text-white cursor-pointer"
-                                  title={
-                                    isCurrentSong && player.isPlaying
-                                      ? t.player.pause
-                                      : t.common.play
+                                <TrackPlayButton
+                                  size="sm"
+                                  variant="soft"
+                                  isCurrent={isCurrentSong}
+                                  isPlaying={player.isPlaying}
+                                  onPlay={() =>
+                                    playSong(s.id, {
+                                      queueIds: pl.songIds,
+                                      queueLabel: pl.title,
+                                    })
                                   }
-                                >
-                                  {isCurrentSong && player.isPlaying ? (
-                                    <Pause className="w-3.5 h-3.5" />
-                                  ) : (
-                                    <Play className="w-3.5 h-3.5" />
-                                  )}
-                                </button>
+                                  onTogglePause={togglePlayPause}
+                                  playTitle={t.common.play}
+                                  pauseTitle={t.player.pause}
+                                />
                                 {canEdit && (
                                   <button
                                     type="button"

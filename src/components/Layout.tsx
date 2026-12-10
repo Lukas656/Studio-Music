@@ -13,6 +13,7 @@ import {
   LogIn,
   LogOut,
   Menu,
+  MessageCircle,
   Music,
   PanelLeftClose,
   PanelLeftOpen,
@@ -57,6 +58,10 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
     clearRecentSearches,
     isPro,
     openUpgradeModal,
+    chatNotifications,
+    markChatNotificationsRead,
+    clearChatNotifications,
+    selectStudio,
   } = useStudio();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -693,6 +698,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
               >
                 <Bell className="w-4 h-4" />
                 {(incomingInvites.length > 0 ||
+                  chatNotifications.some((n) => !n.read) ||
                   (preferences.notificationsEnabled &&
                     studio &&
                     activeStudioRole === 'admin' &&
@@ -707,18 +713,62 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
                     <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
                       {t.settings.notifications}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setNotificationsOpen(false)}
-                      className="p-1 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 transition-colors cursor-pointer"
-                      aria-label={t.modals.close}
-                      title={t.modals.close}
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      {chatNotifications.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={clearChatNotifications}
+                          className="text-[11px] font-medium text-zinc-400 hover:text-rose-500 cursor-pointer"
+                        >
+                          Limpar
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setNotificationsOpen(false)}
+                        className="p-1 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                        aria-label={t.modals.close}
+                        title={t.modals.close}
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
 
                   <div className="space-y-2.5 max-h-80 overflow-y-auto text-xs">
+                    {chatNotifications.map((msg) => (
+                      <button
+                        key={msg.id}
+                        type="button"
+                        onClick={() => {
+                          selectStudio(msg.studioId);
+                          markChatNotificationsRead(msg.studioId);
+                          setNotificationsOpen(false);
+                          navigate({ page: 'studio', tab: 'chat' });
+                        }}
+                        className={`w-full text-left p-2.5 rounded-xl border transition-colors cursor-pointer ${
+                          msg.read
+                            ? 'border-zinc-200/70 dark:border-white/10 bg-zinc-50 dark:bg-white/[0.03]'
+                            : 'border-violet-500/40 bg-violet-500/10'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-900 dark:text-white truncate">
+                            <MessageCircle className="w-3.5 h-3.5 text-violet-500 shrink-0" />
+                            <span className="truncate">
+                              {msg.senderName} · {msg.studioName}
+                            </span>
+                          </span>
+                          <span className="text-[10px] font-mono-chord text-zinc-400 shrink-0">
+                            {msg.timestamp}
+                          </span>
+                        </div>
+                        <p className="text-zinc-600 dark:text-zinc-300 mt-1 line-clamp-2 break-words">
+                          {msg.text}
+                        </p>
+                      </button>
+                    ))}
+
                     {incomingInvites.map((inv) => (
                       <div
                         key={inv.id}
@@ -793,7 +843,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
                           </div>
                         )}
                       </>
-                    ) : incomingInvites.length === 0 ? (
+                    ) : incomingInvites.length === 0 && chatNotifications.length === 0 ? (
                       <p className="text-xs text-zinc-500 dark:text-zinc-400 p-2">
                         Nenhuma notificação de Studio pendente.
                       </p>

@@ -214,6 +214,16 @@ export interface ChatMessage {
   timestamp: string;
 }
 
+export interface StudioChatNotification {
+  id: string;
+  studioId: string;
+  studioName: string;
+  senderName: string;
+  text: string;
+  timestamp: string;
+  read: boolean;
+}
+
 export interface Studio {
   id: string;
   ownerId: string;
