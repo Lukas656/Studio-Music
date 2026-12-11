@@ -4,7 +4,6 @@ import {
   Check,
   Clock,
   Compass,
-  Crown,
   Heart,
   Home,
   Info,
@@ -56,8 +55,6 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
     addRecentSearch,
     removeRecentSearch,
     clearRecentSearches,
-    isPro,
-    openUpgradeModal,
     chatNotifications,
     markChatNotificationsRead,
     clearChatNotifications,
@@ -355,37 +352,8 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
         </nav>
       </div>
 
-      {/* Bottom Plan, About, Settings & Auth */}
+      {/* Bottom About, Settings & Auth */}
       <div className="pt-4 border-t border-zinc-200 dark:border-[#241F33] space-y-1">
-        <button
-          type="button"
-          onClick={() => {
-            openUpgradeModal();
-            setMobileMenuOpen(false);
-          }}
-          title={collapsed ? (isPro ? 'Plano Pro Ativo' : 'Conhecer Plano Pro') : undefined}
-          aria-label={isPro ? 'Plano Pro Ativo' : 'Conhecer Plano Pro'}
-          className={`w-full flex items-center ${
-            collapsed ? 'justify-center px-0' : 'justify-between gap-2 px-3'
-          } py-2.5 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
-            isPro
-              ? 'bg-amber-500/10 text-amber-600 dark:text-amber-300 hover:bg-amber-500/20'
-              : 'text-violet-600 dark:text-violet-300 bg-violet-500/10 hover:bg-violet-500/20'
-          }`}
-        >
-          <span className="flex items-center gap-3 min-w-0">
-            <Crown className="w-4 h-4 shrink-0" />
-            {!collapsed && (
-              <span className="truncate">{isPro ? 'Plano Pro' : 'Conhecer Pro'}</span>
-            )}
-          </span>
-          {!collapsed && (
-            <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-white/70 dark:bg-black/30 shrink-0">
-              {isPro ? 'Ativo' : 'Free'}
-            </span>
-          )}
-        </button>
-
         <button
           type="button"
           onClick={() => {

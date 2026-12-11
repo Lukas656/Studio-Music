@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, Crown, Moon, Sun } from 'lucide-react';
+import { Check, Moon, Sun } from 'lucide-react';
 import { useStudio } from '../context/StudioContext';
 import { FontScale, InstrumentType, Locale } from '../types/studio';
 
@@ -14,7 +14,7 @@ const INSTRUMENTS: InstrumentType[] = [
 ];
 
 export const SettingsPage: React.FC = () => {
-  const { preferences, updatePreferences, t, showToast, isPro, openUpgradeModal } = useStudio();
+  const { preferences, updatePreferences, t, showToast } = useStudio();
 
   return (
     <div className="max-w-3xl space-y-6">
@@ -201,39 +201,6 @@ export const SettingsPage: React.FC = () => {
             </button>
           </div>
         </div>
-      </section>
-
-      {/* Plan & Subscription */}
-      <section className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <Crown className="w-4 h-4 text-amber-500" />
-            <span className="text-sm font-bold text-zinc-900 dark:text-white">
-              Plano & Assinatura
-            </span>
-            <span
-              className={`px-2 py-0.5 rounded-md text-[11px] font-bold uppercase tracking-wider ${
-                isPro
-                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
-                  : 'bg-zinc-100 dark:bg-white/10 text-zinc-700 dark:text-zinc-200'
-              }`}
-            >
-              {isPro ? 'Plano Pro' : 'Plano Free'}
-            </span>
-          </div>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            {isPro
-              ? 'Reprodução em segundo plano e tela bloqueada, exportação PDF, cache offline de palco, metrônomo, loop A-B e cotas ilimitadas ativos.'
-              : 'Reprodução em segundo plano e tela bloqueada já inclusas gratuitamente. Compare os recursos do Plano Pro.'}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => openUpgradeModal()}
-          className="px-4 py-2 rounded-xl border border-violet-500/40 bg-violet-500/10 hover:bg-violet-500/20 text-violet-700 dark:text-violet-300 text-xs font-semibold shrink-0 cursor-pointer self-start sm:self-center"
-        >
-          {isPro ? 'Ver detalhes do Plano Pro' : 'Comparar Free vs Pro'}
-        </button>
       </section>
 
       <button

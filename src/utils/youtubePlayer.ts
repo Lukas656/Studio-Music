@@ -2,7 +2,7 @@ interface YTPlayerInstance {
   playVideo: () => void;
   pauseVideo: () => void;
   stopVideo: () => void;
-  loadVideoById: (videoId: string) => void;
+  loadVideoById: (videoId: string | { videoId: string; startSeconds?: number }) => void;
   seekTo: (seconds: number, allowSeekAhead?: boolean) => void;
   setVolume: (volume: number) => void;
   mute: () => void;
@@ -64,6 +64,7 @@ class StudioYoutubePlayer {
   private callbacks: YoutubeControllerCallbacks = {};
   private pendingVolume = 75;
   private pendingMuted = false;
+  private pendingStartSec = 0;
 
   // Inline SongPage YouTube embed controller for mutual play/pause sync
   private inlinePlayer: YTPlayerInstance | null = null;
@@ -103,12 +104,14 @@ class StudioYoutubePlayer {
     videoId: string,
     volume: number,
     muted: boolean,
-    callbacks: YoutubeControllerCallbacks
+    callbacks: YoutubeControllerCallbacks,
+    startSec = 0
   ): Promise<boolean> {
     this.pauseInline();
     this.callbacks = callbacks;
     this.pendingVolume = Math.round(Math.max(0, Math.min(1, volume)) * 100);
     this.pendingMuted = muted;
+    this.pendingStartSec = Math.max(0, Math.floor(startSec));
 
     try {
       const YT = await this.loadApi();
@@ -118,10 +121,18 @@ class StudioYoutubePlayer {
       if (this.player && this.isReady) {
         if (this.activeVideoId !== videoId) {
           this.activeVideoId = videoId;
-          this.player.loadVideoById(videoId);
+          if (this.pendingStartSec > 0) {
+            this.player.loadVideoById({ videoId, startSeconds: this.pendingStartSec });
+          } else {
+            this.player.loadVideoById(videoId);
+          }
         } else {
+          if (this.pendingStartSec > 0) {
+            this.player.seekTo(this.pendingStartSec, true);
+          }
           this.player.playVideo();
         }
+        this.pendingStartSec = 0;
         this.applyVolume();
         return true;
       }
@@ -148,12 +159,17 @@ class StudioYoutubePlayer {
           playsinline: 1,
           enablejsapi: 1,
           origin: window.location.origin,
+          ...(this.pendingStartSec > 0 ? { start: this.pendingStartSec } : {}),
         },
         events: {
           onReady: (ev) => {
             this.isReady = true;
             this.applyVolume();
             this.pauseInline();
+            if (this.pendingStartSec > 0) {
+              ev.target.seekTo(this.pendingStartSec, true);
+              this.pendingStartSec = 0;
+            }
             ev.target.playVideo();
             const dur = ev.target.getDuration();
             if (dur > 0) this.callbacks.onDuration?.(Math.round(dur));
@@ -362,6 +378,10 @@ class StudioYoutubePlayer {
 
   public isActive(): boolean {
     return Boolean(this.activeVideoId && this.player && this.isReady);
+  }
+
+  public getActiveVideoId(): string | null {
+    return this.activeVideoId;
   }
 }
 

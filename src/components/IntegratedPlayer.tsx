@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Check,
+  ExternalLink,
   GripHorizontal,
   ListMusic,
+  Monitor,
   Pause,
   Play,
   Repeat,
@@ -10,10 +13,10 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  Smartphone,
+  Video,
   Volume2,
   VolumeX,
-  ExternalLink,
-  Video,
   X,
 } from 'lucide-react';
 import { useStudio } from '../context/StudioContext';
@@ -32,9 +35,11 @@ export function formatDuration(sec: number): string {
 
 export const IntegratedPlayer: React.FC = () => {
   const {
+    user,
     player,
-    isPro,
-    openUpgradeModal,
+    localDevice,
+    syncDevices,
+    switchPlaybackDevice,
     getSongById,
     togglePlayPause,
     seekTo,
@@ -51,16 +56,17 @@ export const IntegratedPlayer: React.FC = () => {
   } = useStudio();
 
   const [queueOpen, setQueueOpen] = useState(false);
+  const [deviceMenuOpen, setDeviceMenuOpen] = useState(false);
   const [showMiniVideo, setShowMiniVideo] = useState(false);
   const [isDraggingVideo, setIsDraggingVideo] = useState(false);
   const frameRef = useRef<HTMLDivElement | null>(null);
+  const deviceMenuRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<{
     active: boolean;
     startClientX: number;
     startClientY: number;
     startPosX: number;
     startPosY: number;
-    triggeredUpgrade?: boolean;
   } | null>(null);
 
   const [miniVideoPos, setMiniVideoPos] = useState<{ x: number; y: number } | null>(() => {
@@ -94,18 +100,6 @@ export const IntegratedPlayer: React.FC = () => {
       if (!drag || !drag.active) return;
       const dx = e.clientX - drag.startClientX;
       const dy = e.clientY - drag.startClientY;
-
-      if (!isPro) {
-        if (!drag.triggeredUpgrade && Math.hypot(dx, dy) > 10) {
-          drag.triggeredUpgrade = true;
-          drag.active = false;
-          openUpgradeModal(
-            'Mover o frame do vídeo livremente pela tela é um recurso exclusivo do Plano Pro.'
-          );
-        }
-        return;
-      }
-
       setMiniVideoPos(clampMiniVideoPos(drag.startPosX + dx, drag.startPosY + dy));
     };
 
@@ -123,10 +117,9 @@ export const IntegratedPlayer: React.FC = () => {
       window.removeEventListener('pointerup', handlePointerUp);
       window.removeEventListener('pointercancel', handlePointerUp);
     };
-  }, [isPro, isDraggingVideo, clampMiniVideoPos, openUpgradeModal]);
+  }, [isDraggingVideo, clampMiniVideoPos]);
 
   useEffect(() => {
-    if (!isPro) return;
     try {
       if (miniVideoPos) {
         window.localStorage.setItem(MINI_VIDEO_POS_KEY, JSON.stringify(miniVideoPos));
@@ -136,17 +129,32 @@ export const IntegratedPlayer: React.FC = () => {
     } catch {
       // ignore storage errors
     }
-  }, [isPro, miniVideoPos]);
+  }, [miniVideoPos]);
 
   useEffect(() => {
-    if (!isPro || !showMiniVideo) return;
+    if (!showMiniVideo) return;
     const syncBounds = () => {
       setMiniVideoPos((prev) => (prev ? clampMiniVideoPos(prev.x, prev.y) : prev));
     };
     syncBounds();
     window.addEventListener('resize', syncBounds);
     return () => window.removeEventListener('resize', syncBounds);
-  }, [isPro, showMiniVideo, clampMiniVideoPos]);
+  }, [showMiniVideo, clampMiniVideoPos]);
+
+  useEffect(() => {
+    if (!deviceMenuOpen) return;
+    const handleOutside = (ev: MouseEvent) => {
+      if (
+        deviceMenuRef.current &&
+        ev.target instanceof Node &&
+        !deviceMenuRef.current.contains(ev.target)
+      ) {
+        setDeviceMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [deviceMenuOpen]);
 
   const handleVideoHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -157,13 +165,10 @@ export const IntegratedPlayer: React.FC = () => {
       active: true,
       startClientX: e.clientX,
       startClientY: e.clientY,
-      startPosX: isPro && miniVideoPos ? miniVideoPos.x : rect.left,
-      startPosY: isPro && miniVideoPos ? miniVideoPos.y : rect.top,
-      triggeredUpgrade: false,
+      startPosX: miniVideoPos ? miniVideoPos.x : rect.left,
+      startPosY: miniVideoPos ? miniVideoPos.y : rect.top,
     };
-    if (isPro) {
-      setIsDraggingVideo(true);
-    }
+    setIsDraggingVideo(true);
   };
 
   const currentSong = player.currentSongId ? getSongById(player.currentSongId) : undefined;
@@ -176,7 +181,13 @@ export const IntegratedPlayer: React.FC = () => {
     player.durationSec > 0
       ? Math.min(100, Math.round((player.currentTimeSec / player.durationSec) * 100))
       : 0;
-  const hasCustomVideoPos = isPro && miniVideoPos !== null;
+  const hasCustomVideoPos = miniVideoPos !== null;
+
+  const activeDeviceId = player.activeDeviceId || localDevice.id;
+  const isRemotePlaying = activeDeviceId !== localDevice.id;
+  const activeDeviceName = player.activeDeviceName || localDevice.name;
+  const activeDeviceIsMobile = (player.activeDeviceType || localDevice.type) === 'mobile';
+  const overlayBottomClass = isRemotePlaying ? 'bottom-28' : 'bottom-24';
 
   return (
     <>
@@ -189,7 +200,7 @@ export const IntegratedPlayer: React.FC = () => {
             : undefined
         }
         className={`no-print fixed z-40 w-[260px] rounded-2xl border border-zinc-200 dark:border-[#2C253D] bg-black overflow-hidden shadow-2xl transition-opacity duration-200 ${
-          hasCustomVideoPos ? '' : 'bottom-24 right-4 sm:right-6'
+          hasCustomVideoPos ? '' : `${overlayBottomClass} right-4 sm:right-6`
         } ${
           showMiniVideo && currentSong
             ? 'opacity-100 pointer-events-auto'
@@ -198,19 +209,13 @@ export const IntegratedPlayer: React.FC = () => {
       >
         <div
           onPointerDown={handleVideoHeaderPointerDown}
-          title={isPro ? 'Arraste para mover o vídeo pela tela' : undefined}
+          title="Arraste para mover o vídeo pela tela"
           className={`flex items-center justify-between gap-2 px-3 py-1.5 bg-zinc-900 text-white text-[11px] select-none touch-none ${
-            isPro
-              ? isDraggingVideo
-                ? 'cursor-grabbing'
-                : 'cursor-grab'
-              : ''
+            isDraggingVideo ? 'cursor-grabbing' : 'cursor-grab'
           }`}
         >
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
-            {isPro && (
-              <GripHorizontal className="w-3.5 h-3.5 text-violet-400 shrink-0" />
-            )}
+            <GripHorizontal className="w-3.5 h-3.5 text-violet-400 shrink-0" />
             <span className="truncate font-medium">
               {currentSong ? `${currentSong.title} — ${currentSong.artistName}` : 'Player'}
             </span>
@@ -249,9 +254,99 @@ export const IntegratedPlayer: React.FC = () => {
         </div>
       </div>
 
+      {/* Cross-Device Switcher Popover */}
+      {deviceMenuOpen && (
+        <div
+          ref={deviceMenuRef}
+          className={`no-print fixed ${overlayBottomClass} right-4 sm:right-6 z-40 w-[calc(100%-2rem)] sm:w-80 rounded-2xl border border-zinc-200 dark:border-[#2C253D] bg-white dark:bg-[#161321] shadow-2xl overflow-hidden`}
+        >
+          <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-200 dark:border-[#2A2438]">
+            <div>
+              <h4 className="font-display font-semibold text-sm text-zinc-900 dark:text-white">
+                Dispositivos conectados
+              </h4>
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                Alterne onde o áudio está tocando
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDeviceMenuOpen(false)}
+              className="p-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-white/5 cursor-pointer"
+              aria-label={t.modals.close}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="p-2 space-y-1 max-h-64 overflow-y-auto">
+            {syncDevices.map((dev) => {
+              const isLocal = dev.id === localDevice.id;
+              const isActive = dev.id === activeDeviceId;
+              return (
+                <button
+                  key={dev.id}
+                  type="button"
+                  onClick={() => {
+                    switchPlaybackDevice(dev.id);
+                    setDeviceMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-colors cursor-pointer ${
+                    isActive
+                      ? 'bg-violet-500/12 text-violet-700 dark:text-violet-300 border border-violet-500/30'
+                      : 'hover:bg-zinc-100 dark:hover:bg-white/5 text-zinc-800 dark:text-zinc-200 border border-transparent'
+                  }`}
+                >
+                  <div
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                      isActive
+                        ? 'bg-violet-600 text-white'
+                        : 'bg-zinc-100 dark:bg-[#231F33] text-zinc-600 dark:text-zinc-300'
+                    }`}
+                  >
+                    {dev.type === 'mobile' ? (
+                      <Smartphone className="w-4 h-4" />
+                    ) : (
+                      <Monitor className="w-4 h-4" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-semibold truncate">
+                      {isLocal ? `Este dispositivo · ${dev.name}` : dev.name}
+                    </div>
+                    <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                      {isActive
+                        ? player.isPlaying
+                          ? 'Tocando agora'
+                          : 'Pausado neste dispositivo'
+                        : 'Clique para transferir áudio'}
+                    </div>
+                  </div>
+                  {isActive && (
+                    <span className="shrink-0 flex items-center gap-1.5 text-violet-600 dark:text-violet-400">
+                      {player.isPlaying ? <PlayingBars active /> : <Check className="w-4 h-4" />}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {(!user || user.provider !== 'google') && (
+            <div className="px-4 py-2.5 border-t border-zinc-200 dark:border-[#2A2438] bg-zinc-50 dark:bg-[#120F1D]">
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                Entre com a mesma conta Google no celular e no computador para sincronizar em tempo real.
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Queue Drawer */}
       {queueOpen && (
-        <div className="no-print fixed bottom-24 right-4 sm:right-6 z-40 w-[calc(100%-2rem)] sm:w-96 max-h-[60vh] flex flex-col rounded-2xl border border-zinc-200 dark:border-[#2C253D] bg-white dark:bg-[#161321] shadow-2xl overflow-hidden">
+        <div
+          className={`no-print fixed ${overlayBottomClass} right-4 sm:right-6 z-40 w-[calc(100%-2rem)] sm:w-96 max-h-[60vh] flex flex-col rounded-2xl border border-zinc-200 dark:border-[#2C253D] bg-white dark:bg-[#161321] shadow-2xl overflow-hidden`}
+        >
           <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-200 dark:border-[#2A2438]">
             <div>
               <h4 className="font-display font-semibold text-sm text-zinc-900 dark:text-white">
@@ -317,6 +412,40 @@ export const IntegratedPlayer: React.FC = () => {
                 </button>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {/* Remote Playback Indicator Strip when playing on another device */}
+      {isRemotePlaying && (
+        <div className="no-print fixed bottom-20 inset-x-0 z-30 h-8 bg-violet-600 text-white px-3 sm:px-6 flex items-center justify-between gap-3 text-xs shadow-sm">
+          <div className="flex items-center gap-2 min-w-0">
+            {activeDeviceIsMobile ? (
+              <Smartphone className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <Monitor className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span className="truncate font-medium">
+              {player.isPlaying
+                ? `Reproduzindo em ${activeDeviceName}`
+                : `Pausado em ${activeDeviceName}`}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => switchPlaybackDevice(localDevice.id)}
+              className="px-2.5 py-0.5 rounded-md bg-white text-violet-700 font-semibold text-[11px] hover:bg-violet-50 transition-colors cursor-pointer"
+            >
+              Ouvir aqui
+            </button>
+            <button
+              type="button"
+              onClick={() => setDeviceMenuOpen((v) => !v)}
+              className="px-2 py-0.5 rounded-md bg-white/15 hover:bg-white/25 text-white font-medium text-[11px] transition-colors cursor-pointer"
+            >
+              Trocar
+            </button>
           </div>
         </div>
       )}
@@ -464,8 +593,8 @@ export const IntegratedPlayer: React.FC = () => {
           </div>
         </div>
 
-        {/* Right Volume, Open Song, Queue & Close */}
-        <div className="flex items-center justify-end gap-1 sm:gap-2 shrink-0 sm:w-64">
+        {/* Right Controls: Open Song, Volume, Devices, Mini-Video, Queue & Close */}
+        <div className="flex items-center justify-end gap-0.5 sm:gap-1.5 shrink-0 sm:w-72">
           <button
             type="button"
             onClick={() =>
@@ -507,6 +636,34 @@ export const IntegratedPlayer: React.FC = () => {
 
           <button
             type="button"
+            onClick={() => {
+              setQueueOpen(false);
+              setDeviceMenuOpen((v) => !v);
+            }}
+            className={`p-2 rounded-lg transition-colors cursor-pointer relative ${
+              deviceMenuOpen || isRemotePlaying
+                ? 'bg-violet-600 text-white'
+                : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10'
+            }`}
+            title={
+              isRemotePlaying
+                ? `Tocando em ${activeDeviceName} (clique para alternar)`
+                : 'Alternar dispositivo de reprodução'
+            }
+            aria-label="Alternar dispositivo de reprodução"
+          >
+            {activeDeviceIsMobile ? (
+              <Smartphone className="w-4 h-4" />
+            ) : (
+              <Monitor className="w-4 h-4" />
+            )}
+            {syncDevices.length > 1 && !deviceMenuOpen && !isRemotePlaying && (
+              <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-emerald-500" />
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => setShowMiniVideo((v) => !v)}
             className={`p-2 rounded-lg transition-colors cursor-pointer ${
               showMiniVideo
@@ -520,7 +677,10 @@ export const IntegratedPlayer: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setQueueOpen((v) => !v)}
+            onClick={() => {
+              setDeviceMenuOpen(false);
+              setQueueOpen((v) => !v);
+            }}
             className={`p-2 rounded-lg transition-colors cursor-pointer ${
               queueOpen
                 ? 'bg-violet-600 text-white'

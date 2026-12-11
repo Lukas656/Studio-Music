@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Crown, Play, Square, Volume2 } from 'lucide-react';
+import { Play, Square, Volume2 } from 'lucide-react';
 import { StaffNote } from '../types/studio';
 import { audioEngine } from '../utils/audioEngine';
 import { transposeNote } from '../utils/chords';
@@ -105,8 +105,7 @@ export const StaffRenderer: React.FC<{
   notesSubtitle = 'Notas da melodia (clique em qualquer nota para ouvir)',
   playbackRate,
   onPlaybackRateChange,
-  isPro = false,
-  onRequestPro,
+  isPro = true,
 }) => {
   const [activeNoteIdx, setActiveNoteIdx] = useState<number | null>(null);
   const [playingMelody, setPlayingMelody] = useState(false);
@@ -125,10 +124,6 @@ export const StaffRenderer: React.FC<{
   }, []);
 
   const handleSelectRate = (rate: number) => {
-    if (rate !== 1 && !isPro) {
-      onRequestPro?.();
-      return;
-    }
     if (onPlaybackRateChange) {
       onPlaybackRateChange(rate);
     } else {
@@ -174,22 +169,18 @@ export const StaffRenderer: React.FC<{
           <div className="no-print inline-flex items-center gap-1 rounded-xl border border-zinc-200 dark:border-[#2A2438] p-1 bg-zinc-50 dark:bg-[#100D18]">
             {[0.5, 0.75, 1, 1.25].map((rate) => {
               const selected = activeRate === rate;
-              const locked = rate !== 1 && !isPro;
               return (
                 <button
                   key={rate}
                   type="button"
                   onClick={() => handleSelectRate(rate)}
-                  title={locked ? 'Velocidade ajustável disponível no Plano Pro' : `Velocidade ${rate}x`}
+                  title={`Velocidade ${rate}x`}
                   className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-mono-chord font-semibold transition-colors cursor-pointer ${
                     selected
                       ? 'bg-violet-600 text-white'
-                      : locked
-                      ? 'text-zinc-400 hover:text-amber-500'
                       : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/70 dark:hover:bg-white/10'
                   }`}
                 >
-                  {locked && <Crown className="w-2.5 h-2.5 text-amber-500" />}
                   <span>{rate}x</span>
                 </button>
               );

@@ -30,6 +30,9 @@ import {
   InstrumentType,
   ListeningEntry,
   ModerationReport,
+  PlaybackDeviceEntry,
+  PlaybackDeviceType,
+  PlaybackSyncSnapshot,
   PlayerState,
   PlanTier,
   Playlist,
@@ -60,10 +63,8 @@ import {
 import { youtubePlayer } from '../utils/youtubePlayer';
 import {
   getPlanLabel,
-  isProWhitelistedEmail,
   PLAN_QUOTAS,
   PlanQuotaConfig,
-  resolvePlanTier,
 } from '../utils/plans';
 
 const STORAGE_KEY = 'studio_app_state_v4';
@@ -71,6 +72,98 @@ const LEGACY_STORAGE_KEY = 'studio_app_state_v3';
 const ROUTE_STORAGE_KEY = 'synora_last_route_v1';
 const RECENT_SEARCHES_KEY = 'synora_recent_searches_v1';
 const OFFLINE_STAGE_KEY = 'synora_offline_stage_v1';
+const DEVICE_ID_STORAGE_KEY = 'synora_device_id_v1';
+
+function detectLocalDevice(): PlaybackDeviceEntry {
+  if (typeof window === 'undefined') {
+    return { id: 'dev-desktop-default', name: 'Computador', type: 'desktop', lastSeenMs: Date.now() };
+  }
+  let storedId = '';
+  try {
+    const raw = window.localStorage.getItem(DEVICE_ID_STORAGE_KEY) || '';
+    if (/^[a-zA-Z0-9_-]{4,64}$/.test(raw)) storedId = raw;
+  } catch {
+    // ignore storage errors
+  }
+  const ua = navigator.userAgent || '';
+  const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua);
+  const type: PlaybackDeviceType = isMobile ? 'mobile' : 'desktop';
+  let name = 'Computador';
+  if (/iPhone/i.test(ua)) name = 'iPhone';
+  else if (/iPad/i.test(ua)) name = 'iPad';
+  else if (/Android/i.test(ua)) name = 'Celular Android';
+  else if (isMobile) name = 'Celular';
+  else if (/Macintosh|Mac OS X/i.test(ua)) name = 'Mac';
+  else if (/Windows/i.test(ua)) name = 'Computador Windows';
+  else if (/Linux/i.test(ua)) name = 'Computador Linux';
+
+  if (!storedId) {
+    const rand = Math.random().toString(36).slice(2, 8);
+    storedId = `dev-${type}-${rand}`;
+    try {
+      window.localStorage.setItem(DEVICE_ID_STORAGE_KEY, storedId);
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return {
+    id: storedId,
+    name,
+    type,
+    lastSeenMs: Date.now(),
+  };
+}
+
+function buildCompactSongSnapshot(song: Song): PlaybackSyncSnapshot {
+  const snap: PlaybackSyncSnapshot = {
+    id: String(song.id || '').slice(0, 128),
+    title: String(song.title || 'Música').slice(0, 140),
+    artistId: String(song.artistId || 'artist-synora').slice(0, 128),
+    artistName: String(song.artistName || 'Artista').slice(0, 120),
+    album: String(song.album || 'Single').slice(0, 120),
+    genre: song.genre || 'Outro',
+    originalKey: String(song.originalKey || 'C').slice(0, 16),
+    bpm: Math.max(1, Math.min(500, Math.round(Number(song.bpm) || 120))),
+    durationSec: Math.max(0, Math.min(14400, Math.round(Number(song.durationSec) || 240))),
+    coverAccent: String(song.coverAccent || '#7C3AED').slice(0, 24),
+    youtubeEmbedAllowed: song.youtubeEmbedAllowed !== false,
+  };
+  if (song.coverImage && !song.coverImage.startsWith('data:') && song.coverImage.length <= 900) {
+    snap.coverImage = song.coverImage;
+  }
+  if (song.youtubeId && song.youtubeId.length <= 64) {
+    snap.youtubeId = song.youtubeId;
+  }
+  if (Array.isArray(song.youtubeFallbackIds) && song.youtubeFallbackIds.length > 0) {
+    snap.youtubeFallbackIds = song.youtubeFallbackIds
+      .filter((id) => typeof id === 'string' && id.length > 0 && id.length <= 64)
+      .slice(0, 3);
+  }
+  return snap;
+}
+
+function snapshotToSong(snap: PlaybackSyncSnapshot): Song {
+  return {
+    id: snap.id,
+    title: snap.title,
+    artistId: snap.artistId,
+    artistName: snap.artistName,
+    album: snap.album,
+    genre: snap.genre || 'Outro',
+    originalKey: snap.originalKey || 'C',
+    bpm: snap.bpm || 120,
+    durationSec: snap.durationSec || 240,
+    coverAccent: snap.coverAccent || '#7C3AED',
+    coverImage: snap.coverImage,
+    youtubeId: snap.youtubeId,
+    youtubeEmbedAllowed: snap.youtubeEmbedAllowed ?? true,
+    youtubeFallbackIds: snap.youtubeFallbackIds,
+    accessCount: 1,
+    sections: [],
+    arrangements: {},
+    createdAt: new Date().toISOString().slice(0, 10),
+  };
+}
 
 const VALID_EXPLORE_TABS = new Set(['all', 'artists', 'songs', 'bands', 'albums', 'playlists']);
 const VALID_STUDIO_TABS = new Set(['sessions', 'playlists', 'chat', 'members', 'settings']);
@@ -507,7 +600,10 @@ interface StudioContextValue {
   submitReport: (songId: string, reason: ModerationReport['reason'], details: string) => void;
   requestMissingSong: (title: string, artistName: string) => void;
 
-  // Player controls
+  // Player controls & cross-device sync
+  localDevice: PlaybackDeviceEntry;
+  syncDevices: PlaybackDeviceEntry[];
+  switchPlaybackDevice: (targetDeviceId?: string) => void;
   playSong: (songId: string, options?: { queueIds?: string[]; queueLabel?: string; instrument?: InstrumentType; transpose?: number }) => void;
   playPlaylist: (playlistId: string) => void;
   togglePlayPause: () => void;
@@ -578,14 +674,20 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   });
   const [pendingLinkInvite, setPendingLinkInvite] = useState<CloudStudioInvite | null>(null);
 
-  const planTier: PlanTier = useMemo(() => {
-    if (!user) return 'free';
-    if (user.provider === 'google' && isProWhitelistedEmail(user.email)) return 'pro';
-    return user.planTier === 'pro' ? 'pro' : 'free';
-  }, [user]);
-  const isPro = planTier === 'pro';
-  const planQuotas = useMemo(() => PLAN_QUOTAS[planTier], [planTier]);
+  const planTier: PlanTier = 'pro';
+  const isPro = true;
+  const planQuotas = useMemo(() => PLAN_QUOTAS.pro, []);
   const offlineStageSongIds = useMemo(() => Object.keys(offlineStageCache), [offlineStageCache]);
+
+  const localDevice = useMemo(() => detectLocalDevice(), []);
+  const [syncDevices, setSyncDevices] = useState<PlaybackDeviceEntry[]>(() => [localDevice]);
+  const syncDevicesMapRef = useRef<Record<string, PlaybackDeviceEntry>>({
+    [localDevice.id]: localDevice,
+  });
+  const lastSentCommandIdRef = useRef<string>('');
+  const lastProcessedCommandIdRef = useRef<string>('');
+  const registeredDeviceSessionRef = useRef<string>('');
+  const seekSyncTimerRef = useRef<number | null>(null);
 
   const [player, setPlayer] = useState<PlayerState>({
     currentSongId: null,
@@ -604,6 +706,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     playbackMode: 'youtube',
     loopStartSec: null,
     loopEndSec: null,
+    activeDeviceId: localDevice.id,
+    activeDeviceName: localDevice.name,
+    activeDeviceType: localDevice.type,
   });
 
   const playerRef = useRef<PlayerState>(player);
@@ -751,7 +856,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         .map((w) => w[0]?.toUpperCase() || '')
         .join('');
 
-      const initialTier = resolvePlanTier(fbUser.email, fbUser.emailVerified);
+      const initialTier: PlanTier = 'pro';
       let profile: UserProfile = {
         id: fbUser.uid,
         name: fbUser.displayName || 'Músico Synora',
@@ -771,8 +876,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const snap = await getDoc(userDocRef);
         if (snap.exists()) {
           const data = snap.data() as Record<string, unknown>;
-          const resolvedTier = resolvePlanTier(fbUser.email, fbUser.emailVerified, data.planTier);
-          const resolvedLabel = getPlanLabel(resolvedTier);
+          const resolvedLabel = getPlanLabel('pro');
           profile = {
             ...profile,
             name: String(data.name || profile.name),
@@ -780,24 +884,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             mainInstrument: (data.mainInstrument as InstrumentType) || profile.mainInstrument,
             // Use custom uploaded photo if user saved one, otherwise always default to Google account photoURL!
             avatarImage: data.photoURL ? String(data.photoURL) : fbUser.photoURL || undefined,
-            planTier: resolvedTier,
+            planTier: 'pro',
             planLabel: resolvedLabel,
           };
-          if (
-            data.planTier !== resolvedTier ||
-            data.planLabel !== resolvedLabel ||
-            (isProWhitelistedEmail(fbUser.email) && data.planTier !== 'pro')
-          ) {
-            void setDoc(
-              userDocRef,
-              {
-                planTier: resolvedTier,
-                planLabel: resolvedLabel,
-                updatedAt: new Date().toISOString(),
-              },
-              { merge: true }
-            ).catch(() => {});
-          }
         } else {
           await setDoc(userDocRef, {
             uid: fbUser.uid,
@@ -856,25 +945,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const data = docSnap.data() as Studio;
           cloudStudioMap.set(docSnap.id, { ...data, id: data.id || docSnap.id });
         }
-        const cloudStudios = Array.from(cloudStudioMap.values()).map((st) => {
-          const base: Studio = {
-            ...st,
-            invites: stripResolvedStudioInvites(st, resolvedInviteIdsRef.current),
-          };
-          if (
-            profile.planTier === 'pro' &&
-            base.ownerId === fbUser.uid &&
-            (base.planName !== 'Plano Pro' || (base.maxSessions ?? 0) < 50)
-          ) {
-            void updateDoc(doc(db, 'studios', base.id), {
-              planName: 'Plano Pro',
-              maxSessions: 50,
-              updatedAt: new Date().toISOString(),
-            }).catch(() => {});
-            return { ...base, planName: 'Plano Pro', maxSessions: 50 };
-          }
-          return base;
-        });
+        const cloudStudios = Array.from(cloudStudioMap.values()).map((st) => ({
+          ...st,
+          invites: stripResolvedStudioInvites(st, resolvedInviteIdsRef.current),
+        }));
         if (cloudStudios.length > 0) {
           setLocal((prev) => {
             const merged = [...cloudStudios];
@@ -1481,6 +1555,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [allSongs, offlineStageCache]
   );
 
+  const getSongByIdRef = useRef(getSongById);
+  getSongByIdRef.current = getSongById;
+
   const getOfflineCachedSong = useCallback(
     (songId: string) => offlineStageCache[songId],
     [offlineStageCache]
@@ -1488,10 +1565,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const toggleOfflineStageSong = useCallback(
     (songId: string) => {
-      if (!isPro) {
-        openUpgradeModal('Salvar cifras e partituras para acesso offline de palco faz parte do Plano Pro.');
-        return;
-      }
       const alreadySaved = Boolean(offlineStageCache[songId]);
       if (alreadySaved) {
         setOfflineStageCache((prev) => {
@@ -1520,7 +1593,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       showToast('Cifra e partitura salvas no dispositivo para acesso offline no palco.');
     },
-    [isPro, offlineStageCache, getSongById, openUpgradeModal, showToast]
+    [offlineStageCache, getSongById, showToast]
   );
 
   // Dynamically enrich ANY song with real LRCLIB lyrics, real Deezer BPM/preview, and real verified YouTube video!
@@ -1745,8 +1818,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         bio: 'Músico colaborador na Synora.',
         mainInstrument: instrument,
         initials: initials || 'MS',
-        planTier: 'free',
-        planLabel: 'Plano Free',
+        planTier: 'pro',
+        planLabel: 'Synora Completo',
         joinedAt: new Date().toISOString().slice(0, 10),
         provider: 'demo',
       };
@@ -1793,8 +1866,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               photoURL: updated.avatarImage || '',
               bio: updated.bio,
               mainInstrument: updated.mainInstrument,
-              planTier: updated.planTier || 'free',
-              planLabel: updated.planLabel || 'Plano Free',
+              planTier: 'pro',
+              planLabel: 'Synora Completo',
               joinedAt: updated.joinedAt,
               provider: updated.provider,
               updatedAt: new Date().toISOString(),
@@ -1915,18 +1988,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return null;
         }
         const studioPlaylistsCount = local.playlists.filter((p) => p.studioId === studioId).length;
-        if (studioPlaylistsCount >= planQuotas.maxPlaylistsPerStudio) {
-          openUpgradeModal(
-            'No Plano Free você pode criar 1 playlist por Estúdio. No Plano Pro as playlists do grupo são ilimitadas!'
-          );
+        if (studioPlaylistsCount >= 50) {
+          showToast(t.studio.limitReachedTitle);
           return null;
         }
       } else {
         const personalPlaylistsCount = local.playlists.filter((p) => !p.studioId).length;
-        if (personalPlaylistsCount >= planQuotas.maxPersonalPlaylists) {
-          openUpgradeModal(
-            'Você atingiu o limite de 3 playlists pessoais do Plano Free. Assine o Plano Pro para criar playlists ilimitadas!'
-          );
+        if (personalPlaylistsCount >= 100) {
+          showToast('Você atingiu o limite máximo de 100 playlists pessoais.');
           return null;
         }
       }
@@ -1950,12 +2019,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [
       user,
       local.playlists,
-      planQuotas.maxPersonalPlaylists,
-      planQuotas.maxPlaylistsPerStudio,
       getUserRoleInStudio,
-      openUpgradeModal,
       savePlaylistCloud,
       showToast,
+      t.studio.limitReachedTitle,
     ]
   );
 
@@ -2119,10 +2186,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       if (!existingId) {
         const userAuthorialCount = authorialSongs.filter((s) => s.authorId === user.id).length;
-        if (userAuthorialCount >= planQuotas.maxAuthorialSongs) {
-          openUpgradeModal(
-            'Você atingiu o limite de 3 músicas autorais do Plano Free. Desbloqueie criações ilimitadas e destaque no catálogo com o Plano Pro!'
-          );
+        if (userAuthorialCount >= 100) {
+          showToast('Você atingiu o limite máximo de 100 músicas autorais.');
           return null;
         }
       }
@@ -2131,7 +2196,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ...songData,
         id: existingId || `song-auth-${Date.now()}`,
         isAuthorial: true,
-        proFeatured: isPro,
+        proFeatured: false,
         authorId: user.id,
         artistId: user.id,
         accessCount: prevSong?.accessCount ?? 1,
@@ -2156,7 +2221,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           durationSec: created.durationSec,
           coverAccent: created.coverAccent,
           isAuthorial: true,
-          proFeatured: Boolean(created.proFeatured),
+          proFeatured: false,
           visibility: created.visibility || 'private',
           youtubeEmbedAllowed: created.youtubeEmbedAllowed ?? true,
           accessCount: created.accessCount,
@@ -2189,7 +2254,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       showToast(existingId ? 'Composição atualizada.' : 'Composição autoral salva!');
       return created;
     },
-    [user, authorialSongs, isPro, planQuotas.maxAuthorialSongs, openUpgradeModal, showToast]
+    [user, authorialSongs, showToast]
   );
 
   const deleteAuthorialSong = useCallback(
@@ -2253,8 +2318,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             avatarInitials: (st.avatarInitials || 'ST').slice(0, 10),
             coverImage: st.coverImage && st.coverImage.length <= 350000 ? st.coverImage : '',
             accentColor: (st.accentColor || '#7C3AED').slice(0, 24),
-            planName: (st.planName || 'Plano Free').slice(0, 40),
-            maxSessions: Math.min(50, Math.max(0, Number(st.maxSessions ?? 2))),
+            planName: (st.planName || 'Synora Completo').slice(0, 40),
+            maxSessions: Math.min(50, Math.max(0, Number(st.maxSessions ?? 50))),
             memberUids,
             memberRoles,
             members: boundedMembers,
@@ -2312,10 +2377,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return null;
       }
       const ownedStudiosCount = myStudios.filter((st) => st.ownerId === user.id).length;
-      if (ownedStudiosCount >= planQuotas.maxStudios) {
-        openUpgradeModal(
-          'O Plano Free permite criar 1 Estúdio próprio. No Plano Pro crie Estúdios ilimitados para suas bandas e ministérios!'
-        );
+      if (ownedStudiosCount >= 20) {
+        showToast('Você atingiu o limite máximo de 20 Studios.');
         return null;
       }
       const cleanName = name.trim() || `Studio de ${user.name.split(' ')[0]}`;
@@ -2337,8 +2400,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         avatarInitials: initials,
         coverImage: coverImage.trim() || undefined,
         accentColor: '#7C3AED',
-        planName: isPro ? 'Plano Pro' : 'Plano Free',
-        maxSessions: planQuotas.maxSessionsPerStudio,
+        planName: 'Synora Completo',
+        maxSessions: 50,
         members: [
           {
             id: `mem-${user.id}`,
@@ -2371,10 +2434,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [
       user,
       myStudios,
-      isPro,
-      planQuotas.maxStudios,
-      planQuotas.maxSessionsPerStudio,
-      openUpgradeModal,
       saveStudioCloud,
       showToast,
     ]
@@ -2477,12 +2536,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('Visualizadores têm acesso apenas de leitura neste Studio.');
         return { ok: false };
       }
-      const studioIsPro = isPro || activeStudio.planName === 'Plano Pro';
-      const effectiveMax = studioIsPro ? 50 : Math.min(activeStudio.maxSessions || 2, 2);
+      const effectiveMax = 50;
       if (activeStudio.sessions.length >= effectiveMax) {
-        openUpgradeModal(
-          'Você atingiu o limite de 2 sessões ativas no Plano Free. Assine o Plano Pro para criar sessões ilimitadas!'
-        );
         showToast(t.studio.limitReachedTitle);
         return { ok: false, error: t.studio.limitReachedTitle };
       }
@@ -2503,8 +2558,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       user,
       activeStudio,
       activeStudioRole,
-      isPro,
-      openUpgradeModal,
       updateActiveStudio,
       showToast,
       t.studio.limitReachedTitle,
@@ -2719,12 +2772,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('Este integrante já faz parte do Studio.');
         return null;
       }
-      const studioIsPro = isPro || activeStudio.planName === 'Plano Pro';
-      const maxMembers = studioIsPro ? 50 : 5;
+      const maxMembers = 50;
       if (activeStudio.members.length >= maxMembers) {
-        openUpgradeModal(
-          'O Plano Free permite até 5 membros por Estúdio. Assine o Plano Pro para liberar até 50 integrantes!'
-        );
         showToast(`Limite de ${maxMembers} membros atingido.`);
         return null;
       }
@@ -2810,7 +2859,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       showToast(`Convite enviado para ${cleanEmail}! Link pronto para compartilhar.`);
       return { inviteId, shareUrl };
     },
-    [activeStudio, activeStudioRole, isPro, user, openUpgradeModal, getInviteShareUrl, saveStudioCloud, showToast]
+    [activeStudio, activeStudioRole, user, getInviteShareUrl, saveStudioCloud, showToast]
   );
 
   const addMemberDirect = useCallback(
@@ -2820,12 +2869,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('Apenas o Administrador pode adicionar integrantes.');
         return;
       }
-      const studioIsPro = isPro || activeStudio.planName === 'Plano Pro';
-      const maxMembers = studioIsPro ? 50 : 5;
+      const maxMembers = 50;
       if (activeStudio.members.length >= maxMembers) {
-        openUpgradeModal(
-          'O Plano Free permite até 5 membros por Estúdio. Assine o Plano Pro para liberar até 50 integrantes!'
-        );
         showToast(`Limite de ${maxMembers} membros atingido.`);
         return;
       }
@@ -2866,7 +2911,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       if (added) showToast(`Integrante "${displayName}" adicionado ao Studio.`);
     },
-    [activeStudio, activeStudioRole, isPro, openUpgradeModal, updateActiveStudio, showToast]
+    [activeStudio, activeStudioRole, updateActiveStudio, showToast]
   );
 
   const removeStudioMember = useCallback(
@@ -3232,7 +3277,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const submitReport = useCallback(
     (songId: string, reason: ModerationReport['reason'], details: string) => {
       const song = getSongById(songId);
-      const priority: ModerationReport['priority'] = isPro ? 'pro' : 'standard';
+      const priority: ModerationReport['priority'] = 'standard';
       const report: ModerationReport = {
         id: `rep-${Date.now()}`,
         songId,
@@ -3249,13 +3294,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           reporterId: auth.currentUser.uid,
         }).catch((err) => handleFirestoreError(err, OperationType.WRITE, `reports/${report.id}`));
       }
-      showToast(
-        isPro
-          ? 'Solicitação enviada com prioridade Pro para a moderação!'
-          : 'Solicitação enviada para a fila padrão de moderação.'
-      );
+      showToast('Solicitação enviada para a fila de moderação.');
     },
-    [getSongById, isPro, showToast]
+    [getSongById, showToast]
   );
 
   const requestMissingSong = useCallback(
@@ -3270,7 +3311,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         .toLowerCase()
         .replace(/[^a-z0-9_-]+/g, '-')
         .slice(0, 100);
-      const priority: ModerationReport['priority'] = isPro ? 'pro' : 'standard';
+      const priority: ModerationReport['priority'] = 'standard';
       const report: ModerationReport = {
         id: `req-${Date.now()}`,
         songId: safeId || `missing-${Date.now()}`,
@@ -3287,13 +3328,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           reporterId: auth.currentUser.uid,
         }).catch((err) => handleFirestoreError(err, OperationType.WRITE, `reports/${report.id}`));
       }
-      showToast(
-        isPro
-          ? `Pedido de "${cleanTitle}" enviado para a fila prioritária Pro!`
-          : `Pedido de "${cleanTitle}" enviado para a fila padrão de inclusão.`
-      );
+      showToast(`Pedido de "${cleanTitle}" enviado para a fila de inclusão.`);
     },
-    [user, isPro, showToast]
+    [user, showToast]
   );
 
   const recordListeningProgress = useCallback(
@@ -3333,11 +3370,161 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
   }, []);
 
+  const syncPlaybackToCloud = useCallback(
+    (
+      nextState: PlayerState,
+      override?: { targetDevice?: PlaybackDeviceEntry; commandId?: string }
+    ) => {
+      const fbUser = auth.currentUser;
+      if (!fbUser || !fbUser.emailVerified) return;
+      const uid = fbUser.uid;
+      const nowMs = Date.now();
+
+      let target: PlaybackDeviceEntry = override?.targetDevice || localDevice;
+      if (!override?.targetDevice && nextState.activeDeviceId) {
+        if (nextState.activeDeviceId === localDevice.id) {
+          target = localDevice;
+        } else {
+          const known = syncDevicesMapRef.current[nextState.activeDeviceId];
+          target = known || {
+            id: nextState.activeDeviceId,
+            name: nextState.activeDeviceName || 'Outro dispositivo',
+            type: nextState.activeDeviceType || 'desktop',
+            lastSeenMs: nowMs,
+          };
+        }
+      }
+
+      const mergedDevices: Record<string, PlaybackDeviceEntry> = {
+        ...syncDevicesMapRef.current,
+        [localDevice.id]: {
+          id: localDevice.id,
+          name: localDevice.name.slice(0, 80),
+          type: localDevice.type,
+          lastSeenMs: nowMs,
+        },
+      };
+      if (target.id !== localDevice.id) {
+        mergedDevices[target.id] = {
+          id: target.id.slice(0, 128),
+          name: target.name.slice(0, 80),
+          type: target.type === 'mobile' ? 'mobile' : 'desktop',
+          lastSeenMs: mergedDevices[target.id]?.lastSeenMs || nowMs,
+        };
+      }
+
+      const sortedEntries = Object.values(mergedDevices)
+        .sort((a, b) => {
+          if (a.id === localDevice.id) return -1;
+          if (b.id === localDevice.id) return 1;
+          if (a.id === target.id) return -1;
+          if (b.id === target.id) return 1;
+          return (b.lastSeenMs || 0) - (a.lastSeenMs || 0);
+        })
+        .slice(0, 12);
+
+      const boundedDevices: Record<string, PlaybackDeviceEntry> = {};
+      for (const dev of sortedEntries) {
+        boundedDevices[dev.id] = {
+          id: dev.id.slice(0, 128),
+          name: dev.name.slice(0, 80),
+          type: dev.type === 'mobile' ? 'mobile' : 'desktop',
+          lastSeenMs: Number(dev.lastSeenMs) || nowMs,
+        };
+      }
+      syncDevicesMapRef.current = boundedDevices;
+      setSyncDevices(Object.values(boundedDevices));
+
+      const commandId =
+        override?.commandId ||
+        `cmd-${nowMs}-${Math.random().toString(36).slice(2, 7)}`;
+      lastSentCommandIdRef.current = commandId;
+
+      const payload: Record<string, unknown> = {
+        uid,
+        activeDeviceId: target.id.slice(0, 128),
+        activeDeviceName: target.name.slice(0, 80),
+        activeDeviceType: target.type === 'mobile' ? 'mobile' : 'desktop',
+        isPlaying: Boolean(nextState.isPlaying),
+        commandId,
+        devices: boundedDevices,
+        updatedAt: new Date(nowMs).toISOString(),
+      };
+
+      if (nextState.currentSongId) {
+        const safeSongId = nextState.currentSongId.slice(0, 128);
+        payload.songId = safeSongId;
+        const currentSongObj = getSongByIdRef.current(nextState.currentSongId);
+        if (currentSongObj) {
+          payload.songSnapshot = buildCompactSongSnapshot(currentSongObj);
+        }
+        const qIds = (
+          nextState.queueSongIds.length > 0 ? nextState.queueSongIds : [safeSongId]
+        ).slice(0, 100);
+        const qIdx = Math.max(
+          0,
+          Math.min(Math.max(0, qIds.length - 1), Math.floor(nextState.queueIndex || 0))
+        );
+        payload.queueSongIds = qIds;
+        payload.queueIndex = qIdx;
+
+        const qStart = Math.max(0, qIdx - 5);
+        const qSlice = qIds.slice(qStart, qStart + 25);
+        const seenSnapIds = new Set<string>();
+        const qSnaps: PlaybackSyncSnapshot[] = [];
+        for (const qId of qSlice) {
+          if (seenSnapIds.has(qId)) continue;
+          seenSnapIds.add(qId);
+          const qSong = getSongByIdRef.current(qId);
+          if (qSong) qSnaps.push(buildCompactSongSnapshot(qSong));
+        }
+        if (qSnaps.length > 0) {
+          payload.queueSnapshots = qSnaps;
+        }
+        if (nextState.queueLabel) {
+          payload.queueLabel = nextState.queueLabel.slice(0, 140);
+        }
+        if (VALID_INSTRUMENTS.has(nextState.activeInstrument)) {
+          payload.activeInstrument = nextState.activeInstrument;
+        }
+        payload.transposeSteps = Math.max(
+          -12,
+          Math.min(12, Math.round(Number(nextState.transposeSteps) || 0))
+        );
+        payload.positionSec = Math.max(
+          0,
+          Math.min(14400, Math.floor(Number(nextState.currentTimeSec) || 0))
+        );
+        payload.durationSec = Math.max(
+          0,
+          Math.min(14400, Math.floor(Number(nextState.durationSec) || 240))
+        );
+        payload.positionUpdatedAtMs = nowMs;
+      } else {
+        payload.songId = '';
+        payload.queueSongIds = [];
+        payload.queueIndex = 0;
+        payload.positionSec = 0;
+        payload.durationSec = 0;
+        payload.positionUpdatedAtMs = nowMs;
+      }
+
+      void setDoc(doc(db, 'playbackSync', uid), payload, { merge: true }).catch((err) =>
+        handleFirestoreError(err, OperationType.WRITE, `playbackSync/${uid}`)
+      );
+    },
+    [localDevice]
+  );
+
   const stopAndClosePlayer = useCallback(() => {
+    if (seekSyncTimerRef.current) {
+      window.clearTimeout(seekSyncTimerRef.current);
+      seekSyncTimerRef.current = null;
+    }
     youtubePlayer.stop();
     audioEngine.stopBackgroundSession();
-    setPlayer((prev) => ({
-      ...prev,
+    const nextState: PlayerState = {
+      ...playerRef.current,
       currentSongId: null,
       queueSongIds: [],
       queueIndex: 0,
@@ -3347,53 +3534,71 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       durationSec: 0,
       loopStartSec: null,
       loopEndSec: null,
-    }));
-  }, []);
+      activeDeviceId: localDevice.id,
+      activeDeviceName: localDevice.name,
+      activeDeviceType: localDevice.type,
+    };
+    setPlayer(nextState);
+    syncPlaybackToCloud(nextState, { targetDevice: localDevice });
+  }, [localDevice, syncPlaybackToCloud]);
 
   const startTrackAudio = useCallback(
     (
       song: Song,
       volume: number,
-      muted: boolean
+      muted: boolean,
+      startSec = 0
     ): { ok: boolean; mode: 'youtube'; durationSec: number } => {
       youtubePlayer.pauseInline();
 
       audioEngine.startBackgroundSession();
 
-      const launchYoutubeCandidates = (ytCandidates: string[]) => {
+      const launchYoutubeCandidates = (ytCandidates: string[], resumeAtSec: number) => {
         ytFallbackRef.current = { songId: song.id, candidates: ytCandidates, index: 0 };
 
         const launchCandidate = (vid: string) => {
-          void youtubePlayer.loadAndPlay(vid, volume, muted, {
-            onDuration: (dur) => {
-              if (playerRef.current.currentSongId === song.id && dur > 0) {
-                setPlayer((prev) => ({ ...prev, durationSec: dur }));
-              }
+          void youtubePlayer.loadAndPlay(
+            vid,
+            volume,
+            muted,
+            {
+              onDuration: (dur) => {
+                if (playerRef.current.currentSongId === song.id && dur > 0) {
+                  setPlayer((prev) => ({ ...prev, durationSec: dur }));
+                }
+              },
+              onEnded: () => {
+                if (playerRef.current.currentSongId !== song.id) return;
+                if (
+                  playerRef.current.activeDeviceId &&
+                  playerRef.current.activeDeviceId !== localDevice.id
+                ) {
+                  return;
+                }
+                if (playerRef.current.repeat === 'one') {
+                  youtubePlayer.seekTo(0);
+                  youtubePlayer.play();
+                  setPlayer((prev) => ({ ...prev, currentTimeSec: 0 }));
+                } else {
+                  advanceNextTrackRef.current();
+                }
+              },
+              onError: () => {
+                if (playerRef.current.currentSongId !== song.id) return;
+                const nextIdx = ytFallbackRef.current.index + 1;
+                if (
+                  ytFallbackRef.current.songId === song.id &&
+                  nextIdx < ytFallbackRef.current.candidates.length
+                ) {
+                  ytFallbackRef.current.index = nextIdx;
+                  launchCandidate(ytFallbackRef.current.candidates[nextIdx]);
+                } else {
+                  triggerUnavailable(song);
+                }
+              },
             },
-            onEnded: () => {
-              if (playerRef.current.currentSongId !== song.id) return;
-              if (playerRef.current.repeat === 'one') {
-                youtubePlayer.seekTo(0);
-                youtubePlayer.play();
-                setPlayer((prev) => ({ ...prev, currentTimeSec: 0 }));
-              } else {
-                advanceNextTrackRef.current();
-              }
-            },
-            onError: () => {
-              if (playerRef.current.currentSongId !== song.id) return;
-              const nextIdx = ytFallbackRef.current.index + 1;
-              if (
-                ytFallbackRef.current.songId === song.id &&
-                nextIdx < ytFallbackRef.current.candidates.length
-              ) {
-                ytFallbackRef.current.index = nextIdx;
-                launchCandidate(ytFallbackRef.current.candidates[nextIdx]);
-              } else {
-                triggerUnavailable(song);
-              }
-            },
-          });
+            resumeAtSec
+          );
         };
 
         launchCandidate(ytCandidates[0]);
@@ -3407,7 +3612,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!song.isAuthorial && !enrichedSongsRef.current.has(song.id)) {
         youtubePlayer.stop();
         void ensureSongDetails(song.id).then((enriched) => {
-          if (playerRef.current.currentSongId !== song.id || !playerRef.current.isPlaying) {
+          if (
+            playerRef.current.currentSongId !== song.id ||
+            !playerRef.current.isPlaying ||
+            (playerRef.current.activeDeviceId &&
+              playerRef.current.activeDeviceId !== localDevice.id)
+          ) {
             return;
           }
           const target = enriched || song;
@@ -3418,14 +3628,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ].filter((id, idx, arr) => Boolean(id) && arr.indexOf(id) === idx);
 
           if (resolvedCandidates.length > 0) {
-            launchYoutubeCandidates(resolvedCandidates);
+            launchYoutubeCandidates(resolvedCandidates, startSec);
             setPlayer((prev) =>
               prev.currentSongId === song.id
                 ? {
                     ...prev,
                     playbackMode: 'youtube',
                     durationSec: target.durationSec || prev.durationSec,
-                    currentTimeSec: 0,
+                    currentTimeSec: startSec > 0 ? startSec : prev.currentTimeSec,
                   }
                 : prev
             );
@@ -3437,7 +3647,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       if (ytCandidates.length > 0) {
-        launchYoutubeCandidates(ytCandidates);
+        launchYoutubeCandidates(ytCandidates, startSec);
         return { ok: true, mode: 'youtube', durationSec: song.durationSec || 240 };
       }
 
@@ -3445,8 +3655,282 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       audioEngine.stopBackgroundSession();
       return { ok: false, mode: 'youtube', durationSec: song.durationSec || 240 };
     },
-    [ensureSongDetails, triggerUnavailable]
+    [ensureSongDetails, triggerUnavailable, localDevice.id]
   );
+
+  // Real-time Cross-Device Playback Sync listener (same Google account across phone & computer)
+  useEffect(() => {
+    const fbUser = auth.currentUser;
+    if (!authReady || !fbUser || !fbUser.emailVerified || !user || user.provider !== 'google') {
+      registeredDeviceSessionRef.current = '';
+      syncDevicesMapRef.current = { [localDevice.id]: localDevice };
+      setSyncDevices([localDevice]);
+      return;
+    }
+
+    const uid = fbUser.uid;
+    const syncRef = doc(db, 'playbackSync', uid);
+
+    const unsub = onSnapshot(
+      syncRef,
+      (snap) => {
+        const nowMs = Date.now();
+        if (!snap.exists()) {
+          const regKey = `${uid}:${localDevice.id}`;
+          if (registeredDeviceSessionRef.current !== regKey && !playerRef.current.currentSongId) {
+            registeredDeviceSessionRef.current = regKey;
+            const regCmd = `reg-${nowMs}`;
+            lastSentCommandIdRef.current = regCmd;
+            void setDoc(syncRef, {
+              uid,
+              activeDeviceId: localDevice.id,
+              activeDeviceName: localDevice.name,
+              activeDeviceType: localDevice.type,
+              songId: '',
+              queueSongIds: [],
+              queueIndex: 0,
+              isPlaying: false,
+              positionSec: 0,
+              durationSec: 0,
+              positionUpdatedAtMs: nowMs,
+              commandId: regCmd,
+              devices: {
+                [localDevice.id]: { ...localDevice, lastSeenMs: nowMs },
+              },
+              updatedAt: new Date(nowMs).toISOString(),
+            }).catch((err) => handleFirestoreError(err, OperationType.WRITE, `playbackSync/${uid}`));
+          }
+          return;
+        }
+
+        const data = snap.data() as {
+          activeDeviceId?: string;
+          activeDeviceName?: string;
+          activeDeviceType?: PlaybackDeviceType;
+          songId?: string;
+          songSnapshot?: PlaybackSyncSnapshot;
+          queueSongIds?: string[];
+          queueSnapshots?: PlaybackSyncSnapshot[];
+          queueIndex?: number;
+          queueLabel?: string;
+          activeInstrument?: InstrumentType;
+          transposeSteps?: number;
+          isPlaying?: boolean;
+          positionSec?: number;
+          durationSec?: number;
+          positionUpdatedAtMs?: number;
+          commandId?: string;
+          devices?: Record<string, PlaybackDeviceEntry>;
+        };
+
+        const rawDevices = data.devices && typeof data.devices === 'object' ? data.devices : {};
+        const mergedDevices: Record<string, PlaybackDeviceEntry> = { ...rawDevices };
+        const existingLocal = mergedDevices[localDevice.id];
+        const needsDeviceRegister =
+          !existingLocal || nowMs - (existingLocal.lastSeenMs || 0) > 10 * 60_000;
+
+        mergedDevices[localDevice.id] = {
+          id: localDevice.id,
+          name: localDevice.name,
+          type: localDevice.type,
+          lastSeenMs: existingLocal?.lastSeenMs || nowMs,
+        };
+        syncDevicesMapRef.current = mergedDevices;
+        const sortedList = Object.values(mergedDevices).sort((a, b) => {
+          if (a.id === localDevice.id) return -1;
+          if (b.id === localDevice.id) return 1;
+          return (b.lastSeenMs || 0) - (a.lastSeenMs || 0);
+        });
+        setSyncDevices(sortedList);
+
+        const regKey = `${uid}:${localDevice.id}`;
+        if (needsDeviceRegister && registeredDeviceSessionRef.current !== regKey) {
+          registeredDeviceSessionRef.current = regKey;
+          const updatedMap = {
+            ...mergedDevices,
+            [localDevice.id]: { ...localDevice, lastSeenMs: nowMs },
+          };
+          const boundedEntries = Object.values(updatedMap)
+            .sort((a, b) => (b.lastSeenMs || 0) - (a.lastSeenMs || 0))
+            .slice(0, 12);
+          const boundedMap: Record<string, PlaybackDeviceEntry> = {};
+          for (const d of boundedEntries) boundedMap[d.id] = d;
+          syncDevicesMapRef.current = boundedMap;
+          void setDoc(
+            syncRef,
+            {
+              devices: boundedMap,
+              updatedAt: new Date(nowMs).toISOString(),
+            },
+            { merge: true }
+          ).catch(() => {});
+        }
+
+        if (
+          !data.commandId ||
+          data.commandId === lastSentCommandIdRef.current ||
+          data.commandId === lastProcessedCommandIdRef.current
+        ) {
+          return;
+        }
+        lastProcessedCommandIdRef.current = data.commandId;
+
+        const incomingSnaps: PlaybackSyncSnapshot[] = [
+          ...(data.songSnapshot ? [data.songSnapshot] : []),
+          ...(Array.isArray(data.queueSnapshots) ? data.queueSnapshots : []),
+        ];
+        if (incomingSnaps.length > 0) {
+          setExternalSongs((prev) => {
+            let changed = false;
+            const next = { ...prev };
+            for (const sn of incomingSnaps) {
+              if (!sn?.id) continue;
+              const existing = next[sn.id];
+              if (!existing) {
+                next[sn.id] = snapshotToSong(sn);
+                changed = true;
+              } else if (!existing.youtubeId && sn.youtubeId) {
+                next[sn.id] = {
+                  ...existing,
+                  youtubeId: sn.youtubeId,
+                  youtubeFallbackIds: sn.youtubeFallbackIds || existing.youtubeFallbackIds,
+                };
+                changed = true;
+              }
+            }
+            return changed ? next : prev;
+          });
+        }
+
+        const remoteSongId = data.songId || '';
+        const prevPlayer = playerRef.current;
+
+        if (!remoteSongId) {
+          youtubePlayer.stop();
+          audioEngine.stopBackgroundSession();
+          setPlayer((prev) => ({
+            ...prev,
+            currentSongId: null,
+            queueSongIds: [],
+            queueIndex: 0,
+            queueLabel: '',
+            isPlaying: false,
+            currentTimeSec: 0,
+            durationSec: 0,
+            loopStartSec: null,
+            loopEndSec: null,
+            activeDeviceId: data.activeDeviceId || localDevice.id,
+            activeDeviceName: data.activeDeviceName || localDevice.name,
+            activeDeviceType: data.activeDeviceType || localDevice.type,
+          }));
+          return;
+        }
+
+        const elapsedSec =
+          data.isPlaying && typeof data.positionUpdatedAtMs === 'number'
+            ? Math.max(0, Math.floor((nowMs - data.positionUpdatedAtMs) / 1000))
+            : 0;
+        const durationSec = Math.max(0, Math.floor(Number(data.durationSec) || 240));
+        const rawLivePos = Math.max(0, Math.floor((Number(data.positionSec) || 0) + elapsedSec));
+        const livePos = durationSec > 0 ? Math.min(durationSec, rawLivePos) : rawLivePos;
+        const queueIds =
+          Array.isArray(data.queueSongIds) && data.queueSongIds.length > 0
+            ? data.queueSongIds
+            : [remoteSongId];
+        const queueIndex =
+          typeof data.queueIndex === 'number'
+            ? Math.max(0, Math.min(queueIds.length - 1, data.queueIndex))
+            : Math.max(0, queueIds.indexOf(remoteSongId));
+        const inst =
+          data.activeInstrument && VALID_INSTRUMENTS.has(data.activeInstrument)
+            ? data.activeInstrument
+            : prevPlayer.activeInstrument;
+        const transposeSteps =
+          typeof data.transposeSteps === 'number' ? data.transposeSteps : prevPlayer.transposeSteps;
+
+        if (data.activeDeviceId !== localDevice.id) {
+          // Another device owns audio output: pause local YouTube and mirror remote player state
+          youtubePlayer.pause();
+          audioEngine.pauseBackgroundSession();
+          setPlayer((prev) => ({
+            ...prev,
+            currentSongId: remoteSongId,
+            queueSongIds: queueIds,
+            queueIndex,
+            queueLabel: data.queueLabel || prev.queueLabel || 'Reprodução',
+            isPlaying: Boolean(data.isPlaying),
+            currentTimeSec: livePos,
+            durationSec: durationSec || prev.durationSec,
+            activeInstrument: inst,
+            transposeSteps,
+            playbackMode: 'youtube',
+            activeDeviceId: data.activeDeviceId,
+            activeDeviceName: data.activeDeviceName || 'Outro dispositivo',
+            activeDeviceType: data.activeDeviceType || 'desktop',
+          }));
+          return;
+        }
+
+        // Playback is assigned to THIS device (transferred here or controlled remotely)
+        const targetSong =
+          getSongByIdRef.current(remoteSongId) ||
+          (data.songSnapshot ? snapshotToSong(data.songSnapshot) : undefined);
+        const wasRemoteBefore =
+          Boolean(prevPlayer.activeDeviceId) && prevPlayer.activeDeviceId !== localDevice.id;
+
+        setPlayer((prev) => ({
+          ...prev,
+          currentSongId: remoteSongId,
+          queueSongIds: queueIds,
+          queueIndex,
+          queueLabel: data.queueLabel || prev.queueLabel || 'Reprodução',
+          isPlaying: Boolean(data.isPlaying),
+          currentTimeSec: livePos,
+          durationSec: durationSec || targetSong?.durationSec || prev.durationSec,
+          activeInstrument: inst,
+          transposeSteps,
+          playbackMode: 'youtube',
+          activeDeviceId: localDevice.id,
+          activeDeviceName: localDevice.name,
+          activeDeviceType: localDevice.type,
+        }));
+
+        if (!data.isPlaying) {
+          youtubePlayer.pause();
+          audioEngine.pauseBackgroundSession();
+          if (
+            youtubePlayer.isActive() &&
+            Math.abs(youtubePlayer.getCurrentTime() - livePos) > 2
+          ) {
+            youtubePlayer.seekTo(livePos);
+          }
+          return;
+        }
+
+        if (targetSong) {
+          const sameSongAlreadyActive =
+            prevPlayer.currentSongId === remoteSongId && youtubePlayer.isActive();
+          if (sameSongAlreadyActive) {
+            if (Math.abs(youtubePlayer.getCurrentTime() - livePos) > 2) {
+              youtubePlayer.seekTo(livePos);
+            }
+            audioEngine.startBackgroundSession();
+            youtubePlayer.play();
+          } else {
+            startTrackAudio(targetSong, prevPlayer.volume, prevPlayer.muted, livePos);
+          }
+          if (wasRemoteBefore) {
+            showToast(`Reprodução transferida para ${localDevice.name}.`);
+          }
+        }
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.GET, `playbackSync/${uid}`);
+      }
+    );
+
+    return () => unsub();
+  }, [authReady, user?.id, user?.provider, localDevice, startTrackAudio, showToast]);
 
   const playSong = useCallback(
     (
@@ -3456,20 +3940,25 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const song = getSongById(songId);
       if (!song) return;
 
+      if (seekSyncTimerRef.current) {
+        window.clearTimeout(seekSyncTimerRef.current);
+        seekSyncTimerRef.current = null;
+      }
+
       youtubePlayer.pauseInline();
       const queue = options?.queueIds && options.queueIds.length > 0 ? options.queueIds : [songId];
       const idx = Math.max(0, queue.indexOf(songId));
       const inst = options?.instrument || playerRef.current.activeInstrument || local.preferences.defaultInstrument;
       const transpose = options?.transpose ?? 0;
 
-      const started = startTrackAudio(song, playerRef.current.volume, playerRef.current.muted);
+      const started = startTrackAudio(song, playerRef.current.volume, playerRef.current.muted, 0);
       if (!started.ok) {
         setUnavailableSong({ title: song.title, artistName: song.artistName });
         return;
       }
 
-      setPlayer((prev) => ({
-        ...prev,
+      const nextState: PlayerState = {
+        ...playerRef.current,
         currentSongId: songId,
         queueSongIds: queue,
         queueIndex: idx,
@@ -3482,11 +3971,22 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         playbackMode: 'youtube',
         loopStartSec: null,
         loopEndSec: null,
-      }));
-
+        activeDeviceId: localDevice.id,
+        activeDeviceName: localDevice.name,
+        activeDeviceType: localDevice.type,
+      };
+      setPlayer(nextState);
+      syncPlaybackToCloud(nextState, { targetDevice: localDevice });
       recordListeningProgress(songId, 1, started.durationSec, 'Música Completa');
     },
-    [getSongById, local.preferences.defaultInstrument, startTrackAudio, recordListeningProgress]
+    [
+      getSongById,
+      local.preferences.defaultInstrument,
+      startTrackAudio,
+      recordListeningProgress,
+      localDevice,
+      syncPlaybackToCloud,
+    ]
   );
 
   const playPlaylist = useCallback(
@@ -3502,82 +4002,160 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const pausePlayback = useCallback(() => {
-    youtubePlayer.pause();
-    audioEngine.pauseBackgroundSession();
-    setPlayer((prev) => (prev.isPlaying ? { ...prev, isPlaying: false } : prev));
-  }, []);
+    const prev = playerRef.current;
+    const isRemoteActive = Boolean(prev.activeDeviceId && prev.activeDeviceId !== localDevice.id);
+    if (!isRemoteActive) {
+      youtubePlayer.pause();
+      audioEngine.pauseBackgroundSession();
+    }
+    if (prev.isPlaying) {
+      const nextState: PlayerState = { ...prev, isPlaying: false };
+      setPlayer(nextState);
+      syncPlaybackToCloud(nextState);
+    }
+  }, [localDevice.id, syncPlaybackToCloud]);
 
   const togglePlayPause = useCallback(() => {
     const prev = playerRef.current;
     if (!prev.currentSongId) return;
-    const song = getSongById(prev.currentSongId);
+    const isRemoteActive = Boolean(prev.activeDeviceId && prev.activeDeviceId !== localDevice.id);
     const nextPlaying = !prev.isPlaying;
+
+    if (isRemoteActive) {
+      const nextState: PlayerState = { ...prev, isPlaying: nextPlaying };
+      setPlayer(nextState);
+      syncPlaybackToCloud(nextState);
+      return;
+    }
+
+    const song = getSongById(prev.currentSongId);
     if (nextPlaying && song) {
       youtubePlayer.pauseInline();
       if (youtubePlayer.isActive()) {
         audioEngine.startBackgroundSession();
         youtubePlayer.play();
-        setPlayer((p) => ({ ...p, isPlaying: true }));
+        const nextState: PlayerState = {
+          ...prev,
+          isPlaying: true,
+          activeDeviceId: localDevice.id,
+          activeDeviceName: localDevice.name,
+          activeDeviceType: localDevice.type,
+        };
+        setPlayer(nextState);
+        syncPlaybackToCloud(nextState, { targetDevice: localDevice });
         return;
       }
-      const started = startTrackAudio(song, prev.volume, prev.muted);
+      const started = startTrackAudio(song, prev.volume, prev.muted, prev.currentTimeSec);
       if (!started.ok) {
         setUnavailableSong({ title: song.title, artistName: song.artistName });
         return;
       }
-      setPlayer((p) => ({
-        ...p,
+      const nextState: PlayerState = {
+        ...prev,
         isPlaying: true,
         playbackMode: 'youtube',
         durationSec: started.durationSec,
-      }));
+        activeDeviceId: localDevice.id,
+        activeDeviceName: localDevice.name,
+        activeDeviceType: localDevice.type,
+      };
+      setPlayer(nextState);
+      syncPlaybackToCloud(nextState, { targetDevice: localDevice });
     } else {
       youtubePlayer.pause();
       audioEngine.pauseBackgroundSession();
-      setPlayer((p) => ({ ...p, isPlaying: false }));
+      const nextState: PlayerState = {
+        ...prev,
+        isPlaying: false,
+        activeDeviceId: localDevice.id,
+        activeDeviceName: localDevice.name,
+        activeDeviceType: localDevice.type,
+      };
+      setPlayer(nextState);
+      syncPlaybackToCloud(nextState, { targetDevice: localDevice });
     }
-  }, [getSongById, startTrackAudio]);
+  }, [getSongById, startTrackAudio, localDevice, syncPlaybackToCloud]);
 
-  const seekTo = useCallback((sec: number) => {
-    youtubePlayer.seekTo(sec);
-    setPlayer((prev) => ({
-      ...prev,
-      currentTimeSec: Math.max(0, Math.min(sec, prev.durationSec)),
-    }));
-  }, []);
+  const seekTo = useCallback(
+    (sec: number) => {
+      const prev = playerRef.current;
+      const isRemoteActive = Boolean(prev.activeDeviceId && prev.activeDeviceId !== localDevice.id);
+      const clamped = Math.max(0, Math.min(sec, prev.durationSec || sec));
+      if (!isRemoteActive) {
+        youtubePlayer.seekTo(clamped);
+      }
+      const nextState: PlayerState = { ...prev, currentTimeSec: clamped };
+      setPlayer(nextState);
+      if (seekSyncTimerRef.current) window.clearTimeout(seekSyncTimerRef.current);
+      seekSyncTimerRef.current = window.setTimeout(() => {
+        seekSyncTimerRef.current = null;
+        syncPlaybackToCloud({ ...playerRef.current, currentTimeSec: clamped });
+      }, 350);
+    },
+    [localDevice.id, syncPlaybackToCloud]
+  );
 
   const nextTrack = useCallback(() => {
+    if (seekSyncTimerRef.current) {
+      window.clearTimeout(seekSyncTimerRef.current);
+      seekSyncTimerRef.current = null;
+    }
     const prev = playerRef.current;
     if (prev.queueSongIds.length === 0) return;
+    const isRemoteActive = Boolean(prev.activeDeviceId && prev.activeDeviceId !== localDevice.id);
     let nextIdx = prev.queueIndex + 1;
     if (prev.shuffle && prev.queueSongIds.length > 1) {
       nextIdx = Math.floor(Math.random() * prev.queueSongIds.length);
     } else if (nextIdx >= prev.queueSongIds.length) {
       if (prev.repeat === 'all') nextIdx = 0;
       else {
-        youtubePlayer.stop();
-        audioEngine.stopBackgroundSession();
-        setPlayer((p) => ({ ...p, isPlaying: false, currentTimeSec: 0 }));
+        if (!isRemoteActive) {
+          youtubePlayer.stop();
+          audioEngine.stopBackgroundSession();
+        }
+        const stopped: PlayerState = { ...prev, isPlaying: false, currentTimeSec: 0 };
+        setPlayer(stopped);
+        syncPlaybackToCloud(stopped);
         return;
       }
     }
     const nextId = prev.queueSongIds[nextIdx];
     const song = getSongById(nextId);
     if (!song) return;
-    const started = startTrackAudio(song, prev.volume, prev.muted);
+
+    if (isRemoteActive) {
+      const nextState: PlayerState = {
+        ...prev,
+        currentSongId: nextId,
+        queueIndex: nextIdx,
+        currentTimeSec: 0,
+        durationSec: song.durationSec || 240,
+        playbackMode: 'youtube',
+        isPlaying: true,
+        loopStartSec: null,
+        loopEndSec: null,
+      };
+      setPlayer(nextState);
+      syncPlaybackToCloud(nextState);
+      return;
+    }
+
+    const started = startTrackAudio(song, prev.volume, prev.muted, 0);
     if (!started.ok) {
       setUnavailableSong({ title: song.title, artistName: song.artistName });
-      setPlayer((p) => ({
-        ...p,
+      const failedState: PlayerState = {
+        ...prev,
         currentSongId: nextId,
         queueIndex: nextIdx,
         currentTimeSec: 0,
         isPlaying: false,
-      }));
+      };
+      setPlayer(failedState);
+      syncPlaybackToCloud(failedState, { targetDevice: localDevice });
       return;
     }
-    setPlayer((p) => ({
-      ...p,
+    const nextState: PlayerState = {
+      ...prev,
       currentSongId: nextId,
       queueIndex: nextIdx,
       currentTimeSec: 0,
@@ -3586,16 +4164,30 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       isPlaying: true,
       loopStartSec: null,
       loopEndSec: null,
-    }));
-  }, [getSongById, startTrackAudio]);
+      activeDeviceId: localDevice.id,
+      activeDeviceName: localDevice.name,
+      activeDeviceType: localDevice.type,
+    };
+    setPlayer(nextState);
+    syncPlaybackToCloud(nextState, { targetDevice: localDevice });
+  }, [getSongById, startTrackAudio, localDevice, syncPlaybackToCloud]);
 
   advanceNextTrackRef.current = nextTrack;
 
   const prevTrack = useCallback(() => {
+    if (seekSyncTimerRef.current) {
+      window.clearTimeout(seekSyncTimerRef.current);
+      seekSyncTimerRef.current = null;
+    }
     const prev = playerRef.current;
+    const isRemoteActive = Boolean(prev.activeDeviceId && prev.activeDeviceId !== localDevice.id);
     if (prev.currentTimeSec > 4) {
-      youtubePlayer.seekTo(0);
-      setPlayer((p) => ({ ...p, currentTimeSec: 0 }));
+      if (!isRemoteActive) {
+        youtubePlayer.seekTo(0);
+      }
+      const rewound: PlayerState = { ...prev, currentTimeSec: 0 };
+      setPlayer(rewound);
+      syncPlaybackToCloud(rewound);
       return;
     }
     if (prev.queueSongIds.length === 0) return;
@@ -3603,20 +4195,40 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const prevId = prev.queueSongIds[prevIdx];
     const song = getSongById(prevId);
     if (!song) return;
-    const started = startTrackAudio(song, prev.volume, prev.muted);
+
+    if (isRemoteActive) {
+      const nextState: PlayerState = {
+        ...prev,
+        currentSongId: prevId,
+        queueIndex: prevIdx,
+        currentTimeSec: 0,
+        durationSec: song.durationSec || 240,
+        playbackMode: 'youtube',
+        isPlaying: true,
+        loopStartSec: null,
+        loopEndSec: null,
+      };
+      setPlayer(nextState);
+      syncPlaybackToCloud(nextState);
+      return;
+    }
+
+    const started = startTrackAudio(song, prev.volume, prev.muted, 0);
     if (!started.ok) {
       setUnavailableSong({ title: song.title, artistName: song.artistName });
-      setPlayer((p) => ({
-        ...p,
+      const failedState: PlayerState = {
+        ...prev,
         currentSongId: prevId,
         queueIndex: prevIdx,
         currentTimeSec: 0,
         isPlaying: false,
-      }));
+      };
+      setPlayer(failedState);
+      syncPlaybackToCloud(failedState, { targetDevice: localDevice });
       return;
     }
-    setPlayer((p) => ({
-      ...p,
+    const nextState: PlayerState = {
+      ...prev,
       currentSongId: prevId,
       queueIndex: prevIdx,
       currentTimeSec: 0,
@@ -3625,8 +4237,86 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       isPlaying: true,
       loopStartSec: null,
       loopEndSec: null,
-    }));
-  }, [getSongById, startTrackAudio]);
+      activeDeviceId: localDevice.id,
+      activeDeviceName: localDevice.name,
+      activeDeviceType: localDevice.type,
+    };
+    setPlayer(nextState);
+    syncPlaybackToCloud(nextState, { targetDevice: localDevice });
+  }, [getSongById, startTrackAudio, localDevice, syncPlaybackToCloud]);
+
+  const switchPlaybackDevice = useCallback(
+    (targetDeviceId?: string) => {
+      const prev = playerRef.current;
+      if (!prev.currentSongId) {
+        showToast('Escolha uma música para alternar o dispositivo.');
+        return;
+      }
+      if (seekSyncTimerRef.current) {
+        window.clearTimeout(seekSyncTimerRef.current);
+        seekSyncTimerRef.current = null;
+      }
+      const currentlyLocal = !prev.activeDeviceId || prev.activeDeviceId === localDevice.id;
+      const livePos =
+        currentlyLocal && youtubePlayer.isActive()
+          ? Math.floor(youtubePlayer.getCurrentTime())
+          : prev.currentTimeSec;
+
+      const resolvedTarget: PlaybackDeviceEntry | undefined =
+        !targetDeviceId || targetDeviceId === localDevice.id
+          ? localDevice
+          : syncDevicesMapRef.current[targetDeviceId];
+
+      if (!resolvedTarget) {
+        showToast('Dispositivo não encontrado na conta.');
+        return;
+      }
+
+      if (resolvedTarget.id === localDevice.id) {
+        const song = getSongById(prev.currentSongId);
+        const shouldPlay = true;
+        if (song) {
+          if (
+            youtubePlayer.isActive() &&
+            song.youtubeId &&
+            youtubePlayer.getActiveVideoId() === song.youtubeId
+          ) {
+            youtubePlayer.seekTo(livePos);
+            audioEngine.startBackgroundSession();
+            youtubePlayer.play();
+          } else {
+            startTrackAudio(song, prev.volume, prev.muted, livePos);
+          }
+        }
+        const nextState: PlayerState = {
+          ...prev,
+          currentTimeSec: livePos,
+          isPlaying: shouldPlay,
+          activeDeviceId: localDevice.id,
+          activeDeviceName: localDevice.name,
+          activeDeviceType: localDevice.type,
+        };
+        setPlayer(nextState);
+        syncPlaybackToCloud(nextState, { targetDevice: localDevice });
+        showToast(`Tocando agora neste dispositivo (${localDevice.name}).`);
+      } else {
+        youtubePlayer.pause();
+        audioEngine.pauseBackgroundSession();
+        const nextState: PlayerState = {
+          ...prev,
+          currentTimeSec: livePos,
+          isPlaying: true,
+          activeDeviceId: resolvedTarget.id,
+          activeDeviceName: resolvedTarget.name,
+          activeDeviceType: resolvedTarget.type,
+        };
+        setPlayer(nextState);
+        syncPlaybackToCloud(nextState, { targetDevice: resolvedTarget });
+        showToast(`Reprodução enviada para ${resolvedTarget.name}.`);
+      }
+    },
+    [localDevice, getSongById, startTrackAudio, syncPlaybackToCloud, showToast]
+  );
 
   const setVolume = useCallback((vol: number) => {
     setPlayer((prev) => {
@@ -3656,36 +4346,54 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
   }, []);
 
-  const setPlayerInstrument = useCallback((inst: InstrumentType) => {
-    setPlayer((prev) => ({ ...prev, activeInstrument: inst }));
-  }, []);
-
-  const setPlayerTranspose = useCallback((steps: number) => {
-    setPlayer((prev) => ({ ...prev, transposeSteps: steps }));
-  }, []);
-
-  const setLoopRange = useCallback(
-    (startSec: number | null, endSec: number | null) => {
-      if ((startSec !== null || endSec !== null) && !isPro) {
-        openUpgradeModal('O Loop A-B sincronizado para ensaios faz parte do Plano Pro.');
-        return;
+  const setPlayerInstrument = useCallback(
+    (inst: InstrumentType) => {
+      const nextState: PlayerState = { ...playerRef.current, activeInstrument: inst };
+      setPlayer(nextState);
+      if (nextState.currentSongId) {
+        syncPlaybackToCloud(nextState);
       }
-      setPlayer((prev) => ({
-        ...prev,
-        loopStartSec: startSec,
-        loopEndSec: endSec,
-      }));
     },
-    [isPro, openUpgradeModal]
+    [syncPlaybackToCloud]
   );
 
-  // Playback progress sync (YouTube full-song clock + Pro A-B loop)
+  const setPlayerTranspose = useCallback(
+    (steps: number) => {
+      const nextState: PlayerState = { ...playerRef.current, transposeSteps: steps };
+      setPlayer(nextState);
+      if (nextState.currentSongId) {
+        syncPlaybackToCloud(nextState);
+      }
+    },
+    [syncPlaybackToCloud]
+  );
+
+  const setLoopRange = useCallback((startSec: number | null, endSec: number | null) => {
+    setPlayer((prev) => ({
+      ...prev,
+      loopStartSec: startSec,
+      loopEndSec: endSec,
+    }));
+  }, []);
+
+  // Playback progress sync (YouTube full-song clock, remote observer tick & A-B loop)
   useEffect(() => {
     if (!player.isPlaying || !player.currentSongId) return;
     const song = getSongById(player.currentSongId);
     if (!song) return;
 
     const tick = window.setInterval(() => {
+      const isRemoteActive = Boolean(
+        playerRef.current.activeDeviceId && playerRef.current.activeDeviceId !== localDevice.id
+      );
+      if (isRemoteActive) {
+        const prev = playerRef.current;
+        if (!prev.isPlaying) return;
+        const nextTime = Math.min(prev.durationSec || 240, prev.currentTimeSec + 1);
+        setPlayer((p) => (p.isPlaying ? { ...p, currentTimeSec: nextTime } : p));
+        return;
+      }
+
       if (youtubePlayer.isActive()) {
         const ytTime = Math.floor(youtubePlayer.getCurrentTime());
         const ytDur = Math.round(youtubePlayer.getDuration());
@@ -3755,7 +4463,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }, 1000);
 
     return () => window.clearInterval(tick);
-  }, [player.isPlaying, player.currentSongId, getSongById]);
+  }, [player.isPlaying, player.currentSongId, getSongById, localDevice.id]);
 
   // Background & Lock-Screen Media Session integration (available free to all users)
   useEffect(() => {
@@ -3976,6 +4684,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     getInviteShareUrl,
     submitReport,
     requestMissingSong,
+    localDevice,
+    syncDevices,
+    switchPlaybackDevice,
     playSong,
     playPlaylist,
     togglePlayPause,

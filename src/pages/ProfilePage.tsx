@@ -1,7 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
   Camera,
-  Crown,
   Disc3,
   Edit3,
   Globe,
@@ -79,10 +78,7 @@ export const ProfilePage: React.FC = () => {
     togglePlayPause,
     deleteAuthorialSong,
     showToast,
-    isPro,
-    planQuotas,
     offlineStageSongIds,
-    openUpgradeModal,
   } = useStudio();
 
   const [editing, setEditing] = useState(false);
@@ -276,30 +272,13 @@ export const ProfilePage: React.FC = () => {
                   {user.bio}
                 </p>
                 <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <span
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold ${
-                      isPro
-                        ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/30'
-                        : 'bg-violet-500/10 text-violet-600 dark:text-violet-300 border border-violet-500/25'
-                    }`}
-                  >
-                    <Crown className="w-3.5 h-3.5" />
-                    <span>{user.planLabel}</span>
-                  </span>
                   <span className="text-xs font-mono-chord text-zinc-500 dark:text-zinc-400">
-                    Playlists: {isPro ? `${personalPlaylists.length} (ilimitadas)` : `${personalPlaylists.length}/${planQuotas.maxPersonalPlaylists}`}
+                    Playlists: {personalPlaylists.length}
                     {' · '}
-                    Autorais: {isPro ? `${authorialSongs.length} (ilimitadas)` : `${authorialSongs.length}/${planQuotas.maxAuthorialSongs}`}
-                    {studio ? ` · Sessões: ${isPro ? `${studio.sessions.length} (ilimitadas)` : `${studio.sessions.length}/${studio.maxSessions}`}` : ''}
-                    {isPro ? ` · Offline: ${offlineStageSongIds.length}` : ''}
+                    Autorais: {authorialSongs.length}
+                    {studio ? ` · Sessões: ${studio.sessions.length}` : ''}
+                    {` · Offline: ${offlineStageSongIds.length}`}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => openUpgradeModal()}
-                    className="text-xs font-semibold text-violet-600 dark:text-violet-400 hover:underline cursor-pointer"
-                  >
-                    Comparar Free vs Pro
-                  </button>
                 </div>
               </div>
             )}

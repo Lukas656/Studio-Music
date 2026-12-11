@@ -27,21 +27,6 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    function isProWhitelistEmail() {
-      return isSignedIn()
-        && request.auth.token.email is string
-        && request.auth.token.email.lower() == 'lucassantosnasc.21@gmail.com';
-    }
-
-    function isProUser() {
-      return isProWhitelistEmail()
-        || (
-          isSignedIn()
-          && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.planTier == 'pro'
-        );
-    }
-
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'name', 'email', 'mainInstrument'])
         && data.keys().hasOnly([
@@ -302,22 +287,15 @@ service cloud.firestore {
         && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
     }
 
-    // Users: strict owner-only read/write; Pro tier gated to allowlisted or existing Pro claims
+    // Users: strict owner-only read/write
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
       allow list: if false;
       allow create: if isValidId(userId) && isOwner(userId)
-        && isValidUserProfile(incoming(), userId)
-        && (!('planTier' in incoming()) || incoming().planTier == 'free' || (incoming().planTier == 'pro' && isProWhitelistEmail()));
+        && isValidUserProfile(incoming(), userId);
       allow update: if isValidId(userId) && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
-        && incoming().uid == existing().uid
-        && (
-          !('planTier' in incoming())
-          || incoming().planTier == 'free'
-          || isProWhitelistEmail()
-          || (('planTier' in existing()) && incoming().planTier == existing().planTier)
-        );
+        && incoming().uid == existing().uid;
       allow delete: if isValidId(userId) && isOwner(userId);
     }
 
@@ -416,7 +394,6 @@ service cloud.firestore {
         );
       allow create: if isValidId(songId) && isSignedIn()
         && isValidAuthorialSong(incoming())
-        && (!('proFeatured' in incoming()) || incoming().proFeatured == false || isProUser())
         && (
           incoming().visibility != 'studio'
           || (
@@ -430,7 +407,6 @@ service cloud.firestore {
         && existing().authorId == request.auth.uid
         && isValidAuthorialSong(incoming())
         && incoming().authorId == existing().authorId
-        && (!('proFeatured' in incoming()) || incoming().proFeatured == false || isProUser())
         && (
           incoming().visibility != 'studio'
           || (
@@ -443,7 +419,7 @@ service cloud.firestore {
       allow delete: if isValidId(songId) && isSignedIn() && existing().authorId == request.auth.uid;
     }
 
-    // Collaborative Studios: RBAC enforced + Free (5 members, 2 sessions) vs Pro (up to 50) quotas
+    // Collaborative Studios: RBAC enforced with full capacity (up to 50 members/sessions) for all users
     match /studios/{studioId} {
       allow get: if isValidId(studioId) && isSignedIn()
         && (existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
@@ -452,28 +428,10 @@ service cloud.firestore {
       allow create: if isValidId(studioId) && isSignedIn()
         && incoming().ownerId == request.auth.uid
         && isValidStudio(incoming())
-        && request.auth.uid in incoming().memberUids
-        && (
-          isProUser()
-          || (
-            incoming().memberUids.size() <= 5
-            && (!('members' in incoming()) || incoming().members.size() <= 5)
-            && (!('sessions' in incoming()) || incoming().sessions.size() <= 2)
-            && (!('maxSessions' in incoming()) || incoming().maxSessions <= 2)
-          )
-        );
+        && request.auth.uid in incoming().memberUids;
       allow update: if isValidId(studioId) && isSignedIn()
         && isValidStudio(incoming())
         && incoming().ownerId == existing().ownerId
-        && (
-          isProUser()
-          || (('planName' in existing()) && existing().planName == 'Plano Pro')
-          || (
-            (incoming().memberUids.size() <= 5 || incoming().memberUids.size() <= existing().memberUids.size())
-            && (!('members' in incoming()) || incoming().members.size() <= 5 || !('members' in existing()) || incoming().members.size() <= existing().members.size())
-            && (!('sessions' in incoming()) || incoming().sessions.size() <= 2 || !('sessions' in existing()) || incoming().sessions.size() <= existing().sessions.size())
-          )
-        )
         && (
           (
             isStudioAdmin(existing())
@@ -569,15 +527,24 @@ service cloud.firestore {
       );
     }
 
-    // Moderation Reports & Missing Song Requests: reporter creates and reads own reports; Pro priority requires Pro
+    // Moderation Reports & Missing Song Requests: reporter creates and reads own reports
     match /reports/{reportId} {
       allow get: if isValidId(reportId) && isSignedIn() && existing().reporterId == request.auth.uid;
       allow list: if isSignedIn() && resource.data.reporterId == request.auth.uid;
-      allow create: if isValidId(reportId) && isSignedIn()
-        && isValidReport(incoming())
-        && (!('priority' in incoming()) || incoming().priority == 'standard' || isProUser());
+      allow create: if isValidId(reportId) && isSignedIn() && isValidReport(incoming());
       allow update: if false;
       allow delete: if false;
+    }
+
+    // Cross-device Playback Sync: strict owner-only get/create/update/delete; list forbidden
+    match /playbackSync/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) && isOwner(userId) && isValidPlaybackSync(incoming(), userId);
+      allow update: if isValidId(userId) && isOwner(userId)
+        && isValidPlaybackSync(incoming(), userId)
+        && incoming().uid == existing().uid;
+      allow delete: if isValidId(userId) && isOwner(userId);
     }
   }
 }

@@ -5,7 +5,6 @@ import {
   BookOpen,
   CloudOff,
   Columns,
-  Crown,
   Download,
   ExternalLink,
   FileText,
@@ -94,8 +93,6 @@ export const SongPage: React.FC<{
   const {
     t,
     preferences,
-    isPro,
-    openUpgradeModal,
     offlineStageSongIds,
     toggleOfflineStageSong,
     requestMissingSong,
@@ -296,18 +293,10 @@ export const SongPage: React.FC<{
   };
 
   const handleToggleMetronome = () => {
-    if (!isPro) {
-      openUpgradeModal('O Metrônomo integrado em BPM faz parte das ferramentas de ensaio do Plano Pro.');
-      return;
-    }
     setMetronomeOn((v) => !v);
   };
 
   const handleStartCountIn = () => {
-    if (!isPro) {
-      openUpgradeModal('A contagem regressiva 1-2-3-4 para iniciar o ensaio faz parte do Plano Pro.');
-      return;
-    }
     if (countInTimerRef.current) window.clearInterval(countInTimerRef.current);
     const msPerBeat = Math.max(250, Math.round(60000 / Math.max(40, song.bpm || 80)));
     let step = 1;
@@ -328,10 +317,6 @@ export const SongPage: React.FC<{
   };
 
   const handleExportPdf = () => {
-    if (!isPro) {
-      openUpgradeModal('A exportação de cifras e partituras para palco em PDF faz parte do Plano Pro.');
-      return;
-    }
     window.print();
   };
 
@@ -365,7 +350,6 @@ export const SongPage: React.FC<{
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border border-zinc-200 dark:border-[#2A2438] text-zinc-700 dark:text-zinc-200 hover:border-violet-500 cursor-pointer"
               title="Exportar cifra/repertório em PDF para palco"
             >
-              {!isPro && <Crown className="w-3.5 h-3.5 text-amber-500" />}
               <Printer className="w-3.5 h-3.5 text-violet-500" />
               <span>Exportar PDF</span>
             </button>
@@ -380,7 +364,6 @@ export const SongPage: React.FC<{
               }`}
               title="Salvar cifra e partitura offline no navegador"
             >
-              {!isPro && <Crown className="w-3.5 h-3.5 text-amber-500" />}
               {isSavedOffline ? <CloudOff className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5 text-violet-500" />}
               <span>{isSavedOffline ? 'Salvo Offline' : 'Offline Palco'}</span>
             </button>
@@ -699,14 +682,10 @@ export const SongPage: React.FC<{
           </div>
         </div>
 
-          {/* Ferramentas de Ensaio (Pro) */}
+          {/* Ferramentas de Ensaio */}
           <div className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-zinc-600 dark:text-zinc-300">
-              <Crown className="w-3.5 h-3.5 text-amber-500" />
               <span>Ferramentas de Ensaio</span>
-              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-500 text-[10px] font-bold">
-                Pro
-              </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -875,12 +854,7 @@ export const SongPage: React.FC<{
               notesSubtitle={t.song.melodyNotesTitle}
               playbackRate={staffRate}
               onPlaybackRateChange={setStaffRate}
-              isPro={isPro}
-              onRequestPro={() =>
-                openUpgradeModal(
-                  'A velocidade ajustável da partitura (0.5x, 0.75x e 1.25x) faz parte do Plano Pro.'
-                )
-              }
+              isPro
             />
           )}
 
@@ -952,11 +926,7 @@ export const SongPage: React.FC<{
                     }`}
                   >
                     <Send className="w-3.5 h-3.5" />
-                    <span>
-                      {isPro
-                        ? 'Solicitar letra/cifra (Fila Pro)'
-                        : 'Solicitar inclusão desta música'}
-                    </span>
+                    <span>Solicitar inclusão desta música</span>
                   </button>
                 </div>
               </div>

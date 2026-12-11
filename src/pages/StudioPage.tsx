@@ -5,7 +5,6 @@ import {
   ArrowUp,
   Check,
   Copy,
-  Crown,
   Disc3,
   GripVertical,
   Link2,
@@ -49,8 +48,6 @@ export const StudioPage: React.FC<{
   const {
     t,
     user,
-    isPro,
-    openUpgradeModal,
     studios,
     studio,
     activeStudioRole,
@@ -232,9 +229,8 @@ export const StudioPage: React.FC<{
   const sessionNotes = activeSession
     ? studio.notes.filter((n) => n.sessionId === activeSession.id)
     : [];
-  const studioIsPro = isPro || studio.planName === 'Plano Pro';
-  const effectiveMaxSessions = studioIsPro ? 50 : Math.min(studio.maxSessions || 2, 2);
-  const effectiveMaxMembers = studioIsPro ? 50 : 5;
+  const effectiveMaxSessions = 50;
+  const effectiveMaxMembers = 50;
   const atLimit = studio.sessions.length >= effectiveMaxSessions;
   const isOwner = Boolean(user && studio.ownerId === user.id);
   const effectiveRole = activeStudioRole || (isOwner ? 'admin' : 'viewer');
@@ -320,10 +316,7 @@ export const StudioPage: React.FC<{
                 )}
               </div>
               <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
-                {studio.members.length}/{effectiveMaxMembers} músicos ·{' '}
-                {studioIsPro
-                  ? `${studio.sessions.length} sessões (Ilimitadas · Plano Pro)`
-                  : `${studio.sessions.length} ${t.studio.ofMax} ${effectiveMaxSessions} sessões (Plano Free)`}
+                {studio.members.length}/{effectiveMaxMembers} músicos · {studio.sessions.length} sessões
               </p>
             </div>
           </div>
@@ -393,9 +386,7 @@ export const StudioPage: React.FC<{
                   {t.studio.mySessions}
                 </h2>
                 <p className="text-xs font-mono-chord text-zinc-500 dark:text-zinc-400">
-                  {studioIsPro
-                    ? `${studio.sessions.length} ativas · Ilimitadas (Pro)`
-                    : `${studio.sessions.length} ${t.studio.ofMax} ${effectiveMaxSessions}`}
+                  {studio.sessions.length} ativas
                 </p>
               </div>
               {canEdit && (
@@ -421,20 +412,6 @@ export const StudioPage: React.FC<{
                   <div className="text-zinc-600 dark:text-zinc-300">
                     {t.studio.limitReachedDesc}
                   </div>
-                  {!studioIsPro && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openUpgradeModal(
-                          'Desbloqueie sessões ilimitadas, até 50 músicos e playlists ilimitadas no Plano Pro!'
-                        )
-                      }
-                      className="inline-flex items-center gap-1 text-xs font-bold text-amber-500 hover:underline cursor-pointer"
-                    >
-                      <Crown className="w-3.5 h-3.5" />
-                      <span>Conhecer Plano Pro</span>
-                    </button>
-                  )}
                 </div>
               </div>
             )}
@@ -931,19 +908,12 @@ export const StudioPage: React.FC<{
                           <button
                             type="button"
                             onClick={() => {
-                              if (!isPro) {
-                                openUpgradeModal(
-                                  'Exportar o repertório do Estúdio em PDF para palco faz parte do Plano Pro.'
-                                );
-                                return;
-                              }
                               setPrintingPlaylistId(pl.id);
                               window.setTimeout(() => window.print(), 80);
                             }}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-[#2E2740] text-xs font-semibold text-zinc-600 dark:text-zinc-300 hover:border-violet-500 cursor-pointer"
-                            title="Exportar setlist do Estúdio em PDF (Pro)"
+                            title="Exportar setlist do Estúdio em PDF"
                           >
-                            {!isPro && <Crown className="w-3 h-3 text-amber-500" />}
                             <Printer className="w-3.5 h-3.5 text-violet-500" />
                             <span className="hidden sm:inline">PDF</span>
                           </button>

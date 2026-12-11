@@ -3,14 +3,12 @@ import {
   ArrowDown,
   ArrowUp,
   CheckCircle2,
-  Crown,
   Disc,
   Disc3,
   GripVertical,
   Heart,
   ListPlus,
   Loader2,
-  Lock,
   Pause,
   Play,
   RotateCcw,
@@ -51,8 +49,6 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
     registerExternalArtist,
     registerExternalSong,
     setPlaylistModalSongId,
-    isPro,
-    openUpgradeModal,
   } = useStudio();
 
   const [tab, setTab] = useState<'songs' | 'albums' | 'about' | 'playlists' | 'videos'>('songs');
@@ -212,7 +208,7 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
   }, [visibleSongs, artistId, artist?.name]);
 
   const orderedArtistSongs = useMemo(() => {
-    if (!isPro || customOrderIds.length === 0) return artistSongs;
+    if (customOrderIds.length === 0) return artistSongs;
     const rankMap = new Map(customOrderIds.map((id, i) => [id, i]));
     return [...artistSongs].sort((a, b) => {
       const ra = rankMap.get(a.id);
@@ -222,15 +218,9 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
       if (rb !== undefined) return 1;
       return 0;
     });
-  }, [artistSongs, isPro, customOrderIds]);
+  }, [artistSongs, customOrderIds]);
 
   const moveArtistSong = (index: number, direction: -1 | 1) => {
-    if (!isPro) {
-      openUpgradeModal(
-        'No Plano Pro você pode reorganizar a ordem das músicas do artista ou banda e tocar na sequência que preferir.'
-      );
-      return;
-    }
     const target = index + direction;
     if (target < 0 || target >= orderedArtistSongs.length) return;
     const ids = orderedArtistSongs.map((s) => s.id);
@@ -240,12 +230,6 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
   };
 
   const reorderArtistSong = (fromIndex: number, toIndex: number) => {
-    if (!isPro) {
-      openUpgradeModal(
-        'No Plano Pro você pode reorganizar a ordem das músicas do artista ou banda e tocar na sequência que preferir.'
-      );
-      return;
-    }
     if (
       fromIndex === toIndex ||
       fromIndex < 0 ||
@@ -475,35 +459,17 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {isPro ? (
-                <>
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[11px] font-semibold">
-                    <Crown className="w-3.5 h-3.5" />
-                    <span>Arraste ou use as setas para reordenar</span>
-                  </span>
-                  {customOrderIds.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => persistArtistOrder([])}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-[#2E2740] text-[11px] font-semibold text-zinc-600 dark:text-zinc-300 hover:border-violet-500 cursor-pointer"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      <span>Restaurar ordem</span>
-                    </button>
-                  )}
-                </>
-              ) : (
+              <span className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+                Arraste ou use as setas para reordenar
+              </span>
+              {customOrderIds.length > 0 && (
                 <button
                   type="button"
-                  onClick={() =>
-                    openUpgradeModal(
-                      'No Plano Pro você pode reorganizar a ordem das músicas do artista ou banda e tocar na sequência personalizada.'
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#181426] text-[11px] font-semibold text-zinc-600 dark:text-zinc-300 hover:border-amber-500/60 cursor-pointer"
+                  onClick={() => persistArtistOrder([])}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-[#2E2740] text-[11px] font-semibold text-zinc-600 dark:text-zinc-300 hover:border-violet-500 cursor-pointer"
                 >
-                  <Lock className="w-3 h-3 text-amber-500" />
-                  <span>Reordenar lista: Plano Pro</span>
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Restaurar ordem</span>
                 </button>
               )}
             </div>
@@ -521,15 +487,13 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
               return (
                 <div
                   key={song.id}
-                  draggable={isPro}
-                  onDragStart={() => {
-                    if (isPro) setDragTrackIdx(idx);
-                  }}
+                  draggable
+                  onDragStart={() => setDragTrackIdx(idx)}
                   onDragOver={(e) => {
-                    if (isPro && dragTrackIdx !== null) e.preventDefault();
+                    if (dragTrackIdx !== null) e.preventDefault();
                   }}
                   onDrop={() => {
-                    if (isPro && dragTrackIdx !== null) {
+                    if (dragTrackIdx !== null) {
                       reorderArtistSong(dragTrackIdx, idx);
                     }
                     setDragTrackIdx(null);
@@ -542,12 +506,10 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
                   }`}
                 >
                   <div className="flex items-center gap-2.5 sm:gap-3.5 flex-1 min-w-[200px]">
-                    {isPro ? (
-                      <GripVertical
-                        className="w-3.5 h-3.5 text-zinc-400 shrink-0 cursor-grab"
-                        aria-hidden="true"
-                      />
-                    ) : null}
+                    <GripVertical
+                      className="w-3.5 h-3.5 text-zinc-400 shrink-0 cursor-grab"
+                      aria-hidden="true"
+                    />
                     <span className="w-5 flex items-center justify-center text-xs font-mono-chord text-zinc-400 shrink-0">
                       {isCurrentSong ? (
                         <PlayingBars active={player.isPlaying} />
@@ -596,14 +558,10 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
                     <button
                       type="button"
                       onClick={() => moveArtistSong(idx, -1)}
-                      disabled={isPro && idx === 0}
-                      className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                        isPro
-                          ? 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-30'
-                          : 'text-zinc-300 dark:text-zinc-600 hover:text-amber-500'
-                      }`}
-                      title={isPro ? 'Mover para cima' : 'Reordenar disponível no Plano Pro'}
-                      aria-label={isPro ? 'Mover para cima' : 'Reordenar disponível no Plano Pro'}
+                      disabled={idx === 0}
+                      className="p-1.5 rounded-lg transition-colors cursor-pointer text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-30"
+                      title="Mover para cima"
+                      aria-label="Mover para cima"
                     >
                       <ArrowUp className="w-3.5 h-3.5" />
                     </button>
@@ -611,14 +569,10 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
                     <button
                       type="button"
                       onClick={() => moveArtistSong(idx, 1)}
-                      disabled={isPro && idx === orderedArtistSongs.length - 1}
-                      className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                        isPro
-                          ? 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-30'
-                          : 'text-zinc-300 dark:text-zinc-600 hover:text-amber-500'
-                      }`}
-                      title={isPro ? 'Mover para baixo' : 'Reordenar disponível no Plano Pro'}
-                      aria-label={isPro ? 'Mover para baixo' : 'Reordenar disponível no Plano Pro'}
+                      disabled={idx === orderedArtistSongs.length - 1}
+                      className="p-1.5 rounded-lg transition-colors cursor-pointer text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-30"
+                      title="Mover para baixo"
+                      aria-label="Mover para baixo"
                     >
                       <ArrowDown className="w-3.5 h-3.5" />
                     </button>
@@ -666,208 +620,233 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
         </section>
       )}
 
-      {/* Albums Tab */}
+      {/* Albums Tab (Split Grid when an album is selected) */}
       {tab === 'albums' && (
-        <section className="space-y-4">
+        <section>
           {albums.length === 0 ? (
             <div className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-8 text-sm text-zinc-500 text-center">
               {loadingArtist ? 'Carregando discografia...' : 'Nenhum álbum retornado para este artista.'}
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-              {albums.map((alb) => {
-                const isSelected = selectedAlbum?.id === alb.id;
-                const isAlbumActive = Boolean(
-                  player.currentSongId && player.queueLabel === alb.title
-                );
-                const isLoadingThis = loadingAlbumPlayId === alb.id;
-                return (
-                  <div
-                    key={alb.id}
-                    onClick={() => void handleOpenAlbum(alb)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        void handleOpenAlbum(alb);
-                      }
-                    }}
-                    className={`group rounded-2xl border p-3.5 text-left transition-colors cursor-pointer ${
-                      isSelected || isAlbumActive
-                        ? 'border-violet-500 bg-violet-500/10'
-                        : 'border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] hover:border-violet-500/60'
-                    }`}
-                  >
-                    <div className="relative mb-3">
-                      <SafeArtwork
-                        src={alb.coverImage}
-                        alt={alb.title}
-                        className="w-full aspect-square"
-                      />
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void handlePlayAlbum(alb);
-                        }}
-                        aria-pressed={isAlbumActive}
-                        title={
-                          isAlbumActive && player.isPlaying
-                            ? t.player.pause
-                            : 'Reproduzir álbum'
+            <div className={selectedAlbum ? 'grid grid-cols-1 lg:grid-cols-12 gap-5 items-start' : ''}>
+              <div
+                className={
+                  selectedAlbum
+                    ? 'lg:col-span-7 order-last lg:order-first grid grid-cols-2 sm:grid-cols-3 gap-3.5'
+                    : 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4'
+                }
+              >
+                {albums.map((alb) => {
+                  const isSelected = selectedAlbum?.id === alb.id;
+                  const isAlbumActive = Boolean(
+                    player.currentSongId && player.queueLabel === alb.title
+                  );
+                  const isLoadingThis = loadingAlbumPlayId === alb.id;
+                  return (
+                    <div
+                      key={alb.id}
+                      onClick={() => void handleOpenAlbum(alb)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          void handleOpenAlbum(alb);
                         }
-                        className={`absolute bottom-2 right-2 p-2.5 rounded-xl text-white shadow-lg transition-all cursor-pointer ${
-                          isAlbumActive && player.isPlaying
-                            ? 'bg-violet-500 ring-2 ring-white/80 opacity-100'
-                            : 'bg-violet-600 hover:bg-violet-500 opacity-95 sm:opacity-0 sm:group-hover:opacity-100'
-                        }`}
-                      >
-                        {isLoadingThis ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : isAlbumActive && player.isPlaying ? (
-                          <Pause className="w-4 h-4" />
-                        ) : (
-                          <Play className="w-4 h-4" />
-                        )}
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      {isAlbumActive && <PlayingBars active={player.isPlaying} />}
-                      <div
-                        className={`font-display font-semibold text-sm truncate ${
-                          isAlbumActive
-                            ? 'text-violet-600 dark:text-violet-300'
-                            : 'text-zinc-900 dark:text-white'
-                        }`}
-                      >
-                        {alb.title}
-                      </div>
-                    </div>
-                    {alb.releaseDate && (
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                        {alb.releaseDate.slice(0, 4)}
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {selectedAlbum && (() => {
-            const isSelectedAlbumActive = Boolean(
-              player.currentSongId && player.queueLabel === selectedAlbum.title
-            );
-            return (
-              <div className="rounded-2xl border border-violet-500/40 bg-white dark:bg-[#14111E] p-4 sm:p-5 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-zinc-100 dark:border-white/5">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <Disc className="w-5 h-5 text-violet-500 shrink-0" />
-                    <h3 className="font-display font-bold text-base text-zinc-900 dark:text-white truncate">
-                      {selectedAlbum.title}
-                    </h3>
-                    {isSelectedAlbumActive && <PlayingBars active={player.isPlaying} />}
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {albumTracks.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => void handlePlayAlbum(selectedAlbum)}
-                        aria-pressed={isSelectedAlbumActive}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-white text-xs font-semibold transition-all cursor-pointer ${
-                          isSelectedAlbumActive && player.isPlaying
-                            ? 'bg-violet-500 ring-2 ring-violet-300 dark:ring-violet-400/70'
-                            : 'bg-violet-600 hover:bg-violet-500'
-                        }`}
-                      >
-                        {isSelectedAlbumActive && player.isPlaying ? (
-                          <>
-                            <Pause className="w-3.5 h-3.5" />
-                            <span>Pausar álbum</span>
-                          </>
-                        ) : (
-                          <>
-                            <Play className="w-3.5 h-3.5" />
-                            <span>
-                              {isSelectedAlbumActive ? 'Continuar álbum' : 'Reproduzir álbum'}
-                            </span>
-                          </>
-                        )}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setSelectedAlbum(null)}
-                      className="p-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer"
+                      }}
+                      className={`group rounded-2xl border p-3.5 text-left transition-colors cursor-pointer ${
+                        isSelected || isAlbumActive
+                          ? 'border-violet-500 bg-violet-500/10'
+                          : 'border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] hover:border-violet-500/60'
+                      }`}
                     >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-                {loadingAlbum ? (
-                  <div className="py-5 flex items-center justify-center gap-2 text-xs text-zinc-500">
-                    <Loader2 className="w-4 h-4 animate-spin text-violet-500" />
-                    <span>Carregando faixas do álbum...</span>
-                  </div>
-                ) : (
-                  <div className="divide-y divide-zinc-100 dark:divide-white/5">
-                    {albumTracks.map((tr, idx) => {
-                      const isCurrentTrack = player.currentSongId === tr.id;
-                      return (
-                        <div
-                          key={tr.id}
-                          className={`py-2.5 px-2 rounded-lg flex items-center justify-between gap-3 min-w-0 transition-colors ${
-                            isCurrentTrack ? 'bg-violet-500/10' : ''
+                      <div className="relative mb-3">
+                        <SafeArtwork
+                          src={alb.coverImage}
+                          alt={alb.title}
+                          className="w-full aspect-square"
+                        />
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handlePlayAlbum(alb);
+                          }}
+                          aria-pressed={isAlbumActive}
+                          title={
+                            isAlbumActive && player.isPlaying
+                              ? t.player.pause
+                              : 'Reproduzir álbum'
+                          }
+                          className={`absolute bottom-2 right-2 p-2.5 rounded-xl text-white shadow-lg transition-all cursor-pointer ${
+                            isAlbumActive && player.isPlaying
+                              ? 'bg-violet-500 ring-2 ring-white/80 opacity-100'
+                              : 'bg-violet-600 hover:bg-violet-500 opacity-95 sm:opacity-0 sm:group-hover:opacity-100'
                           }`}
                         >
-                          <div className="flex items-center gap-3 flex-1 min-w-0">
-                            <span className="w-5 flex items-center justify-center text-xs font-mono-chord text-zinc-400 shrink-0">
-                              {isCurrentTrack ? (
-                                <PlayingBars active={player.isPlaying} />
-                              ) : (
-                                idx + 1
-                              )}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => navigate({ page: 'song', songId: tr.id })}
-                              className={`w-full text-sm font-semibold text-left break-words line-clamp-2 leading-snug cursor-pointer ${
-                                isCurrentTrack
-                                  ? 'text-violet-600 dark:text-violet-300'
-                                  : 'text-zinc-900 dark:text-white hover:text-violet-500'
+                          {isLoadingThis ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : isAlbumActive && player.isPlaying ? (
+                            <Pause className="w-4 h-4" />
+                          ) : (
+                            <Play className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {isAlbumActive && <PlayingBars active={player.isPlaying} />}
+                        <div
+                          className={`font-display font-semibold text-sm truncate ${
+                            isAlbumActive
+                              ? 'text-violet-600 dark:text-violet-300'
+                              : 'text-zinc-900 dark:text-white'
+                          }`}
+                        >
+                          {alb.title}
+                        </div>
+                      </div>
+                      {alb.releaseDate && (
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                          {alb.releaseDate.slice(0, 4)}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {selectedAlbum && (() => {
+                const isSelectedAlbumActive = Boolean(
+                  player.currentSongId && player.queueLabel === selectedAlbum.title
+                );
+                return (
+                  <div className="lg:col-span-5 order-first lg:order-last lg:sticky lg:top-20 rounded-2xl border border-violet-500/40 bg-white dark:bg-[#14111E] p-4 sm:p-5 space-y-3 shadow-sm">
+                    <div className="flex items-start justify-between gap-3 pb-3 border-b border-zinc-100 dark:border-white/5">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <SafeArtwork
+                          src={selectedAlbum.coverImage}
+                          alt={selectedAlbum.title}
+                          className="w-11 h-11 rounded-lg shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Disc className="w-4 h-4 text-violet-500 shrink-0" />
+                            <h3 className="font-display font-bold text-base text-zinc-900 dark:text-white truncate">
+                              {selectedAlbum.title}
+                            </h3>
+                            {isSelectedAlbumActive && <PlayingBars active={player.isPlaying} />}
+                          </div>
+                          <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                            {albumTracks.length > 0
+                              ? `${albumTracks.length} faixas`
+                              : selectedAlbum.releaseDate?.slice(0, 4) || artist.name}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedAlbum(null)}
+                        className="p-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer shrink-0"
+                        aria-label={t.modals.close}
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {albumTracks.length > 0 && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void handlePlayAlbum(selectedAlbum)}
+                          aria-pressed={isSelectedAlbumActive}
+                          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-white text-xs font-semibold transition-all cursor-pointer ${
+                            isSelectedAlbumActive && player.isPlaying
+                              ? 'bg-violet-500 ring-2 ring-violet-300 dark:ring-violet-400/70'
+                              : 'bg-violet-600 hover:bg-violet-500'
+                          }`}
+                        >
+                          {isSelectedAlbumActive && player.isPlaying ? (
+                            <>
+                              <Pause className="w-3.5 h-3.5" />
+                              <span>Pausar álbum</span>
+                            </>
+                          ) : (
+                            <>
+                              <Play className="w-3.5 h-3.5" />
+                              <span>
+                                {isSelectedAlbumActive ? 'Continuar álbum' : 'Reproduzir álbum'}
+                              </span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+
+                    {loadingAlbum ? (
+                      <div className="py-8 flex items-center justify-center gap-2 text-xs text-zinc-500">
+                        <Loader2 className="w-4 h-4 animate-spin text-violet-500" />
+                        <span>Carregando faixas do álbum...</span>
+                      </div>
+                    ) : (
+                      <div className="max-h-[60vh] overflow-y-auto pr-1 divide-y divide-zinc-100 dark:divide-white/5">
+                        {albumTracks.map((tr, idx) => {
+                          const isCurrentTrack = player.currentSongId === tr.id;
+                          return (
+                            <div
+                              key={tr.id}
+                              className={`py-2.5 px-2 rounded-lg flex items-center justify-between gap-3 min-w-0 transition-colors ${
+                                isCurrentTrack ? 'bg-violet-500/10' : ''
                               }`}
                             >
-                              {tr.title}
-                            </button>
-                          </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="text-xs font-mono-chord text-zinc-400">
-                              {formatDuration(tr.durationSec)}
-                            </span>
-                            <TrackPlayButton
-                              size="sm"
-                              isCurrent={isCurrentTrack}
-                              isPlaying={player.isPlaying}
-                              onPlay={() =>
-                                playSong(tr.id, {
-                                  queueIds: albumTracks.map((x) => x.id),
-                                  queueLabel: selectedAlbum.title,
-                                })
-                              }
-                              onTogglePause={togglePlayPause}
-                              playTitle={t.common.play}
-                              pauseTitle={t.player.pause}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
+                              <div className="flex items-center gap-3 flex-1 min-w-0">
+                                <span className="w-5 flex items-center justify-center text-xs font-mono-chord text-zinc-400 shrink-0">
+                                  {isCurrentTrack ? (
+                                    <PlayingBars active={player.isPlaying} />
+                                  ) : (
+                                    idx + 1
+                                  )}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => navigate({ page: 'song', songId: tr.id })}
+                                  className={`w-full text-sm font-semibold text-left break-words line-clamp-2 leading-snug cursor-pointer ${
+                                    isCurrentTrack
+                                      ? 'text-violet-600 dark:text-violet-300'
+                                      : 'text-zinc-900 dark:text-white hover:text-violet-500'
+                                  }`}
+                                >
+                                  {tr.title}
+                                </button>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="text-xs font-mono-chord text-zinc-400">
+                                  {formatDuration(tr.durationSec)}
+                                </span>
+                                <TrackPlayButton
+                                  size="sm"
+                                  isCurrent={isCurrentTrack}
+                                  isPlaying={player.isPlaying}
+                                  onPlay={() =>
+                                    playSong(tr.id, {
+                                      queueIds: albumTracks.map((x) => x.id),
+                                      queueLabel: selectedAlbum.title,
+                                    })
+                                  }
+                                  onTogglePause={togglePlayPause}
+                                  playTitle={t.common.play}
+                                  pauseTitle={t.player.pause}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            );
-          })()}
+                );
+              })()}
+            </div>
+          )}
         </section>
       )}
 

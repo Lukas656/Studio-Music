@@ -286,6 +286,32 @@ export interface ModerationReport {
   createdAt: string;
 }
 
+export type PlaybackDeviceType = 'mobile' | 'desktop';
+
+export interface PlaybackDeviceEntry {
+  id: string;
+  name: string;
+  type: PlaybackDeviceType;
+  lastSeenMs: number;
+}
+
+export interface PlaybackSyncSnapshot {
+  id: string;
+  title: string;
+  artistId: string;
+  artistName: string;
+  album: string;
+  genre: GenreType;
+  originalKey: string;
+  bpm: number;
+  durationSec: number;
+  coverAccent: string;
+  coverImage?: string;
+  youtubeId?: string;
+  youtubeEmbedAllowed?: boolean;
+  youtubeFallbackIds?: string[];
+}
+
 export interface PlayerState {
   currentSongId: string | null;
   queueSongIds: string[];
@@ -303,4 +329,7 @@ export interface PlayerState {
   playbackMode?: 'youtube';
   loopStartSec?: number | null;
   loopEndSec?: number | null;
+  activeDeviceId?: string;
+  activeDeviceName?: string;
+  activeDeviceType?: PlaybackDeviceType;
 }
