@@ -1,18 +1,26 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Award,
+  BookOpen,
+  Calendar,
   CheckCircle2,
   Disc,
   Disc3,
+  ExternalLink,
+  Globe,
   GripVertical,
   Heart,
+  Image as ImageIcon,
   ListPlus,
   Loader2,
+  MapPin,
   Pause,
   Play,
   RotateCcw,
   Share2,
+  Sparkles,
   UserCheck,
   UserPlus,
   Video,
@@ -60,6 +68,9 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
   const [loadingAlbum, setLoadingAlbum] = useState(false);
   const [loadingAlbumPlayId, setLoadingAlbumPlayId] = useState<string | null>(null);
   const [loadingAlbumAddId, setLoadingAlbumAddId] = useState<string | null>(null);
+  const [lightboxPhoto, setLightboxPhoto] = useState<{ url: string; caption?: string } | null>(null);
+  const [failedGalleryUrls, setFailedGalleryUrls] = useState<Record<string, boolean>>({});
+  const fetchedArtistIdRef = useRef<string | null>(null);
   const [dragTrackIdx, setDragTrackIdx] = useState<number | null>(null);
   const [customOrderIds, setCustomOrderIds] = useState<string[]>(() => {
     try {
@@ -103,15 +114,36 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
   };
 
   const artist = getArtistById(artistId);
+  const artistRef = useRef(artist);
+  artistRef.current = artist;
 
-  // Fetch real artist profile, MusicBrainz bio, top tracks and albums on mount / artist change
+  // Fetch real artist profile, Wikipedia/Wikidata synopsis & awards, top tracks and albums on mount / artist change
   useEffect(() => {
+    if (fetchedArtistIdRef.current === artistId) return;
+    fetchedArtistIdRef.current = artistId;
     let active = true;
     setLoadingArtist(true);
-    fetchRealArtistDetails(artistId, artist?.name)
+    setLightboxPhoto(null);
+    setFailedGalleryUrls({});
+    const currentArtist = artistRef.current;
+    fetchRealArtistDetails(artistId, currentArtist?.name)
       .then((res) => {
         if (!active || !res) return;
-        registerExternalArtist({ ...res.artist, id: artistId });
+        const prev = artistRef.current;
+        const mergedGenres = Array.from(
+          new Set([...(prev?.genres || []), ...res.artist.genres])
+        ).slice(0, 5);
+        registerExternalArtist({
+          ...res.artist,
+          id: artistId,
+          name:
+            prev?.name && prev.name.toLowerCase() === res.artist.name.toLowerCase()
+              ? prev.name
+              : res.artist.name,
+          genres: mergedGenres.length > 0 ? mergedGenres : res.artist.genres,
+          avatarImage: res.artist.avatarImage || prev?.avatarImage,
+          coverImage: res.artist.coverImage || prev?.coverImage,
+        });
         res.songs.forEach((s) =>
           registerExternalSong({ ...s, artistId })
         );
@@ -123,7 +155,7 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
     return () => {
       active = false;
     };
-  }, [artistId, artist?.name, registerExternalArtist, registerExternalSong]);
+  }, [artistId, registerExternalArtist, registerExternalSong]);
 
   const handleOpenAlbum = async (album: ApiAlbumResult) => {
     if (selectedAlbum?.id === album.id) {
@@ -918,19 +950,289 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
         </section>
       )}
 
-      {tab === 'about' && (
-        <section className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-6">
-          <h2 className="font-display font-bold text-lg text-zinc-900 dark:text-white mb-2">
-            {artist.name}
-          </h2>
-          <p className="text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed max-w-3xl">
-            {artist.bio}
-          </p>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-4">
-            {artist.genres.join(' · ')} · {artist.monthlyListeners}
-          </p>
-        </section>
-      )}
+      {tab === 'about' && (() => {
+        const galleryItems: Array<{ url: string; caption?: string; source?: string }> = [];
+        const seenUrls = new Set<string>();
+        for (const img of artist.galleryImages || []) {
+          if (img.url && !failedGalleryUrls[img.url] && !seenUrls.has(img.url)) {
+            seenUrls.add(img.url);
+            galleryItems.push(img);
+          }
+        }
+        if (galleryItems.length < 4) {
+          for (const alb of albums) {
+            if (galleryItems.length >= 8) break;
+            if (alb.coverImage && !failedGalleryUrls[alb.coverImage] && !seenUrls.has(alb.coverImage)) {
+              seenUrls.add(alb.coverImage);
+              galleryItems.push({
+                url: alb.coverImage,
+                caption: alb.releaseDate
+                  ? `Álbum: ${alb.title} (${alb.releaseDate.slice(0, 4)})`
+                  : `Álbum: ${alb.title}`,
+                source: 'album',
+              });
+            }
+          }
+        }
+        const synopsisText = artist.synopsis || artist.bio;
+        const awardsList = artist.awards || [];
+        const linksList = artist.externalLinks || [];
+
+        return (
+          <section className="space-y-5">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              {/* Synopsis & Career Trajectory */}
+              <div className="lg:col-span-8 rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-6 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <BookOpen className="w-5 h-5 text-violet-500" />
+                    <h2 className="font-display font-bold text-lg text-zinc-900 dark:text-white">
+                      Sobre {artist.name}
+                    </h2>
+                  </div>
+                  {artist.wikipediaUrl && (
+                    <a
+                      href={artist.wikipediaUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-[#2C2540] text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:border-violet-500 hover:text-violet-600 dark:hover:text-violet-300 transition-colors"
+                    >
+                      <Globe className="w-3.5 h-3.5 text-violet-500" />
+                      <span>Wikipedia ({artist.wikipediaLang === 'en' ? 'EN' : 'PT'})</span>
+                      <ExternalLink className="w-3 h-3 opacity-70" />
+                    </a>
+                  )}
+                </div>
+
+                {loadingArtist && !artist.synopsis && (
+                  <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-500" />
+                    <span>Consultando sinopse, trajetória, premiações e imagens...</span>
+                  </div>
+                )}
+
+                <div className="space-y-2.5">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-violet-600 dark:text-violet-400">
+                    Sinopse
+                  </h3>
+                  <div className="space-y-3">
+                    {synopsisText.split(/\n{2,}/).map((paragraph, idx) => (
+                      <p
+                        key={idx}
+                        className="text-sm sm:text-[15px] text-zinc-700 dark:text-zinc-200 leading-relaxed"
+                      >
+                        {paragraph}
+                      </p>
+                    ))}
+                  </div>
+                </div>
+
+                {artist.trajectory && (
+                  <div className="pt-4 border-t border-zinc-100 dark:border-white/5 space-y-2.5">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-violet-600 dark:text-violet-400">
+                      Trajetória artística
+                    </h3>
+                    <div className="space-y-3">
+                      {artist.trajectory.split(/\n{2,}/).map((paragraph, idx) => (
+                        <p
+                          key={idx}
+                          className="text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed"
+                        >
+                          {paragraph}
+                        </p>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Technical Factsheet */}
+              <aside className="lg:col-span-4 rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 space-y-4">
+                <h3 className="font-display font-bold text-base text-zinc-900 dark:text-white">
+                  Ficha artística
+                </h3>
+
+                <dl className="space-y-3 text-sm">
+                  <div className="flex items-start gap-2.5">
+                    <Sparkles className="w-4 h-4 text-violet-500 mt-0.5 shrink-0" />
+                    <div>
+                      <dt className="text-xs text-zinc-500 dark:text-zinc-400">Formação</dt>
+                      <dd className="font-semibold text-zinc-900 dark:text-white">
+                        {artist.type === 'band' ? 'Banda / Grupo musical' : 'Artista solo'}
+                      </dd>
+                    </div>
+                  </div>
+
+                  {artist.origin && (
+                    <div className="flex items-start gap-2.5">
+                      <MapPin className="w-4 h-4 text-violet-500 mt-0.5 shrink-0" />
+                      <div>
+                        <dt className="text-xs text-zinc-500 dark:text-zinc-400">Origem</dt>
+                        <dd className="font-semibold text-zinc-900 dark:text-white">{artist.origin}</dd>
+                      </div>
+                    </div>
+                  )}
+
+                  {artist.activeSince && (
+                    <div className="flex items-start gap-2.5">
+                      <Calendar className="w-4 h-4 text-violet-500 mt-0.5 shrink-0" />
+                      <div>
+                        <dt className="text-xs text-zinc-500 dark:text-zinc-400">Em atividade</dt>
+                        <dd className="font-semibold text-zinc-900 dark:text-white">{artist.activeSince}</dd>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-start gap-2.5">
+                    <Disc className="w-4 h-4 text-violet-500 mt-0.5 shrink-0" />
+                    <div>
+                      <dt className="text-xs text-zinc-500 dark:text-zinc-400">Gêneros e Catálogo</dt>
+                      <dd className="font-semibold text-zinc-900 dark:text-white">
+                        {artist.genres.join(' · ')}
+                      </dd>
+                      <dd className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                        {albums.length || artist.albumCount} álbuns · {orderedArtistSongs.length || artist.songCount} músicas · {artist.monthlyListeners}
+                      </dd>
+                    </div>
+                  </div>
+                </dl>
+
+                {linksList.length > 0 && (
+                  <div className="pt-3 border-t border-zinc-100 dark:border-white/5 space-y-2">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                      Links oficiais
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {linksList.map((link) => (
+                        <a
+                          key={link.label}
+                          href={link.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-[#2C2540] bg-zinc-50 dark:bg-[#191527] hover:border-violet-500 text-xs font-semibold text-zinc-700 dark:text-zinc-200 transition-colors"
+                        >
+                          <span>{link.label}</span>
+                          <ExternalLink className="w-3 h-3 opacity-70" />
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </aside>
+            </div>
+
+            {/* Awards & Recognitions */}
+            {awardsList.length > 0 && (
+              <div className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-6 space-y-4">
+                <div className="flex items-center gap-2">
+                  <Award className="w-5 h-5 text-amber-500" />
+                  <h3 className="font-display font-bold text-lg text-zinc-900 dark:text-white">
+                    Premiações e Reconhecimentos
+                  </h3>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {awardsList.map((aw, idx) => (
+                    <div
+                      key={`${aw.title}-${idx}`}
+                      className="rounded-xl border border-zinc-200/80 dark:border-[#28223A] bg-zinc-50 dark:bg-[#181424] p-3.5 flex items-start gap-3"
+                    >
+                      <div className="w-8 h-8 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                        <Award className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-zinc-900 dark:text-white leading-snug">
+                          {aw.title}
+                        </div>
+                        {(aw.year || aw.category) && (
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                            {aw.year && (
+                              <span className="px-1.5 py-0.5 rounded-md bg-amber-500/10 text-amber-700 dark:text-amber-300 font-semibold">
+                                {aw.year}
+                              </span>
+                            )}
+                            {aw.category && <span className="truncate">{aw.category}</span>}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Photo Gallery */}
+            {galleryItems.length > 0 && (
+              <div className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-6 space-y-4">
+                <div className="flex items-center gap-2">
+                  <ImageIcon className="w-5 h-5 text-violet-500" />
+                  <h3 className="font-display font-bold text-lg text-zinc-900 dark:text-white">
+                    Imagens e Registros
+                  </h3>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
+                  {galleryItems.map((img, idx) => (
+                    <button
+                      key={`${img.url}-${idx}`}
+                      type="button"
+                      onClick={() => setLightboxPhoto(img)}
+                      className="group text-left rounded-xl border border-zinc-200 dark:border-[#28223A] bg-zinc-50 dark:bg-[#181424] overflow-hidden hover:border-violet-500 transition-colors cursor-pointer"
+                    >
+                      <div className="aspect-[4/3] w-full overflow-hidden bg-zinc-200 dark:bg-[#0E0C15]">
+                        <img
+                          src={img.url}
+                          alt={img.caption || artist.name}
+                          loading="lazy"
+                          onError={() =>
+                            setFailedGalleryUrls((prev) => ({ ...prev, [img.url]: true }))
+                          }
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      </div>
+                      {img.caption && (
+                        <div className="px-2.5 py-2 text-xs text-zinc-600 dark:text-zinc-300 truncate">
+                          {img.caption}
+                        </div>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Image Lightbox */}
+            {lightboxPhoto && (
+              <div
+                className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+                onClick={() => setLightboxPhoto(null)}
+              >
+                <div
+                  className="relative max-w-3xl w-full rounded-2xl border border-zinc-700 bg-zinc-950 overflow-hidden shadow-2xl"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setLightboxPhoto(null)}
+                    aria-label={t.modals.close}
+                    className="absolute top-3 right-3 z-10 p-2 rounded-xl bg-black/70 text-white hover:bg-black cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                  <img
+                    src={lightboxPhoto.url}
+                    alt={lightboxPhoto.caption || artist.name}
+                    className="w-full max-h-[75vh] object-contain bg-black"
+                  />
+                  {lightboxPhoto.caption && (
+                    <div className="px-4 py-3 text-sm text-zinc-200 border-t border-white/10">
+                      {lightboxPhoto.caption}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
+        );
+      })()}
 
       {tab === 'playlists' && (
         <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">

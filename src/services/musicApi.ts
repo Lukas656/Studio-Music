@@ -1,5 +1,8 @@
 import {
   Artist,
+  ArtistAward,
+  ArtistExternalLink,
+  ArtistGalleryImage,
   GenreType,
   InstrumentArrangement,
   InstrumentType,
@@ -19,6 +22,15 @@ export interface ApiArtistResult {
   coverImage?: string;
   fans?: number;
   bio?: string;
+  synopsis?: string;
+  trajectory?: string;
+  origin?: string;
+  activeSince?: string;
+  awards?: ArtistAward[];
+  galleryImages?: ArtistGalleryImage[];
+  externalLinks?: ArtistExternalLink[];
+  wikipediaUrl?: string;
+  wikipediaLang?: 'pt' | 'en';
   albumCount?: number;
   songCount?: number;
   monthlyListeners?: string;
@@ -429,6 +441,15 @@ export function apiArtistToArtist(a: ApiArtistResult): Artist {
     verified: a.verified,
     genres: a.genres.map(normalizeGenre),
     bio: a.bio || `${a.name} — artista disponível no catálogo em tempo real da Synora.`,
+    synopsis: a.synopsis,
+    trajectory: a.trajectory,
+    origin: a.origin,
+    activeSince: a.activeSince,
+    awards: a.awards,
+    galleryImages: a.galleryImages,
+    externalLinks: a.externalLinks,
+    wikipediaUrl: a.wikipediaUrl,
+    wikipediaLang: a.wikipediaLang,
     albumCount: a.albumCount || 4,
     songCount: a.songCount || 12,
     monthlyListeners:

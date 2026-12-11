@@ -111,6 +111,23 @@ export interface Song {
   createdAt: string;
 }
 
+export interface ArtistAward {
+  title: string;
+  year?: string;
+  category?: string;
+}
+
+export interface ArtistGalleryImage {
+  url: string;
+  caption?: string;
+  source?: 'wikipedia' | 'deezer' | 'album';
+}
+
+export interface ArtistExternalLink {
+  label: string;
+  url: string;
+}
+
 export interface Artist {
   id: string;
   name: string;
@@ -118,6 +135,15 @@ export interface Artist {
   verified: boolean;
   genres: GenreType[];
   bio: string;
+  synopsis?: string;
+  trajectory?: string;
+  origin?: string;
+  activeSince?: string;
+  awards?: ArtistAward[];
+  galleryImages?: ArtistGalleryImage[];
+  externalLinks?: ArtistExternalLink[];
+  wikipediaUrl?: string;
+  wikipediaLang?: 'pt' | 'en';
   albumCount: number;
   songCount: number;
   monthlyListeners: string;

@@ -22,6 +22,23 @@ interface NormalizedSong {
   source: 'deezer' | 'itunes';
 }
 
+interface ArtistAward {
+  title: string;
+  year?: string;
+  category?: string;
+}
+
+interface ArtistGalleryImage {
+  url: string;
+  caption?: string;
+  source?: 'wikipedia' | 'deezer' | 'album';
+}
+
+interface ArtistExternalLink {
+  label: string;
+  url: string;
+}
+
 interface NormalizedArtist {
   id: string;
   deezerId?: number;
@@ -32,6 +49,16 @@ interface NormalizedArtist {
   avatarImage?: string;
   coverImage?: string;
   fans?: number;
+  bio?: string;
+  synopsis?: string;
+  trajectory?: string;
+  origin?: string;
+  activeSince?: string;
+  awards?: ArtistAward[];
+  galleryImages?: ArtistGalleryImage[];
+  externalLinks?: ArtistExternalLink[];
+  wikipediaUrl?: string;
+  wikipediaLang?: 'pt' | 'en';
   source: 'deezer' | 'itunes';
 }
 
@@ -50,6 +77,760 @@ const youtubeCache = new Map<
   string,
   { videoId: string; title: string; author: string; embedAllowed: boolean; fallbackIds: string[] } | null
 >();
+
+interface ArtistEnrichmentData {
+  synopsis?: string;
+  trajectory?: string;
+  origin?: string;
+  activeSince?: string;
+  awards: ArtistAward[];
+  wikiPhotos: ArtistGalleryImage[];
+  externalLinks: ArtistExternalLink[];
+  wikipediaUrl?: string;
+  wikipediaLang?: 'pt' | 'en';
+  mbGenres: string[];
+  mbType?: 'artist' | 'band';
+  disambiguation?: string;
+}
+
+const artistEnrichmentCache = new Map<string, { expiresAt: number; data: ArtistEnrichmentData }>();
+
+function cleanWikiText(raw: string): string {
+  return raw
+    .replace(/\[(?:nota\s*\d+|\d+|carece de fontes|esclarecer|quando\?)\]/gi, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
+function truncateAtSentence(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const slice = text.slice(0, maxChars);
+  const lastPeriod = Math.max(slice.lastIndexOf('. '), slice.lastIndexOf('.\n'));
+  if (lastPeriod > maxChars * 0.45) {
+    return slice.slice(0, lastPeriod + 1).trim();
+  }
+  return `${slice.trim()}...`;
+}
+
+function isMusicRelatedText(text: string): boolean {
+  const low = text.toLowerCase();
+  return /(cantor|cantora|banda|músic|music|álbum|album|canção|canções|compositor|gospel|rock|pop|mpb|reggae|sertanejo|discografia|gravadora|vocalista|guitarrista|singer|band|musician|songwriter|rapper|dj|duo|dupla|grupo musical)/i.test(
+    low
+  );
+}
+
+function isNonArtistArticle(extract: string): boolean {
+  const firstPara = extract.slice(0, 320).toLowerCase();
+  return /(?:é uma? (?:canção|música|single|álbum|disco|ep|filme|turnê|livro|município|cidade|bairro|vila)|is a (?:song|single|album|ep|film|movie|tour|book|city|town))/.test(
+    firstPara
+  );
+}
+
+function parseWikipediaExtract(extract: string): {
+  synopsis?: string;
+  trajectory?: string;
+  wikiAwards: ArtistAward[];
+} {
+  const cleaned = extract.replace(/\r\n/g, '\n').trim();
+  if (!cleaned) return { wikiAwards: [] };
+
+  const headingRegex = /^==\s*([^=]+?)\s*==$/gm;
+  const sections: Array<{ heading: string; body: string }> = [];
+  let lastIndex = 0;
+  let currentHeading = '__intro__';
+  let match: RegExpExecArray | null;
+
+  while ((match = headingRegex.exec(cleaned)) !== null) {
+    const body = cleaned.slice(lastIndex, match.index).trim();
+    if (body) sections.push({ heading: currentHeading, body });
+    currentHeading = match[1].trim();
+    lastIndex = match.index + match[0].length;
+  }
+  const tailBody = cleaned.slice(lastIndex).trim();
+  if (tailBody) sections.push({ heading: currentHeading, body: tailBody });
+
+  const introRaw = sections.find((s) => s.heading === '__intro__')?.body || '';
+  const introParagraphs = introRaw
+    .split(/\n{2,}/)
+    .map((p) => cleanWikiText(p.replace(/\n/g, ' ')))
+    .filter((p) => p.length > 30);
+
+  const synopsis =
+    introParagraphs.length > 0
+      ? truncateAtSentence(introParagraphs.slice(0, 2).join('\n\n'), 680)
+      : undefined;
+
+  const trajectorySections = sections.filter((s) =>
+    /(história|historia|biografia|carreira|trajetória|trajetoria|formação|formacao|início|inicio|history|career|biography|background|formation)/i.test(
+      s.heading
+    )
+  );
+
+  let trajectory: string | undefined;
+  if (trajectorySections.length > 0) {
+    const subCleaned = trajectorySections
+      .flatMap((sec) =>
+        sec.body
+          .replace(/^===+\s*([^=]+?)\s*===+$/gm, '')
+          .split(/\n+/)
+          .map((p) => cleanWikiText(p))
+          .filter((p) => p.length > 45)
+      );
+    if (subCleaned.length > 0) {
+      trajectory = truncateAtSentence(subCleaned.slice(0, 4).join('\n\n'), 1550);
+    }
+  } else if (introParagraphs.length > 2) {
+    trajectory = truncateAtSentence(introParagraphs.slice(1, 4).join('\n\n'), 1200);
+  }
+
+  const awardsSection = sections.find((s) =>
+    /(prêmios|premios|premiaç|premiac|indicaç|indicac|reconhecimento|awards|accolades|honors|certificaç|certificac)/i.test(
+      s.heading
+    )
+  );
+  const wikiAwards: ArtistAward[] = [];
+  if (awardsSection) {
+    const rawLines = awardsSection.body
+      .replace(/^===+\s*([^=]+?)\s*===+$/gm, '')
+      .split('\n')
+      .map((l) => cleanWikiText(l.replace(/^[\-*•\d.)]+\s*/, '')))
+      .filter(
+        (l) =>
+          l.length >= 12 &&
+          !l.toLowerCase().startsWith('ver artigo') &&
+          !l.toLowerCase().startsWith('artigo principal') &&
+          !l.toLowerCase().startsWith('ano')
+      );
+
+    const candidates: string[] = [];
+    for (const line of rawLines) {
+      if (line.length <= 240) {
+        candidates.push(line);
+      } else {
+        // Split prose paragraph into clean sentences
+        const sentences = line
+          .split(/(?<=[.!?])\s+/)
+          .map((s) => s.trim())
+          .filter((s) => s.length >= 20 && s.length <= 260);
+        candidates.push(...sentences.slice(0, 4));
+      }
+    }
+
+    for (const item of candidates.slice(0, 10)) {
+      const yearMatch = item.match(/\b(19\d{2}|20[0-3]\d)\b/);
+      wikiAwards.push({
+        title: item,
+        year: yearMatch ? yearMatch[1] : undefined,
+      });
+    }
+  }
+
+  return { synopsis, trajectory, wikiAwards };
+}
+
+function cleanCommonsCaption(fileTitle: string, artistName: string): string {
+  const base = fileTitle
+    .replace(/^(File|Ficheiro|Arquivo):/i, '')
+    .replace(/\.[a-z0-9]{2,5}$/i, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  if (!base || base.length < 4) return artistName;
+  return base.length > 72 ? `${base.slice(0, 69).trim()}...` : base;
+}
+
+async function fetchWikidataAwards(
+  wikidataId: string,
+  mbType?: 'artist' | 'band'
+): Promise<{
+  ptTitle?: string;
+  enTitle?: string;
+  description?: string;
+  origin?: string;
+  activeSince?: string;
+  externalLinks: ArtistExternalLink[];
+  awards: ArtistAward[];
+}> {
+  const wdRes = await fetchJson<{
+    entities?: Record<
+      string,
+      {
+        descriptions?: Record<string, { value: string }>;
+        sitelinks?: Record<string, { title: string }>;
+        claims?: Record<
+          string,
+          Array<{
+            mainsnak?: { datavalue?: { value?: unknown } };
+            qualifiers?: Record<
+              string,
+              Array<{ datavalue?: { value?: { time?: string } } }>
+            >;
+          }>
+        >;
+      }
+    >;
+  }>(
+    `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(
+      wikidataId
+    )}&props=sitelinks|claims|descriptions&languages=pt|pt-br|en&format=json`,
+    5000
+  );
+
+  const entity = wdRes?.entities?.[wikidataId];
+  if (!entity) return { awards: [], externalLinks: [] };
+
+  const ptTitle = entity.sitelinks?.ptwiki?.title;
+  const enTitle = entity.sitelinks?.enwiki?.title;
+  const description =
+    entity.descriptions?.['pt-br']?.value ||
+    entity.descriptions?.pt?.value ||
+    entity.descriptions?.en?.value;
+
+  const claims = entity.claims || {};
+  const externalLinks: ArtistExternalLink[] = [];
+  const siteUrl = (claims.P856?.[0]?.mainsnak?.datavalue?.value as string | undefined) || '';
+  if (siteUrl.startsWith('http')) {
+    externalLinks.push({ label: 'Site oficial', url: siteUrl.replace(/^http:\/\//, 'https://') });
+  }
+  const igUser = (claims.P2003?.[0]?.mainsnak?.datavalue?.value as string | undefined) || '';
+  if (igUser) {
+    externalLinks.push({ label: 'Instagram', url: `https://www.instagram.com/${igUser}` });
+  }
+  const ytChan = (claims.P2397?.[0]?.mainsnak?.datavalue?.value as string | undefined) || '';
+  if (ytChan) {
+    externalLinks.push({ label: 'YouTube', url: `https://www.youtube.com/channel/${ytChan}` });
+  }
+  const spotifyId = (claims.P1902?.[0]?.mainsnak?.datavalue?.value as string | undefined) || '';
+  if (spotifyId) {
+    externalLinks.push({ label: 'Spotify', url: `https://open.spotify.com/artist/${spotifyId}` });
+  }
+
+  const inceptionTime =
+    ((claims.P571?.[0]?.mainsnak?.datavalue?.value as { time?: string } | undefined)?.time || '').match(/(\d{4})/)?.[1];
+  const dissolvedTime =
+    ((claims.P576?.[0]?.mainsnak?.datavalue?.value as { time?: string } | undefined)?.time || '').match(/(\d{4})/)?.[1];
+  const birthTime =
+    ((claims.P569?.[0]?.mainsnak?.datavalue?.value as { time?: string } | undefined)?.time || '').match(/(\d{4})/)?.[1];
+
+  let activeSince: string | undefined;
+  if (inceptionTime) {
+    activeSince = dissolvedTime ? `${inceptionTime} – ${dissolvedTime}` : `Desde ${inceptionTime}`;
+  } else if (birthTime && mbType !== 'band') {
+    activeSince = `Nasc. ${birthTime}`;
+  }
+
+  const originQids = [
+    (claims.P740?.[0]?.mainsnak?.datavalue?.value as { id?: string } | undefined)?.id,
+    (claims.P19?.[0]?.mainsnak?.datavalue?.value as { id?: string } | undefined)?.id,
+    (claims.P495?.[0]?.mainsnak?.datavalue?.value as { id?: string } | undefined)?.id,
+    (claims.P27?.[0]?.mainsnak?.datavalue?.value as { id?: string } | undefined)?.id,
+  ].filter((id): id is string => Boolean(id));
+
+  const p166 = claims.P166 || [];
+  const rawAwardRefs = p166
+    .map((claim) => {
+      const id = (claim.mainsnak?.datavalue?.value as { id?: string } | undefined)?.id;
+      const time = claim.qualifiers?.P585?.[0]?.datavalue?.value?.time || '';
+      const yearMatch = time.match(/(\d{4})/);
+      return id ? { id, year: yearMatch ? yearMatch[1] : undefined } : null;
+    })
+    .filter((x): x is { id: string; year: string | undefined } => Boolean(x))
+    .slice(0, 12);
+
+  const idsToFetch = Array.from(new Set([...originQids, ...rawAwardRefs.map((a) => a.id)]));
+  if (idsToFetch.length === 0) {
+    return { ptTitle, enTitle, description, activeSince, externalLinks, awards: [] };
+  }
+
+  const labelsRes = await fetchJson<{
+    entities?: Record<
+      string,
+      {
+        labels?: Record<string, { value: string }>;
+        descriptions?: Record<string, { value: string }>;
+      }
+    >;
+  }>(
+    `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(
+      idsToFetch.join('|')
+    )}&props=labels|descriptions&languages=pt|pt-br|en&format=json`,
+    4500
+  );
+
+  const originNames = Array.from(
+    new Set(
+      originQids
+        .map((qid) => {
+          const ent = labelsRes?.entities?.[qid];
+          return ent?.labels?.['pt-br']?.value || ent?.labels?.pt?.value || ent?.labels?.en?.value;
+        })
+        .filter((v): v is string => Boolean(v))
+    )
+  ).slice(0, 2);
+
+  const awards: ArtistAward[] = [];
+  const seenTitles = new Set<string>();
+  for (const ref of rawAwardRefs) {
+    const ent = labelsRes?.entities?.[ref.id];
+    const title =
+      ent?.labels?.['pt-br']?.value ||
+      ent?.labels?.pt?.value ||
+      ent?.labels?.en?.value;
+    if (!title) continue;
+    const dedupeKey = `${title.toLowerCase()}::${ref.year || ''}`;
+    if (seenTitles.has(dedupeKey)) continue;
+    seenTitles.add(dedupeKey);
+    const category =
+      ent?.descriptions?.['pt-br']?.value ||
+      ent?.descriptions?.pt?.value ||
+      ent?.descriptions?.en?.value;
+    awards.push({ title, year: ref.year, category });
+  }
+
+  return {
+    ptTitle,
+    enTitle,
+    description,
+    origin: originNames.length > 0 ? originNames.join(', ') : undefined,
+    activeSince,
+    externalLinks,
+    awards,
+  };
+}
+
+async function lookupDirectWikipediaTitle(
+  artistName: string,
+  lang: 'pt' | 'en'
+): Promise<string | undefined> {
+  const candidates =
+    lang === 'pt'
+      ? [
+          artistName,
+          `${artistName} (banda)`,
+          `${artistName} (cantor)`,
+          `${artistName} (cantora)`,
+          `${artistName} (grupo musical)`,
+          `${artistName} (dupla)`,
+        ]
+      : [
+          artistName,
+          `${artistName} (band)`,
+          `${artistName} (singer)`,
+          `${artistName} (musician)`,
+        ];
+
+  const res = await fetchJson<{
+    query?: {
+      pages?: Record<
+        string,
+        {
+          missing?: string;
+          title?: string;
+          extract?: string;
+        }
+      >;
+    };
+  }>(
+    `https://${lang}.wikipedia.org/w/api.php?action=query&format=json&redirects=1&titles=${encodeURIComponent(
+      candidates.join('|')
+    )}&prop=extracts&exintro=true&explaintext=true`,
+    4500
+  );
+
+  const pages = Object.values(res?.query?.pages || {}).filter(
+    (p) =>
+      p.missing === undefined &&
+      p.title &&
+      p.extract &&
+      p.extract.length > 60 &&
+      !isNonArtistArticle(p.extract) &&
+      isMusicRelatedText(p.extract)
+  );
+  if (pages.length === 0) return undefined;
+
+  const qualified = pages.find((p) =>
+    /\((?:banda|cantor|cantora|grupo musical|dupla|band|singer|musician)\)/i.test(p.title || '')
+  );
+  return (qualified || pages[0])?.title;
+}
+
+async function searchBestWikipediaTitle(
+  artistName: string,
+  lang: 'pt' | 'en'
+): Promise<string | undefined> {
+  const normTarget = artistName
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+  const queryText =
+    lang === 'pt'
+      ? `"${artistName}" (banda OR cantor OR cantora OR músico OR música)`
+      : `"${artistName}" (band OR singer OR musician OR songwriter)`;
+
+  const searchRes = await fetchJson<{
+    query?: { search?: Array<{ title: string; snippet?: string }> };
+  }>(
+    `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+      queryText
+    )}&srlimit=6&format=json`,
+    4500
+  );
+
+  const items = searchRes?.query?.search || [];
+  if (items.length === 0) return undefined;
+
+  const scored = items
+    .map((item) => {
+      const strippedTitle = item.title
+        .replace(/\s*\([^)]+\)\s*$/, '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+      const titleMatches =
+        strippedTitle === normTarget ||
+        strippedTitle.includes(normTarget) ||
+        (normTarget.length >= 5 && normTarget.includes(strippedTitle) && strippedTitle.length >= 4);
+      const plainSnippet = item.snippet?.replace(/<[^>]+>/g, ' ') || '';
+      const combined = `${item.title} ${plainSnippet}`;
+      let score = 0;
+      if (!titleMatches) score -= 100;
+      else if (strippedTitle === normTarget) score += 25;
+      else score += 12;
+      if (/\((?:canção|música|álbum|album|single|ep|song|filme|film|turnê|tour|dvd|desambiguação|disambiguation)\)/i.test(item.title)) {
+        score -= 60;
+      }
+      if (/\((?:banda|cantor|cantora|músico|grupo|dupla|band|singer|musician)\)/i.test(item.title)) {
+        score += 15;
+      }
+      if (isMusicRelatedText(combined)) score += 10;
+      return { title: item.title, score, isMusic: isMusicRelatedText(combined), titleMatches };
+    })
+    .filter((c) => c.titleMatches && c.score >= 15 && c.isMusic)
+    .sort((a, b) => b.score - a.score);
+
+  return scored[0]?.title;
+}
+
+async function fetchArtistEnrichment(
+  artistName: string,
+  mbArtists: Array<Record<string, unknown>>
+): Promise<ArtistEnrichmentData> {
+  const cacheKey = artistName
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+  const cached = artistEnrichmentCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+
+  const bestMb =
+    mbArtists.find(
+      (a) => String(a.name || '').toLowerCase().trim() === artistName.toLowerCase().trim()
+    ) || mbArtists[0];
+
+  let mbDetail: Record<string, unknown> | null = null;
+  if (bestMb?.id) {
+    mbDetail = await fetchJson<Record<string, unknown>>(
+      `https://musicbrainz.org/ws/2/artist/${encodeURIComponent(String(bestMb.id))}?inc=url-rels+tags+genres&fmt=json`,
+      4500
+    );
+  }
+
+  const mbSource = mbDetail || bestMb;
+  const mbGenres = (
+    ((mbSource?.genres as Array<{ name: string }>) || []).length > 0
+      ? ((mbSource?.genres as Array<{ name: string }>) || [])
+      : ((mbSource?.tags as Array<{ name: string }>) || [])
+  )
+    .slice(0, 4)
+    .map((t) => mapGenreToCategory(t.name));
+
+  const mbArea = (mbSource?.area as { name?: string } | undefined)?.name;
+  const mbBeginArea = (mbSource?.['begin-area'] as { name?: string } | undefined)?.name;
+  const mbCountry = mbSource?.country ? String(mbSource.country) : '';
+  const originParts = Array.from(new Set([mbBeginArea, mbArea || mbCountry].filter(Boolean)));
+  const origin = originParts.length > 0 ? originParts.join(', ') : undefined;
+
+  const disambiguation = mbSource?.disambiguation ? String(mbSource.disambiguation) : undefined;
+  const mbType: 'artist' | 'band' | undefined =
+    mbSource?.type === 'Group' ? 'band' : mbSource?.type ? 'artist' : undefined;
+
+  const lifeSpan = mbSource?.['life-span'] as
+    | { begin?: string; end?: string; ended?: boolean }
+    | undefined;
+  const activeSince = lifeSpan?.begin
+    ? mbType === 'band'
+      ? lifeSpan.ended && lifeSpan.end
+        ? `${lifeSpan.begin.slice(0, 4)} – ${lifeSpan.end.slice(0, 4)}`
+        : `Desde ${lifeSpan.begin.slice(0, 4)}`
+      : lifeSpan.ended && lifeSpan.end
+        ? `${lifeSpan.begin.slice(0, 4)} – ${lifeSpan.end.slice(0, 4)}`
+        : `Nasc. ${lifeSpan.begin.slice(0, 4)}`
+    : undefined;
+
+  let wikidataId: string | undefined;
+  let ptWikiTitle: string | undefined;
+  let enWikiTitle: string | undefined;
+  const externalLinks: ArtistExternalLink[] = [];
+  const seenUrls = new Set<string>();
+
+  const relations = (mbDetail?.relations as Array<Record<string, unknown>>) || [];
+  for (const rel of relations) {
+    const relType = String(rel.type || '').toLowerCase();
+    const resUrl = String((rel.url as { resource?: string } | undefined)?.resource || '').trim();
+    if (!resUrl) continue;
+
+    const wdMatch = resUrl.match(/wikidata\.org\/wiki\/(Q\d+)/i);
+    if (wdMatch) {
+      wikidataId = wdMatch[1];
+      continue;
+    }
+    const ptMatch = resUrl.match(/pt\.wikipedia\.org\/wiki\/([^?#]+)/i);
+    if (ptMatch) {
+      ptWikiTitle = decodeURIComponent(ptMatch[1].replace(/_/g, ' '));
+      continue;
+    }
+    const enMatch = resUrl.match(/en\.wikipedia\.org\/wiki\/([^?#]+)/i);
+    if (enMatch) {
+      enWikiTitle = decodeURIComponent(enMatch[1].replace(/_/g, ' '));
+      continue;
+    }
+
+    if (!resUrl.startsWith('https://')) continue;
+    let label = '';
+    if (relType.includes('official homepage')) label = 'Site oficial';
+    else if (resUrl.includes('youtube.com')) label = 'YouTube';
+    else if (resUrl.includes('instagram.com')) label = 'Instagram';
+    else if (resUrl.includes('spotify.com')) label = 'Spotify';
+    if (label && !seenUrls.has(label)) {
+      seenUrls.add(label);
+      externalLinks.push({ label, url: resUrl });
+    }
+  }
+
+  let awards: ArtistAward[] = [];
+  let wikiDesc: string | undefined;
+
+  let originMut = origin;
+  let activeSinceMut = activeSince;
+
+  if (wikidataId) {
+    const wdInfo = await fetchWikidataAwards(wikidataId, mbType);
+    if (wdInfo.ptTitle && !ptWikiTitle) ptWikiTitle = wdInfo.ptTitle;
+    if (wdInfo.enTitle && !enWikiTitle) enWikiTitle = wdInfo.enTitle;
+    wikiDesc = wdInfo.description;
+    awards = wdInfo.awards;
+    if (!originMut && wdInfo.origin) originMut = wdInfo.origin;
+    if (!activeSinceMut && wdInfo.activeSince) activeSinceMut = wdInfo.activeSince;
+    for (const l of wdInfo.externalLinks) {
+      if (!seenUrls.has(l.label)) {
+        seenUrls.add(l.label);
+        externalLinks.push(l);
+      }
+    }
+  }
+
+  let chosenLang: 'pt' | 'en' | undefined;
+  let chosenTitle: string | undefined;
+  let fromSearchFallback = false;
+
+  if (ptWikiTitle) {
+    chosenLang = 'pt';
+    chosenTitle = ptWikiTitle;
+  } else {
+    const directPt = await lookupDirectWikipediaTitle(artistName, 'pt');
+    if (directPt) {
+      chosenLang = 'pt';
+      chosenTitle = directPt;
+    } else {
+      const searchedPt = await searchBestWikipediaTitle(artistName, 'pt');
+      if (searchedPt) {
+        chosenLang = 'pt';
+        chosenTitle = searchedPt;
+        fromSearchFallback = true;
+      } else if (enWikiTitle) {
+        chosenLang = 'en';
+        chosenTitle = enWikiTitle;
+      } else {
+        const directEn = await lookupDirectWikipediaTitle(artistName, 'en');
+        if (directEn) {
+          chosenLang = 'en';
+          chosenTitle = directEn;
+        } else {
+          const searchedEn = await searchBestWikipediaTitle(artistName, 'en');
+          if (searchedEn) {
+            chosenLang = 'en';
+            chosenTitle = searchedEn;
+            fromSearchFallback = true;
+          }
+        }
+      }
+    }
+  }
+
+  let synopsis: string | undefined;
+  let trajectory: string | undefined;
+  let wikipediaUrl: string | undefined;
+  const wikiPhotos: ArtistGalleryImage[] = [];
+
+  if (chosenLang && chosenTitle) {
+    const [textRes, imagesRes] = await Promise.all([
+      fetchJson<{
+        query?: {
+          pages?: Record<
+            string,
+            {
+              missing?: string;
+              title?: string;
+              fullurl?: string;
+              extract?: string;
+              original?: { source?: string; width?: number; height?: number };
+              thumbnail?: { source?: string; width?: number; height?: number };
+              pageprops?: { wikibase_item?: string };
+            }
+          >;
+        };
+      }>(
+        `https://${chosenLang}.wikipedia.org/w/api.php?action=query&format=json&redirects=1&titles=${encodeURIComponent(
+          chosenTitle
+        )}&prop=extracts|pageimages|pageprops|info&inprop=url&explaintext=true&piprop=original|thumbnail&pithumbsize=1000`,
+        5500
+      ),
+      fetchJson<{
+        query?: {
+          pages?: Record<
+            string,
+            {
+              title?: string;
+              imageinfo?: Array<{ url?: string; width?: number; height?: number; mime?: string }>;
+            }
+          >;
+        };
+      }>(
+        `https://${chosenLang}.wikipedia.org/w/api.php?action=query&format=json&redirects=1&titles=${encodeURIComponent(
+          chosenTitle
+        )}&generator=images&gimlimit=15&prop=imageinfo&iiprop=url|size|mime`,
+        5500
+      ),
+    ]);
+
+    const pages = Object.values(textRes?.query?.pages || {});
+    const page = pages[0];
+    const extract = page?.extract || '';
+    const validArticle =
+      page &&
+      !page.missing &&
+      extract.length > 80 &&
+      !isNonArtistArticle(extract) &&
+      (!fromSearchFallback || isMusicRelatedText(extract));
+
+    if (validArticle && page) {
+      wikipediaUrl = page.fullurl;
+      const parsed = parseWikipediaExtract(extract);
+      synopsis = parsed.synopsis;
+      trajectory = parsed.trajectory;
+
+      if (!wikidataId && page.pageprops?.wikibase_item) {
+        const wdFromWiki = await fetchWikidataAwards(page.pageprops.wikibase_item, mbType);
+        if (wdFromWiki.awards.length > 0) {
+          awards = wdFromWiki.awards;
+        }
+        if (!wikiDesc && wdFromWiki.description) {
+          wikiDesc = wdFromWiki.description;
+        }
+        if (!originMut && wdFromWiki.origin) originMut = wdFromWiki.origin;
+        if (!activeSinceMut && wdFromWiki.activeSince) activeSinceMut = wdFromWiki.activeSince;
+        for (const l of wdFromWiki.externalLinks) {
+          if (!seenUrls.has(l.label)) {
+            seenUrls.add(l.label);
+            externalLinks.push(l);
+          }
+        }
+      }
+
+      if (awards.length === 0 && parsed.wikiAwards.length > 0) {
+        awards = parsed.wikiAwards;
+      }
+
+      const seenImgUrls = new Set<string>();
+      const primaryPhotoUrl = page.thumbnail?.source || page.original?.source;
+      if (primaryPhotoUrl && !/\.(svg|gif)$/i.test(primaryPhotoUrl)) {
+        seenImgUrls.add(primaryPhotoUrl);
+        wikiPhotos.push({
+          url: primaryPhotoUrl,
+          caption: `${artistName} — Imagem principal`,
+          source: 'wikipedia',
+        });
+      }
+
+      const imgPages = Object.values(imagesRes?.query?.pages || {});
+      for (const imgPage of imgPages) {
+        if (wikiPhotos.length >= 6) break;
+        const info = imgPage.imageinfo?.[0];
+        const url = info?.url || '';
+        const mime = info?.mime || '';
+        const w = info?.width || 0;
+        const h = info?.height || 0;
+        if (!url || !/(image\/jpeg|image\/png|image\/webp)/i.test(mime)) continue;
+        if (w < 320 || h < 200) continue;
+        if (
+          /logo|icon|flag|commons|ambox|symbol|padlock|edit|question|replace|sound|speaker|music_note|clef|star|ribbon|wiki|stub|disambig|map|locator|signature|autograph|trophy_svg/i.test(
+            `${imgPage.title || ''} ${url}`
+          )
+        ) {
+          continue;
+        }
+        if (seenImgUrls.has(url)) continue;
+        seenImgUrls.add(url);
+        wikiPhotos.push({
+          url,
+          caption: cleanCommonsCaption(imgPage.title || artistName, artistName),
+          source: 'wikipedia',
+        });
+      }
+    }
+  }
+
+  if (!synopsis && wikiDesc) {
+    synopsis = wikiDesc;
+  }
+
+  let inferredType: 'artist' | 'band' | undefined = mbType;
+  if (!inferredType && synopsis) {
+    const lowSyn = synopsis.slice(0, 220).toLowerCase();
+    if (/(?:é uma? (?:banda|grupo|dupla)|foi uma? (?:banda|grupo|dupla)|is a (?:[\w\s]* )?band|was a (?:[\w\s]* )?band)/.test(lowSyn)) {
+      inferredType = 'band';
+    } else if (/(?:é uma? (?:cantor|cantora|músic|compositor)|is a (?:[\w\s]* )?(?:singer|musician|songwriter))/.test(lowSyn)) {
+      inferredType = 'artist';
+    }
+  }
+
+  const result: ArtistEnrichmentData = {
+    synopsis,
+    trajectory,
+    origin: originMut,
+    activeSince: activeSinceMut,
+    awards: awards.slice(0, 12),
+    wikiPhotos,
+    externalLinks: externalLinks.slice(0, 4),
+    wikipediaUrl,
+    wikipediaLang: wikipediaUrl ? chosenLang : undefined,
+    mbGenres: Array.from(new Set(mbGenres)),
+    mbType: inferredType,
+    disambiguation,
+  };
+
+  artistEnrichmentCache.set(cacheKey, {
+    expiresAt: Date.now() + 6 * 60 * 60 * 1000,
+    data: result,
+  });
+
+  return result;
+}
 
 async function fetchJson<T>(url: string, timeoutMs = 7000): Promise<T | null> {
   const controller = new AbortController();
@@ -560,33 +1341,29 @@ export function createMusicApiRouter() {
       fetchJson<{ artists?: Array<Record<string, unknown>> }>(
         `https://musicbrainz.org/ws/2/artist/?query=artist:${encodeURIComponent(
           `"${artistName}"`
-        )}&fmt=json&limit=1`
+        )}&fmt=json&limit=3`
       ),
     ]);
 
     const rawAlbums = albumsRes?.data || [];
-    const albumTrackLists = await Promise.all(
-      rawAlbums.slice(0, 12).map(async (al) => {
-        const resTracks = await fetchJson<{ data?: Array<Record<string, unknown>> }>(
-          `https://api.deezer.com/album/${al.id}/tracks?limit=50`
-        );
-        return { album: al, tracks: resTracks?.data || [] };
-      })
-    );
+    const [albumTrackLists, enrichment] = await Promise.all([
+      Promise.all(
+        rawAlbums.slice(0, 12).map(async (al) => {
+          const resTracks = await fetchJson<{ data?: Array<Record<string, unknown>> }>(
+            `https://api.deezer.com/album/${al.id}/tracks?limit=50`
+          );
+          return { album: al, tracks: resTracks?.data || [] };
+        })
+      ),
+      fetchArtistEnrichment(artistName, mbRes?.artists || []),
+    ]);
 
-    const mbArtist = mbRes?.artists?.[0];
-    const mbTags = ((mbArtist?.tags as Array<{ name: string }>) || [])
-      .slice(0, 3)
-      .map((t) => mapGenreToCategory(t.name));
-    const country = mbArtist?.country ? String(mbArtist.country) : '';
-    const disambiguation = mbArtist?.disambiguation ? String(mbArtist.disambiguation) : '';
-    const lifeSpan = mbArtist?.['life-span'] as { begin?: string } | undefined;
-
+    const mbTags = enrichment.mbGenres;
     const bioParts = [
-      mbArtist?.type === 'Group' ? 'Banda / Grupo musical' : 'Artista solo',
-      country ? `Origem: ${country}` : '',
-      lifeSpan?.begin ? `Em atividade desde ${lifeSpan.begin}` : '',
-      disambiguation ? disambiguation : '',
+      enrichment.mbType === 'band' ? 'Banda / Grupo musical' : 'Artista solo',
+      enrichment.origin ? `Origem: ${enrichment.origin}` : '',
+      enrichment.activeSince ? `Atuação: ${enrichment.activeSince}` : '',
+      enrichment.disambiguation || '',
       `${Number(artistData.nb_fan || 0).toLocaleString('pt-BR')} fãs no catálogo global.`,
     ].filter(Boolean);
 
@@ -680,15 +1457,57 @@ export function createMusicApiRouter() {
       releaseDate: al.release_date ? String(al.release_date) : undefined,
     }));
 
+    const galleryMap = new Map<string, ArtistGalleryImage>();
+    for (const wp of enrichment.wikiPhotos) {
+      if (wp.url && !galleryMap.has(wp.url)) galleryMap.set(wp.url, wp);
+    }
+    const dzPortrait = String(artistData.picture_xl || artistData.picture_big || '');
+    if (dzPortrait && !galleryMap.has(dzPortrait)) {
+      galleryMap.set(dzPortrait, {
+        url: dzPortrait,
+        caption: `${artistName} — Foto de perfil`,
+        source: 'deezer',
+      });
+    }
+    for (const alb of albums.slice(0, 6)) {
+      if (galleryMap.size >= 8) break;
+      if (alb.coverImage && !galleryMap.has(alb.coverImage)) {
+        galleryMap.set(alb.coverImage, {
+          url: alb.coverImage,
+          caption: alb.releaseDate
+            ? `Álbum: ${alb.title} (${alb.releaseDate.slice(0, 4)})`
+            : `Álbum: ${alb.title}`,
+          source: 'album',
+        });
+      }
+    }
+
+    const fallbackSynopsis =
+      enrichment.synopsis ||
+      `${artistName} reúne ${albums.length || Number(artistData.nb_album || 1)} lançamentos e ${
+        collectedTracks.length
+      } faixas catalogadas na Synora.${
+        enrichment.origin ? ` Origem: ${enrichment.origin}.` : ''
+      }${enrichment.activeSince ? ` Atuação: ${enrichment.activeSince}.` : ''}`;
+
     res.json({
       artist: {
         id: `dz-art-${dzId}`,
         deezerId: dzId,
         name: artistName,
-        type: mbArtist?.type === 'Group' ? 'band' : 'artist',
+        type: enrichment.mbType || 'artist',
         verified: true,
         genres: mbTags.length > 0 ? mbTags : ['Música'],
         bio: bioParts.join(' · '),
+        synopsis: fallbackSynopsis,
+        trajectory: enrichment.trajectory,
+        origin: enrichment.origin,
+        activeSince: enrichment.activeSince,
+        awards: enrichment.awards,
+        galleryImages: Array.from(galleryMap.values()),
+        externalLinks: enrichment.externalLinks,
+        wikipediaUrl: enrichment.wikipediaUrl,
+        wikipediaLang: enrichment.wikipediaLang,
         albumCount: Number(artistData.nb_album || albums.length || 1),
         songCount: collectedTracks.length,
         monthlyListeners: `${Number(artistData.nb_fan || 0).toLocaleString('pt-BR')} seguidores`,
