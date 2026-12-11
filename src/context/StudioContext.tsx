@@ -61,6 +61,7 @@ import {
   getTemplateForKey,
 } from '../services/musicApi';
 import { youtubePlayer } from '../utils/youtubePlayer';
+import { previewPlayer } from '../utils/previewPlayer';
 import {
   getPlanLabel,
   PLAN_QUOTAS,
@@ -500,7 +501,7 @@ interface StudioContextValue {
   reports: ModerationReport[];
   player: PlayerState;
   toastMessage: string | null;
-  showToast: (msg: string) => void;
+  showToast: (msg: string, durationMs?: number) => void;
   chatToast: StudioChatNotification | null;
   dismissChatToast: () => void;
   chatNotifications: StudioChatNotification[];
@@ -736,10 +737,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const primedStudioIdsRef = useRef<Set<string>>(new Set());
   const resolvedInviteIdsRef = useRef<Set<string>>(new Set());
 
-  const showToast = useCallback((msg: string) => {
+  const isLoggedIn = Boolean(user);
+  const isLoggedInRef = useRef<boolean>(isLoggedIn);
+  isLoggedInRef.current = isLoggedIn;
+  const prevLoggedInRef = useRef<boolean>(isLoggedIn);
+
+  const showToast = useCallback((msg: string, durationMs = 3600) => {
     setToastMessage(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 3400);
+    toastTimerRef.current = window.setTimeout(() => setToastMessage(null), durationMs);
   }, []);
 
   const triggerChatNotification = useCallback((notif: StudioChatNotification) => {
@@ -3420,6 +3426,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const triggerUnavailable = useCallback((song: Song) => {
     youtubePlayer.stop();
+    previewPlayer.stop();
     audioEngine.stopBackgroundSession();
     setUnavailableSong({ title: song.title, artistName: song.artistName });
     setPlayer((prev) => {
@@ -3585,6 +3592,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       seekSyncTimerRef.current = null;
     }
     youtubePlayer.stop();
+    previewPlayer.stop();
     audioEngine.stopBackgroundSession();
     const nextState: PlayerState = {
       ...playerRef.current,
@@ -3611,9 +3619,137 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       volume: number,
       muted: boolean,
       startSec = 0
-    ): { ok: boolean; mode: 'youtube'; durationSec: number } => {
+    ): { ok: boolean; mode: 'youtube' | 'preview'; durationSec: number } => {
       youtubePlayer.pauseInline();
 
+      if (!isLoggedInRef.current) {
+        youtubePlayer.stop();
+        audioEngine.startBackgroundSession();
+
+        const handlePreviewMissing = () => {
+          previewPlayer.stop();
+          audioEngine.stopBackgroundSession();
+          showToast(
+            'Prévia de 30s indisponível para esta faixa. Faça login para ouvir a música completa.',
+            4500
+          );
+          setPlayer((prev) =>
+            prev.currentSongId === song.id
+              ? { ...prev, isPlaying: false, currentTimeSec: 0 }
+              : prev
+          );
+        };
+
+        const launchPreviewUrl = (url: string, resumeAtSec: number, allowRefresh: boolean) => {
+          void previewPlayer.loadAndPlay(
+            url,
+            volume,
+            muted,
+            {
+              onDuration: (dur) => {
+                if (playerRef.current.currentSongId === song.id && dur > 0) {
+                  setPlayer((prev) =>
+                    prev.currentSongId === song.id && prev.playbackMode === 'preview'
+                      ? { ...prev, durationSec: dur }
+                      : prev
+                  );
+                }
+              },
+              onEnded: () => {
+                if (playerRef.current.currentSongId !== song.id) return;
+                if (
+                  playerRef.current.activeDeviceId &&
+                  playerRef.current.activeDeviceId !== localDevice.id
+                ) {
+                  return;
+                }
+                if (playerRef.current.repeat === 'one') {
+                  previewPlayer.seekTo(0);
+                  previewPlayer.play();
+                  setPlayer((prev) => ({ ...prev, currentTimeSec: 0 }));
+                } else {
+                  advanceNextTrackRef.current();
+                }
+              },
+              onError: () => {
+                if (playerRef.current.currentSongId !== song.id) return;
+                if (allowRefresh) {
+                  void fetchRealSongDetails(song).then((fresh) => {
+                    if (
+                      playerRef.current.currentSongId !== song.id ||
+                      !playerRef.current.isPlaying ||
+                      isLoggedInRef.current
+                    ) {
+                      return;
+                    }
+                    const freshUrl = fresh?.previewUrl;
+                    if (freshUrl && freshUrl !== url) {
+                      setExternalSongs((prev) => ({
+                        ...prev,
+                        [song.id]: {
+                          ...(prev[song.id] || song),
+                          previewUrl: freshUrl,
+                        },
+                      }));
+                      launchPreviewUrl(freshUrl, resumeAtSec, false);
+                    } else {
+                      handlePreviewMissing();
+                    }
+                  });
+                } else {
+                  handlePreviewMissing();
+                }
+              },
+            },
+            resumeAtSec
+          );
+        };
+
+        if (song.previewUrl) {
+          launchPreviewUrl(song.previewUrl, startSec, !song.isAuthorial);
+          return { ok: true, mode: 'preview', durationSec: 30 };
+        }
+
+        if (!song.isAuthorial) {
+          previewPlayer.stop();
+          const loader = !enrichedSongsRef.current.has(song.id)
+            ? ensureSongDetails(song.id)
+            : fetchRealSongDetails(song).then((d) =>
+                d?.previewUrl ? { ...song, previewUrl: d.previewUrl } : song
+              );
+          void loader.then((enriched) => {
+            if (
+              playerRef.current.currentSongId !== song.id ||
+              !playerRef.current.isPlaying ||
+              isLoggedInRef.current
+            ) {
+              return;
+            }
+            const resolvedPreview = enriched?.previewUrl;
+            if (resolvedPreview) {
+              if (enriched) {
+                setExternalSongs((prev) => ({
+                  ...prev,
+                  [song.id]: {
+                    ...(prev[song.id] || enriched),
+                    previewUrl: resolvedPreview,
+                  },
+                }));
+              }
+              launchPreviewUrl(resolvedPreview, startSec, false);
+            } else {
+              handlePreviewMissing();
+            }
+          });
+          return { ok: true, mode: 'preview', durationSec: 30 };
+        }
+
+        previewPlayer.stop();
+        audioEngine.stopBackgroundSession();
+        return { ok: false, mode: 'preview', durationSec: 30 };
+      }
+
+      previewPlayer.stop();
       audioEngine.startBackgroundSession();
 
       const launchYoutubeCandidates = (ytCandidates: string[], resumeAtSec: number) => {
@@ -3678,6 +3814,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (
             playerRef.current.currentSongId !== song.id ||
             !playerRef.current.isPlaying ||
+            !isLoggedInRef.current ||
             (playerRef.current.activeDeviceId &&
               playerRef.current.activeDeviceId !== localDevice.id)
           ) {
@@ -3718,7 +3855,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       audioEngine.stopBackgroundSession();
       return { ok: false, mode: 'youtube', durationSec: song.durationSec || 240 };
     },
-    [ensureSongDetails, triggerUnavailable, localDevice.id]
+    [ensureSongDetails, triggerUnavailable, localDevice.id, showToast]
   );
 
   // Real-time Cross-Device Playback Sync listener (same Google account across phone & computer)
@@ -4016,7 +4153,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       const started = startTrackAudio(song, playerRef.current.volume, playerRef.current.muted, 0);
       if (!started.ok) {
-        setUnavailableSong({ title: song.title, artistName: song.artistName });
+        if (started.mode === 'preview') {
+          showToast(
+            'Prévia de 30s indisponível para esta faixa. Faça login para ouvir a música completa.',
+            4500
+          );
+        } else {
+          setUnavailableSong({ title: song.title, artistName: song.artistName });
+        }
         return;
       }
 
@@ -4031,7 +4175,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         durationSec: started.durationSec,
         activeInstrument: inst,
         transposeSteps: transpose,
-        playbackMode: 'youtube',
+        playbackMode: started.mode,
         loopStartSec: null,
         loopEndSec: null,
         activeDeviceId: localDevice.id,
@@ -4040,7 +4184,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       };
       setPlayer(nextState);
       syncPlaybackToCloud(nextState, { targetDevice: localDevice });
-      recordListeningProgress(songId, 1, started.durationSec, 'Música Completa');
+      if (started.mode === 'preview') {
+        showToast('Reproduzindo prévia (30s). Faça login para ouvir a música completa.', 4500);
+        recordListeningProgress(songId, 1, started.durationSec, 'Prévia (30s)');
+      } else {
+        recordListeningProgress(songId, 1, started.durationSec, 'Música Completa');
+      }
     },
     [
       getSongById,
@@ -4049,6 +4198,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       recordListeningProgress,
       localDevice,
       syncPlaybackToCloud,
+      showToast,
     ]
   );
 
@@ -4069,6 +4219,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const isRemoteActive = Boolean(prev.activeDeviceId && prev.activeDeviceId !== localDevice.id);
     if (!isRemoteActive) {
       youtubePlayer.pause();
+      previewPlayer.pause();
       audioEngine.pauseBackgroundSession();
     }
     if (prev.isPlaying) {
@@ -4094,12 +4245,60 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const song = getSongById(prev.currentSongId);
     if (nextPlaying && song) {
       youtubePlayer.pauseInline();
-      if (youtubePlayer.isActive()) {
+      if (!isLoggedInRef.current) {
+        youtubePlayer.stop();
+        if (previewPlayer.isActive()) {
+          audioEngine.startBackgroundSession();
+          previewPlayer.play();
+          const nextState: PlayerState = {
+            ...prev,
+            isPlaying: true,
+            playbackMode: 'preview',
+            activeDeviceId: localDevice.id,
+            activeDeviceName: localDevice.name,
+            activeDeviceType: localDevice.type,
+          };
+          setPlayer(nextState);
+          syncPlaybackToCloud(nextState, { targetDevice: localDevice });
+          showToast('Reproduzindo prévia (30s). Faça login para ouvir a música completa.', 4500);
+          return;
+        }
+        const started = startTrackAudio(
+          song,
+          prev.volume,
+          prev.muted,
+          Math.min(prev.currentTimeSec, prev.durationSec || 30)
+        );
+        if (!started.ok) {
+          showToast(
+            'Prévia de 30s indisponível para esta faixa. Faça login para ouvir a música completa.',
+            4500
+          );
+          return;
+        }
+        const nextState: PlayerState = {
+          ...prev,
+          isPlaying: true,
+          playbackMode: 'preview',
+          durationSec: started.durationSec,
+          activeDeviceId: localDevice.id,
+          activeDeviceName: localDevice.name,
+          activeDeviceType: localDevice.type,
+        };
+        setPlayer(nextState);
+        syncPlaybackToCloud(nextState, { targetDevice: localDevice });
+        showToast('Reproduzindo prévia (30s). Faça login para ouvir a música completa.', 4500);
+        return;
+      }
+
+      previewPlayer.stop();
+      if (youtubePlayer.isActive() && prev.playbackMode !== 'preview') {
         audioEngine.startBackgroundSession();
         youtubePlayer.play();
         const nextState: PlayerState = {
           ...prev,
           isPlaying: true,
+          playbackMode: 'youtube',
           activeDeviceId: localDevice.id,
           activeDeviceName: localDevice.name,
           activeDeviceType: localDevice.type,
@@ -4116,7 +4315,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const nextState: PlayerState = {
         ...prev,
         isPlaying: true,
-        playbackMode: 'youtube',
+        playbackMode: started.mode,
         durationSec: started.durationSec,
         activeDeviceId: localDevice.id,
         activeDeviceName: localDevice.name,
@@ -4126,6 +4325,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       syncPlaybackToCloud(nextState, { targetDevice: localDevice });
     } else {
       youtubePlayer.pause();
+      previewPlayer.pause();
       audioEngine.pauseBackgroundSession();
       const nextState: PlayerState = {
         ...prev,
@@ -4137,7 +4337,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setPlayer(nextState);
       syncPlaybackToCloud(nextState, { targetDevice: localDevice });
     }
-  }, [getSongById, startTrackAudio, localDevice, syncPlaybackToCloud]);
+  }, [getSongById, startTrackAudio, localDevice, syncPlaybackToCloud, showToast]);
 
   const seekTo = useCallback(
     (sec: number) => {
@@ -4145,7 +4345,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const isRemoteActive = Boolean(prev.activeDeviceId && prev.activeDeviceId !== localDevice.id);
       const clamped = Math.max(0, Math.min(sec, prev.durationSec || sec));
       if (!isRemoteActive) {
-        youtubePlayer.seekTo(clamped);
+        if (prev.playbackMode === 'preview' || previewPlayer.isActive()) {
+          previewPlayer.seekTo(clamped);
+        } else {
+          youtubePlayer.seekTo(clamped);
+        }
       }
       const nextState: PlayerState = { ...prev, currentTimeSec: clamped };
       setPlayer(nextState);
@@ -4174,6 +4378,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       else {
         if (!isRemoteActive) {
           youtubePlayer.stop();
+          previewPlayer.stop();
           audioEngine.stopBackgroundSession();
         }
         const stopped: PlayerState = { ...prev, isPlaying: false, currentTimeSec: 0 };
@@ -4205,12 +4410,20 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const started = startTrackAudio(song, prev.volume, prev.muted, 0);
     if (!started.ok) {
-      setUnavailableSong({ title: song.title, artistName: song.artistName });
+      if (started.mode === 'preview') {
+        showToast(
+          'Prévia de 30s indisponível para esta faixa. Faça login para ouvir a música completa.',
+          4500
+        );
+      } else {
+        setUnavailableSong({ title: song.title, artistName: song.artistName });
+      }
       const failedState: PlayerState = {
         ...prev,
         currentSongId: nextId,
         queueIndex: nextIdx,
         currentTimeSec: 0,
+        playbackMode: started.mode,
         isPlaying: false,
       };
       setPlayer(failedState);
@@ -4223,7 +4436,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       queueIndex: nextIdx,
       currentTimeSec: 0,
       durationSec: started.durationSec,
-      playbackMode: 'youtube',
+      playbackMode: started.mode,
       isPlaying: true,
       loopStartSec: null,
       loopEndSec: null,
@@ -4233,7 +4446,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
     setPlayer(nextState);
     syncPlaybackToCloud(nextState, { targetDevice: localDevice });
-  }, [getSongById, startTrackAudio, localDevice, syncPlaybackToCloud]);
+    if (started.mode === 'preview') {
+      showToast('Reproduzindo prévia (30s). Faça login para ouvir a música completa.', 4500);
+    }
+  }, [getSongById, startTrackAudio, localDevice, syncPlaybackToCloud, showToast]);
 
   advanceNextTrackRef.current = nextTrack;
 
@@ -4246,7 +4462,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const isRemoteActive = Boolean(prev.activeDeviceId && prev.activeDeviceId !== localDevice.id);
     if (prev.currentTimeSec > 4) {
       if (!isRemoteActive) {
-        youtubePlayer.seekTo(0);
+        if (prev.playbackMode === 'preview' || previewPlayer.isActive()) {
+          previewPlayer.seekTo(0);
+        } else {
+          youtubePlayer.seekTo(0);
+        }
       }
       const rewound: PlayerState = { ...prev, currentTimeSec: 0 };
       setPlayer(rewound);
@@ -4278,12 +4498,20 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const started = startTrackAudio(song, prev.volume, prev.muted, 0);
     if (!started.ok) {
-      setUnavailableSong({ title: song.title, artistName: song.artistName });
+      if (started.mode === 'preview') {
+        showToast(
+          'Prévia de 30s indisponível para esta faixa. Faça login para ouvir a música completa.',
+          4500
+        );
+      } else {
+        setUnavailableSong({ title: song.title, artistName: song.artistName });
+      }
       const failedState: PlayerState = {
         ...prev,
         currentSongId: prevId,
         queueIndex: prevIdx,
         currentTimeSec: 0,
+        playbackMode: started.mode,
         isPlaying: false,
       };
       setPlayer(failedState);
@@ -4296,7 +4524,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       queueIndex: prevIdx,
       currentTimeSec: 0,
       durationSec: started.durationSec,
-      playbackMode: 'youtube',
+      playbackMode: started.mode,
       isPlaying: true,
       loopStartSec: null,
       loopEndSec: null,
@@ -4306,7 +4534,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
     setPlayer(nextState);
     syncPlaybackToCloud(nextState, { targetDevice: localDevice });
-  }, [getSongById, startTrackAudio, localDevice, syncPlaybackToCloud]);
+    if (started.mode === 'preview') {
+      showToast('Reproduzindo prévia (30s). Faça login para ouvir a música completa.', 4500);
+    }
+  }, [getSongById, startTrackAudio, localDevice, syncPlaybackToCloud, showToast]);
 
   const switchPlaybackDevice = useCallback(
     (targetDeviceId?: string) => {
@@ -4385,6 +4616,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setPlayer((prev) => {
       audioEngine.setVolume(vol, prev.muted);
       youtubePlayer.setVolume(vol, prev.muted);
+      previewPlayer.setVolume(vol, prev.muted);
       return { ...prev, volume: vol };
     });
   }, []);
@@ -4394,6 +4626,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const muted = !prev.muted;
       audioEngine.setVolume(prev.volume, muted);
       youtubePlayer.setVolume(prev.volume, muted);
+      previewPlayer.setVolume(prev.volume, muted);
       return { ...prev, muted };
     });
   }, []);
@@ -4439,7 +4672,51 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }));
   }, []);
 
-  // Playback progress sync (YouTube full-song clock, remote observer tick & A-B loop)
+  // Automatically transition player between 30s guest preview and full playback on sign-in / sign-out
+  useEffect(() => {
+    const wasLoggedIn = prevLoggedInRef.current;
+    prevLoggedInRef.current = isLoggedIn;
+    if (wasLoggedIn === isLoggedIn) return;
+
+    const curr = playerRef.current;
+    if (isLoggedIn) {
+      previewPlayer.stop();
+      if (!curr.currentSongId || curr.playbackMode !== 'preview') return;
+      const song = getSongByIdRef.current(curr.currentSongId);
+      if (!song) return;
+
+      if (curr.isPlaying) {
+        const started = startTrackAudio(song, curr.volume, curr.muted, 0);
+        setPlayer((p) => ({
+          ...p,
+          playbackMode: started.mode,
+          currentTimeSec: 0,
+          durationSec: started.durationSec,
+          isPlaying: started.ok,
+        }));
+      } else {
+        setPlayer((p) => ({
+          ...p,
+          playbackMode: 'youtube',
+          currentTimeSec: 0,
+          durationSec: song.durationSec || p.durationSec || 240,
+        }));
+      }
+    } else {
+      youtubePlayer.stop();
+      audioEngine.stopBackgroundSession();
+      if (!curr.currentSongId) return;
+      setPlayer((p) => ({
+        ...p,
+        playbackMode: 'preview',
+        isPlaying: false,
+        currentTimeSec: 0,
+        durationSec: 30,
+      }));
+    }
+  }, [isLoggedIn, startTrackAudio]);
+
+  // Playback progress sync (30s Preview, YouTube full-song clock, remote observer tick & A-B loop)
   useEffect(() => {
     if (!player.isPlaying || !player.currentSongId) return;
     const song = getSongById(player.currentSongId);
@@ -4454,6 +4731,41 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (!prev.isPlaying) return;
         const nextTime = Math.min(prev.durationSec || 240, prev.currentTimeSec + 1);
         setPlayer((p) => (p.isPlaying ? { ...p, currentTimeSec: nextTime } : p));
+        return;
+      }
+
+      if (playerRef.current.playbackMode === 'preview' && previewPlayer.isActive()) {
+        const pTime = Math.floor(previewPlayer.getCurrentTime());
+        const pDur = Math.round(previewPlayer.getDuration());
+        const loopStart = playerRef.current.loopStartSec;
+        const loopEnd = playerRef.current.loopEndSec;
+        if (
+          loopStart != null &&
+          loopEnd != null &&
+          loopEnd > loopStart + 1 &&
+          pTime >= loopEnd
+        ) {
+          previewPlayer.seekTo(loopStart);
+          setPlayer((prev) =>
+            prev.isPlaying
+              ? {
+                  ...prev,
+                  currentTimeSec: Math.floor(loopStart),
+                  durationSec: pDur > 0 ? pDur : prev.durationSec,
+                }
+              : prev
+          );
+          return;
+        }
+        setPlayer((prev) =>
+          prev.isPlaying
+            ? {
+                ...prev,
+                currentTimeSec: pTime,
+                durationSec: pDur > 0 ? pDur : prev.durationSec,
+              }
+            : prev
+        );
         return;
       }
 
@@ -4501,13 +4813,21 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         prev.loopEndSec > prev.loopStartSec + 1 &&
         nextTime >= prev.loopEndSec
       ) {
-        youtubePlayer.seekTo(prev.loopStartSec);
+        if (prev.playbackMode === 'preview') {
+          previewPlayer.seekTo(prev.loopStartSec);
+        } else {
+          youtubePlayer.seekTo(prev.loopStartSec);
+        }
         setPlayer((p) => (p.isPlaying ? { ...p, currentTimeSec: Math.floor(prev.loopStartSec!) } : p));
         return;
       }
       if (nextTime >= prev.durationSec && prev.durationSec > 0) {
         if (prev.repeat === 'one') {
-          youtubePlayer.seekTo(0);
+          if (prev.playbackMode === 'preview') {
+            previewPlayer.seekTo(0);
+          } else {
+            youtubePlayer.seekTo(0);
+          }
           setPlayer((p) => ({ ...p, currentTimeSec: 0 }));
           return;
         }
@@ -4517,6 +4837,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return;
         }
         youtubePlayer.stop();
+        previewPlayer.stop();
         audioEngine.stopBackgroundSession();
         setPlayer((p) => ({ ...p, isPlaying: false, currentTimeSec: 0 }));
         return;
@@ -4628,7 +4949,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           player.currentSongId,
           player.currentTimeSec,
           player.durationSec,
-          player.playbackMode === 'youtube' ? 'Música Completa' : 'Cifra'
+          player.playbackMode === 'preview' ? 'Prévia (30s)' : 'Música Completa'
         );
       }
     }

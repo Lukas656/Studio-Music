@@ -52,6 +52,8 @@ export const IntegratedPlayer: React.FC = () => {
     playSong,
     stopAndClosePlayer,
     navigate,
+    setAuthModalOpen,
+    showToast,
     t,
   } = useStudio();
 
@@ -188,6 +190,13 @@ export const IntegratedPlayer: React.FC = () => {
   const activeDeviceName = player.activeDeviceName || localDevice.name;
   const activeDeviceIsMobile = (player.activeDeviceType || localDevice.type) === 'mobile';
   const overlayBottomClass = isRemotePlaying ? 'bottom-28' : 'bottom-24';
+  const isPreviewMode = !user || player.playbackMode === 'preview';
+
+  useEffect(() => {
+    if (isPreviewMode && showMiniVideo) {
+      setShowMiniVideo(false);
+    }
+  }, [isPreviewMode, showMiniVideo]);
 
   return (
     <>
@@ -490,10 +499,19 @@ export const IntegratedPlayer: React.FC = () => {
                   {currentSong.title}
                 </button>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
-                  {currentSong.artistName} · Música Completa ·{' '}
+                  {currentSong.artistName} · {isPreviewMode ? 'Prévia (30s)' : 'Música Completa'} ·{' '}
                   <span className="font-mono-chord text-violet-600 dark:text-violet-400 font-semibold">
                     {activeKey}
                   </span>
+                  {isPreviewMode && (
+                    <button
+                      type="button"
+                      onClick={() => setAuthModalOpen(true)}
+                      className="ml-2 text-[11px] font-semibold text-violet-600 dark:text-violet-400 hover:underline cursor-pointer"
+                    >
+                      Entrar
+                    </button>
+                  )}
                 </p>
               </div>
             </>
@@ -664,13 +682,25 @@ export const IntegratedPlayer: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setShowMiniVideo((v) => !v)}
+            onClick={() => {
+              if (isPreviewMode) {
+                showToast('Faça login para assistir ao vídeo e ouvir a música completa.', 4200);
+                return;
+              }
+              setShowMiniVideo((v) => !v);
+            }}
             className={`p-2 rounded-lg transition-colors cursor-pointer ${
-              showMiniVideo
+              showMiniVideo && !isPreviewMode
                 ? 'bg-violet-600 text-white'
                 : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10'
             }`}
-            title={showMiniVideo ? 'Ocultar vídeo' : 'Mostrar mini vídeo'}
+            title={
+              isPreviewMode
+                ? 'Faça login para assistir ao vídeo completo'
+                : showMiniVideo
+                ? 'Ocultar vídeo'
+                : 'Mostrar mini vídeo'
+            }
           >
             <Video className="w-4 h-4" />
           </button>

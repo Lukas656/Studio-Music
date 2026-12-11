@@ -352,7 +352,7 @@ export interface PlayerState {
   repeat: 'off' | 'all' | 'one';
   activeInstrument: InstrumentType;
   transposeSteps: number;
-  playbackMode?: 'youtube';
+  playbackMode?: 'youtube' | 'preview';
   loopStartSec?: number | null;
   loopEndSec?: number | null;
   activeDeviceId?: string;

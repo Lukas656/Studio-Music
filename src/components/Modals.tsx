@@ -109,7 +109,7 @@ export const StudioModals: React.FC = () => {
     <>
       {/* Global Toast */}
       {toastMessage && (
-        <div className="no-print fixed top-5 right-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl border border-violet-500/40 bg-zinc-900 dark:bg-[#1E192E] text-white shadow-xl text-sm font-medium">
+        <div className="no-print fixed top-5 right-4 sm:right-5 z-50 max-w-[calc(100vw-2rem)] sm:max-w-md flex items-center gap-2.5 px-4 py-3 rounded-xl border border-violet-500/40 bg-zinc-900 dark:bg-[#1E192E] text-white shadow-xl text-sm font-medium">
           <CheckCircle2 className="w-4 h-4 text-violet-400 shrink-0" />
           <span>{toastMessage}</span>
         </div>

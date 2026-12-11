@@ -111,6 +111,8 @@ export const SongPage: React.FC<{
     setPlaylistModalSongId,
     setStudioModalSongId,
     setReportModalSongId,
+    isVisitor,
+    setAuthModalOpen,
     showToast,
   } = useStudio();
 
@@ -151,7 +153,7 @@ export const SongPage: React.FC<{
 
   useEffect(() => {
     const el = inlineYtContainerRef.current;
-    if (readingMode || !activeYoutubeId || isEmbedExplicitlyBlocked || inlineEmbedBlocked || !el) {
+    if (isVisitor || readingMode || !activeYoutubeId || isEmbedExplicitlyBlocked || inlineEmbedBlocked || !el) {
       youtubePlayer.unmountInline(el);
       return;
     }
@@ -170,7 +172,7 @@ export const SongPage: React.FC<{
     return () => {
       youtubePlayer.unmountInline(el);
     };
-  }, [activeYoutubeId, isEmbedExplicitlyBlocked, inlineEmbedBlocked, readingMode, pausePlayback]);
+  }, [isVisitor, activeYoutubeId, isEmbedExplicitlyBlocked, inlineEmbedBlocked, readingMode, pausePlayback]);
 
   useEffect(() => {
     if (initialInstrument) {
@@ -460,7 +462,11 @@ export const SongPage: React.FC<{
                     <>
                       <Play className="w-4 h-4" />
                       <span>
-                        {isSongInPlayer ? 'Continuar no Player' : t.song.listenInPlayer}
+                        {isSongInPlayer
+                          ? 'Continuar no Player'
+                          : isVisitor
+                          ? 'Ouvir prévia (30s)'
+                          : t.song.listenInPlayer}
                       </span>
                     </>
                   )}
@@ -879,12 +885,14 @@ export const SongPage: React.FC<{
                     : 'Ainda não encontramos esta música'}
                 </h2>
                 <p className="text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed">
-                  {song.youtubeId
-                    ? 'Ainda não encontramos a letra oficial nem as notas desta música, mas você já pode ouvir o áudio completo no player e adicioná-la às suas playlists.'
+                  {song.youtubeId || song.previewUrl
+                    ? isVisitor
+                      ? 'Ainda não encontramos a letra oficial desta música, mas você já pode ouvir a prévia de 30s no player ou fazer login para ouvir completa.'
+                      : 'Ainda não encontramos a letra oficial nem as notas desta música, mas você já pode ouvir o áudio completo no player e adicioná-la às suas playlists.'
                     : 'Ainda não encontramos a letra oficial e as notas desta música no momento. Aguarde, em breve ela estará disponível aqui na Synora.'}
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2.5">
-                  {song.youtubeId && (() => {
+                  {(song.youtubeId || song.previewUrl) && (() => {
                     const isSongInPlayer = player.currentSongId === song.id;
                     const isSongPlayingNow = isSongInPlayer && player.isPlaying;
                     return (
@@ -910,7 +918,13 @@ export const SongPage: React.FC<{
                         ) : (
                           <>
                             <Play className="w-3.5 h-3.5" />
-                            <span>{isSongInPlayer ? 'Continuar música' : 'Ouvir música'}</span>
+                            <span>
+                              {isSongInPlayer
+                                ? 'Continuar música'
+                                : isVisitor
+                                ? 'Ouvir prévia (30s)'
+                                : 'Ouvir música'}
+                            </span>
                           </>
                         )}
                       </button>
@@ -970,7 +984,7 @@ export const SongPage: React.FC<{
           </section>
         </div>
 
-        {/* Right Sticky Panel: Public YouTube Embed (Always accessible to Visitors!) */}
+        {/* Right Sticky Panel: Full Video when logged in / 30s Preview card when logged out */}
         {!readingMode && (
           <aside className="no-print xl:col-span-4 min-w-0 space-y-4 xl:sticky xl:top-22">
             <section className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-4 sm:p-5 space-y-4">
@@ -978,15 +992,50 @@ export const SongPage: React.FC<{
                 <div className="flex items-center gap-2">
                   <Youtube className="w-5 h-5 text-rose-500" />
                   <h2 className="font-display font-bold text-base text-zinc-900 dark:text-white">
-                    {t.song.videoTitle}
+                    {isVisitor ? 'Prévia de Áudio' : t.song.videoTitle}
                   </h2>
                 </div>
                 <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-                  {t.song.videoPublicBadge}
+                  {isVisitor ? 'Prévia 30s' : t.song.videoPublicBadge}
                 </span>
               </div>
 
-              {isFetchingDetails && !song.youtubeId ? (
+              {isVisitor ? (
+                <div className="rounded-xl border border-violet-500/25 bg-zinc-50 dark:bg-[#100D18] p-5 text-center space-y-3">
+                  <p className="text-xs sm:text-sm text-zinc-700 dark:text-zinc-200 leading-relaxed">
+                    Sem login, você pode ouvir a <strong>prévia de 30s</strong> no player. Faça login para assistir ao vídeo e ouvir a música completa.
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (player.currentSongId === song.id) togglePlayPause();
+                        else playSong(song.id, { instrument, transpose: effectiveSemitones });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      {player.currentSongId === song.id && player.isPlaying ? (
+                        <>
+                          <Pause className="w-3.5 h-3.5" />
+                          <span>Pausar prévia</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="w-3.5 h-3.5" />
+                          <span>Ouvir prévia (30s)</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAuthModalOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] text-zinc-700 dark:text-zinc-200 hover:border-violet-500 text-xs font-semibold cursor-pointer"
+                    >
+                      <span>Fazer login</span>
+                    </button>
+                  </div>
+                </div>
+              ) : isFetchingDetails && !song.youtubeId ? (
                 <div className="aspect-video w-full rounded-xl border border-zinc-200 dark:border-white/10 p-6 flex flex-col items-center justify-center text-center gap-2 text-xs text-zinc-500">
                   <Loader2 className="w-6 h-6 animate-spin text-violet-500" />
                   <span>Buscando vídeo oficial no YouTube e letra completa...</span>
@@ -1066,8 +1115,10 @@ export const SongPage: React.FC<{
               </p>
               <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
                 {!hasOfficialLyrics
-                  ? song.youtubeId
-                    ? 'Áudio completo disponível (letra e cifra pendentes)'
+                  ? song.youtubeId || song.previewUrl
+                    ? isVisitor
+                      ? 'Prévia de 30s disponível (faça login para ouvir completa)'
+                      : 'Áudio completo disponível (letra e cifra pendentes)'
                     : 'Aguardando letra e cifra oficial'
                   : arrangement
                   ? arrangement.availableFormats.map((f) => t.formats[f]).join(' · ')

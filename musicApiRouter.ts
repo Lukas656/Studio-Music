@@ -1625,6 +1625,20 @@ export function createMusicApiRouter() {
       ]);
 
     const dzTrack = dzTrackDirect || dzTrackFallbackSearch?.data?.[0] || null;
+    let resolvedPreviewUrl = dzTrack?.preview ? String(dzTrack.preview) : undefined;
+
+    if (!resolvedPreviewUrl && title) {
+      const itFallback = await fetchJson<{
+        results?: Array<{ previewUrl?: string }>;
+      }>(
+        `https://itunes.apple.com/search?term=${encodeURIComponent(
+          `${artist} ${cleanTitle || title}`
+        )}&entity=song&limit=1`,
+        3500
+      );
+      const itPrev = itFallback?.results?.[0]?.previewUrl;
+      if (itPrev) resolvedPreviewUrl = String(itPrev);
+    }
 
     let plainLyrics =
       lrcDirect?.plainLyrics?.trim() ||
@@ -1659,7 +1673,7 @@ export function createMusicApiRouter() {
       bpm:
         dzTrack?.bpm && Number(dzTrack.bpm) > 0 ? Math.round(Number(dzTrack.bpm)) : undefined,
       durationSec: dzTrack?.duration ? Number(dzTrack.duration) : undefined,
-      previewUrl: dzTrack?.preview ? String(dzTrack.preview) : undefined,
+      previewUrl: resolvedPreviewUrl,
       coverImage:
         dzAlbum.cover_xl || dzAlbum.cover_big
           ? String(dzAlbum.cover_xl || dzAlbum.cover_big)
