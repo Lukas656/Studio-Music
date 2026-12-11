@@ -9,6 +9,7 @@ import {
   Heart,
   Pause,
   Pencil,
+  Play,
   Plus,
   Trash2,
   X,
@@ -56,6 +57,13 @@ export const LibraryPage: React.FC<{
   const [editCover, setEditCover] = useState('');
   const [addTrackPick, setAddTrackPick] = useState<Record<string, string>>({});
   const [dragTrack, setDragTrack] = useState<{ playlistId: string; fromIndex: number } | null>(null);
+
+  const validFavoriteIds = favoriteSongIds.filter((id) => Boolean(getSongById(id)));
+  const isFavoritesQueueActive = Boolean(
+    player.currentSongId &&
+      player.queueLabel === t.library.tabs.favorites &&
+      validFavoriteIds.includes(player.currentSongId)
+  );
 
   return (
     <div className="space-y-6">
@@ -455,74 +463,116 @@ export const LibraryPage: React.FC<{
       {/* TAB 2: Favorites */}
       {tab === 'favorites' && (
         <section className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] divide-y divide-zinc-100 dark:divide-white/5">
-          {favoriteSongIds.length === 0 ? (
+          {validFavoriteIds.length === 0 ? (
             <div className="p-8 text-center text-sm text-zinc-500">
               {t.library.emptyFavorites}
             </div>
           ) : (
-            favoriteSongIds.map((songId) => {
-              const s = getSongById(songId);
-              if (!s) return null;
-              const isCurrentSong = player.currentSongId === s.id;
-              return (
-                <div
-                  key={s.id}
-                  className={`p-3.5 sm:p-4 flex items-center justify-between gap-3 min-w-0 transition-colors ${
-                    isCurrentSong ? 'bg-violet-500/10' : ''
+            <>
+              <div className="p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Heart className="w-4 h-4 text-rose-500 fill-rose-500 shrink-0" />
+                  <span className="font-display font-bold text-sm text-zinc-900 dark:text-white">
+                    {validFavoriteIds.length} {t.common.songsCount}
+                  </span>
+                  {isFavoritesQueueActive && <PlayingBars active={player.isPlaying} />}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isFavoritesQueueActive) togglePlayPause();
+                    else {
+                      playSong(validFavoriteIds[0], {
+                        queueIds: validFavoriteIds,
+                        queueLabel: t.library.tabs.favorites,
+                      });
+                    }
+                  }}
+                  aria-pressed={isFavoritesQueueActive}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-white text-xs font-semibold transition-all cursor-pointer ${
+                    isFavoritesQueueActive && player.isPlaying
+                      ? 'bg-violet-500 ring-2 ring-violet-300 dark:ring-violet-400/70'
+                      : 'bg-violet-600 hover:bg-violet-500'
                   }`}
                 >
-                  <div className="flex items-center gap-3 flex-1 min-w-0">
-                    <SafeArtwork
-                      src={s.coverImage}
-                      alt={s.title}
-                      accentColor={s.coverAccent}
-                      className="w-11 h-11 shrink-0"
-                    />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 min-w-0">
-                        {isCurrentSong && <PlayingBars active={player.isPlaying} />}
-                        <button
-                          type="button"
-                          onClick={() => navigate({ page: 'song', songId: s.id })}
-                          className={`flex-1 min-w-0 font-display font-semibold text-sm text-left break-words line-clamp-2 leading-snug cursor-pointer ${
-                            isCurrentSong
-                              ? 'text-violet-600 dark:text-violet-300'
-                              : 'text-zinc-900 dark:text-white hover:text-violet-500'
-                          }`}
-                        >
-                          {s.title}
-                        </button>
+                  {isFavoritesQueueActive && player.isPlaying ? (
+                    <>
+                      <Pause className="w-3.5 h-3.5" />
+                      <PlayingBars tone="white" />
+                      <span>{t.player.pause}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-3.5 h-3.5" />
+                      <span>{isFavoritesQueueActive ? 'Continuar todos' : 'Reproduzir todos'}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+              {validFavoriteIds.map((songId) => {
+                const s = getSongById(songId);
+                if (!s) return null;
+                const isCurrentSong = player.currentSongId === s.id;
+                return (
+                  <div
+                    key={s.id}
+                    className={`p-3.5 sm:p-4 flex items-center justify-between gap-3 min-w-0 transition-colors ${
+                      isCurrentSong ? 'bg-violet-500/10' : ''
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 flex-1 min-w-0">
+                      <SafeArtwork
+                        src={s.coverImage}
+                        alt={s.title}
+                        accentColor={s.coverAccent}
+                        className="w-11 h-11 shrink-0"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 min-w-0">
+                          {isCurrentSong && <PlayingBars active={player.isPlaying} />}
+                          <button
+                            type="button"
+                            onClick={() => navigate({ page: 'song', songId: s.id })}
+                            className={`flex-1 min-w-0 font-display font-semibold text-sm text-left break-words line-clamp-2 leading-snug cursor-pointer ${
+                              isCurrentSong
+                                ? 'text-violet-600 dark:text-violet-300'
+                                : 'text-zinc-900 dark:text-white hover:text-violet-500'
+                            }`}
+                          >
+                            {s.title}
+                          </button>
+                        </div>
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                          {s.artistName} · <span className="font-mono-chord">{s.originalKey}</span>
+                        </p>
                       </div>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
-                        {s.artistName} · <span className="font-mono-chord">{s.originalKey}</span>
-                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => toggleFavorite(s.id)}
+                        className="p-2 text-rose-500 cursor-pointer"
+                      >
+                        <Heart className="w-4 h-4 fill-rose-500" />
+                      </button>
+                      <TrackPlayButton
+                        isCurrent={isCurrentSong}
+                        isPlaying={player.isPlaying}
+                        onPlay={() =>
+                          playSong(s.id, {
+                            queueIds: validFavoriteIds,
+                            queueLabel: t.library.tabs.favorites,
+                          })
+                        }
+                        onTogglePause={togglePlayPause}
+                        playTitle={t.common.play}
+                        pauseTitle={t.player.pause}
+                      />
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => toggleFavorite(s.id)}
-                      className="p-2 text-rose-500 cursor-pointer"
-                    >
-                      <Heart className="w-4 h-4 fill-rose-500" />
-                    </button>
-                    <TrackPlayButton
-                      isCurrent={isCurrentSong}
-                      isPlaying={player.isPlaying}
-                      onPlay={() =>
-                        playSong(s.id, {
-                          queueIds: favoriteSongIds,
-                          queueLabel: t.library.tabs.favorites,
-                        })
-                      }
-                      onTogglePause={togglePlayPause}
-                      playTitle={t.common.play}
-                      pauseTitle={t.player.pause}
-                    />
-                  </div>
-                </div>
-              );
-            })
+                );
+              })}
+            </>
           )}
         </section>
       )}

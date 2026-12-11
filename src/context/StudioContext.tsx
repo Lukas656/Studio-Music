@@ -457,6 +457,13 @@ function loadLocalState(): PersistedLocalState {
   };
 }
 
+export interface PlaylistBatchTarget {
+  title: string;
+  subtitle?: string;
+  songIds: string[];
+  coverImage?: string;
+}
+
 interface StudioContextValue {
   user: UserProfile | null;
   googlePhotoURL: string | null;
@@ -505,6 +512,8 @@ interface StudioContextValue {
   setAuthError: (err: string | null) => void;
   playlistModalSongId: string | null;
   setPlaylistModalSongId: (songId: string | null) => void;
+  playlistModalBatch: PlaylistBatchTarget | null;
+  setPlaylistModalBatch: (target: PlaylistBatchTarget | null) => void;
   studioModalSongId: string | null;
   setStudioModalSongId: (songId: string | null) => void;
   reportModalSongId: string | null;
@@ -555,6 +564,7 @@ interface StudioContextValue {
   ) => void;
   deletePlaylist: (playlistId: string) => void;
   addSongToPlaylist: (playlistId: string, songId: string) => void;
+  addSongsToPlaylist: (playlistId: string, songIds: string[]) => void;
   removeSongFromPlaylist: (playlistId: string, songId: string) => void;
   moveSongInPlaylist: (playlistId: string, index: number, direction: -1 | 1) => void;
   reorderPlaylistSongs: (playlistId: string, fromIndex: number, toIndex: number) => void;
@@ -664,6 +674,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!open) setAuthError(null);
   }, []);
   const [playlistModalSongId, setPlaylistModalSongId] = useState<string | null>(null);
+  const [playlistModalBatch, setPlaylistModalBatch] = useState<PlaylistBatchTarget | null>(null);
   const [studioModalSongId, setStudioModalSongId] = useState<string | null>(null);
   const [reportModalSongId, setReportModalSongId] = useState<string | null>(null);
   const [incomingInvites, setIncomingInvites] = useState<CloudStudioInvite[]>([]);
@@ -1999,11 +2010,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return null;
         }
       }
+      const uniqueInitialSongIds = Array.from(new Set(initialSongIds)).slice(0, 100);
       const pl: Playlist = {
         id: `pl-${Date.now()}`,
         title: title.trim() || 'Nova Playlist',
         description: description.trim(),
-        songIds: initialSongIds,
+        songIds: uniqueInitialSongIds,
         ownerId: user.id,
         ownerName: user.name,
         studioId,
@@ -2086,9 +2098,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           showToast('Visualizadores não podem editar playlists do Studio.');
           return;
         }
+        if (target && target.songIds.length >= 100 && !target.songIds.includes(songId)) {
+          showToast('Esta playlist atingiu o limite máximo de 100 músicas.');
+          return;
+        }
         setLocal((prev) => {
           const next = prev.playlists.map((pl) =>
-            pl.id === playlistId && !pl.songIds.includes(songId)
+            pl.id === playlistId && !pl.songIds.includes(songId) && pl.songIds.length < 100
               ? { ...pl, songIds: [...pl.songIds, songId], updatedAt: new Date().toISOString().slice(0, 10) }
               : pl
           );
@@ -2097,6 +2113,53 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return { ...prev, playlists: next };
         });
         showToast('Música adicionada à playlist.');
+      });
+    },
+    [requireAuth, local.playlists, getUserRoleInStudio, savePlaylistCloud, showToast]
+  );
+
+  const addSongsToPlaylist = useCallback(
+    (playlistId: string, songIds: string[]) => {
+      requireAuth(() => {
+        const target = local.playlists.find((p) => p.id === playlistId);
+        if (!target) return;
+        if (target.studioId && getUserRoleInStudio(target.studioId) === 'viewer') {
+          showToast('Visualizadores não podem editar playlists do Studio.');
+          return;
+        }
+        const uniqueIncoming = Array.from(new Set(songIds.filter(Boolean)));
+        const existingSet = new Set(target.songIds);
+        const toAdd = uniqueIncoming.filter((id) => !existingSet.has(id));
+        if (toAdd.length === 0) {
+          showToast('Todas as músicas já estão nesta playlist.');
+          return;
+        }
+        const availableSlots = Math.max(0, 100 - target.songIds.length);
+        if (availableSlots === 0) {
+          showToast('Esta playlist atingiu o limite máximo de 100 músicas.');
+          return;
+        }
+        const addedSlice = toAdd.slice(0, availableSlots);
+        const nextSongIds = [...target.songIds, ...addedSlice];
+        setLocal((prev) => {
+          const next = prev.playlists.map((pl) =>
+            pl.id === playlistId
+              ? { ...pl, songIds: nextSongIds, updatedAt: new Date().toISOString().slice(0, 10) }
+              : pl
+          );
+          const updated = next.find((p) => p.id === playlistId);
+          if (updated) void savePlaylistCloud(updated);
+          return { ...prev, playlists: next };
+        });
+        if (addedSlice.length < toAdd.length) {
+          showToast(`${addedSlice.length} músicas adicionadas (limite de 100 faixas por playlist).`);
+        } else {
+          showToast(
+            addedSlice.length === 1
+              ? '1 música adicionada à playlist.'
+              : `${addedSlice.length} músicas adicionadas à playlist.`
+          );
+        }
       });
     },
     [requireAuth, local.playlists, getUserRoleInStudio, savePlaylistCloud, showToast]
@@ -4619,6 +4682,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setAuthError,
     playlistModalSongId,
     setPlaylistModalSongId,
+    playlistModalBatch,
+    setPlaylistModalBatch,
     studioModalSongId,
     setStudioModalSongId,
     reportModalSongId,
@@ -4648,6 +4713,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     updatePlaylist,
     deletePlaylist,
     addSongToPlaylist,
+    addSongsToPlaylist,
     removeSongFromPlaylist,
     moveSongInPlaylist,
     reorderPlaylistSongs,

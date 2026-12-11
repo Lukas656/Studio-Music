@@ -49,6 +49,7 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
     registerExternalArtist,
     registerExternalSong,
     setPlaylistModalSongId,
+    setPlaylistModalBatch,
   } = useStudio();
 
   const [tab, setTab] = useState<'songs' | 'albums' | 'about' | 'playlists' | 'videos'>('songs');
@@ -58,6 +59,7 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
   const [albumTracks, setAlbumTracks] = useState<Song[]>([]);
   const [loadingAlbum, setLoadingAlbum] = useState(false);
   const [loadingAlbumPlayId, setLoadingAlbumPlayId] = useState<string | null>(null);
+  const [loadingAlbumAddId, setLoadingAlbumAddId] = useState<string | null>(null);
   const [dragTrackIdx, setDragTrackIdx] = useState<number | null>(null);
   const [customOrderIds, setCustomOrderIds] = useState<string[]>(() => {
     try {
@@ -176,6 +178,41 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
       setLoadingAlbum(false);
       setLoadingAlbumPlayId(null);
     }
+  };
+
+  const handleAddAlbumToPlaylist = (album: ApiAlbumResult) => {
+    requireAuth(async () => {
+      if (selectedAlbum?.id === album.id && albumTracks.length > 0) {
+        setPlaylistModalBatch({
+          title: album.title,
+          subtitle: album.artistName || artist?.name,
+          songIds: albumTracks.map((tr) => tr.id),
+          coverImage: album.coverImage,
+        });
+        return;
+      }
+      setLoadingAlbumAddId(album.id);
+      try {
+        const details = await fetchRealAlbumDetails(album.id);
+        if (details && details.tracks.length > 0) {
+          const mapped = details.tracks.map((tr) => ({ ...tr, artistId }));
+          mapped.forEach(registerExternalSong);
+          if (selectedAlbum?.id === album.id) {
+            setAlbumTracks(mapped);
+          }
+          setPlaylistModalBatch({
+            title: album.title,
+            subtitle: album.artistName || artist?.name,
+            songIds: mapped.map((tr) => tr.id),
+            coverImage: album.coverImage,
+          });
+        } else {
+          showToast('Nenhuma faixa encontrada neste álbum.');
+        }
+      } finally {
+        setLoadingAlbumAddId(null);
+      }
+    });
   };
 
   const artistSongs = useMemo(() => {
@@ -666,32 +703,50 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
                           alt={alb.title}
                           className="w-full aspect-square"
                         />
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void handlePlayAlbum(alb);
-                          }}
-                          aria-pressed={isAlbumActive}
-                          title={
-                            isAlbumActive && player.isPlaying
-                              ? t.player.pause
-                              : 'Reproduzir álbum'
-                          }
-                          className={`absolute bottom-2 right-2 p-2.5 rounded-xl text-white shadow-lg transition-all cursor-pointer ${
-                            isAlbumActive && player.isPlaying
-                              ? 'bg-violet-500 ring-2 ring-white/80 opacity-100'
-                              : 'bg-violet-600 hover:bg-violet-500 opacity-95 sm:opacity-0 sm:group-hover:opacity-100'
-                          }`}
-                        >
-                          {isLoadingThis ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                          ) : isAlbumActive && player.isPlaying ? (
-                            <Pause className="w-4 h-4" />
-                          ) : (
-                            <Play className="w-4 h-4" />
-                          )}
-                        </button>
+                        <div className="absolute bottom-2 right-2 flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleAddAlbumToPlaylist(alb);
+                            }}
+                            title="Adicionar álbum à playlist"
+                            aria-label="Adicionar álbum à playlist"
+                            className="p-2.5 rounded-xl bg-zinc-900/85 hover:bg-zinc-900 text-white shadow-lg transition-all cursor-pointer opacity-95 sm:opacity-0 sm:group-hover:opacity-100"
+                          >
+                            {loadingAlbumAddId === alb.id ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <ListPlus className="w-4 h-4" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handlePlayAlbum(alb);
+                            }}
+                            aria-pressed={isAlbumActive}
+                            title={
+                              isAlbumActive && player.isPlaying
+                                ? t.player.pause
+                                : 'Reproduzir álbum'
+                            }
+                            className={`p-2.5 rounded-xl text-white shadow-lg transition-all cursor-pointer ${
+                              isAlbumActive && player.isPlaying
+                                ? 'bg-violet-500 ring-2 ring-white/80 opacity-100'
+                                : 'bg-violet-600 hover:bg-violet-500 opacity-95 sm:opacity-0 sm:group-hover:opacity-100'
+                            }`}
+                          >
+                            {isLoadingThis ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : isAlbumActive && player.isPlaying ? (
+                              <Pause className="w-4 h-4" />
+                            ) : (
+                              <Play className="w-4 h-4" />
+                            )}
+                          </button>
+                        </div>
                       </div>
                       <div className="flex items-center gap-1.5 min-w-0">
                         {isAlbumActive && <PlayingBars active={player.isPlaying} />}
@@ -754,7 +809,7 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
                     </div>
 
                     {albumTracks.length > 0 && (
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           onClick={() => void handlePlayAlbum(selectedAlbum)}
@@ -778,6 +833,19 @@ export const ArtistPage: React.FC<{ artistId: string }> = ({ artistId }) => {
                               </span>
                             </>
                           )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAddAlbumToPlaylist(selectedAlbum)}
+                          disabled={loadingAlbumAddId === selectedAlbum.id}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-[#2C2540] bg-zinc-50 dark:bg-[#191527] hover:border-violet-500 text-zinc-800 dark:text-zinc-100 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+                        >
+                          {loadingAlbumAddId === selectedAlbum.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-500" />
+                          ) : (
+                            <ListPlus className="w-3.5 h-3.5 text-violet-500" />
+                          )}
+                          <span>Adicionar álbum à playlist</span>
                         </button>
                       </div>
                     )}

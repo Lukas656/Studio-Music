@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -39,9 +39,12 @@ export const StudioModals: React.FC = () => {
     signInCustom,
     playlistModalSongId,
     setPlaylistModalSongId,
+    playlistModalBatch,
+    setPlaylistModalBatch,
     personalPlaylists,
     studioPlaylists,
     addSongToPlaylist,
+    addSongsToPlaylist,
     createPlaylist,
     studioModalSongId,
     setStudioModalSongId,
@@ -79,6 +82,14 @@ export const StudioModals: React.FC = () => {
 
   // Quick create playlist
   const [newPlTitle, setNewPlTitle] = useState('');
+
+  useEffect(() => {
+    if (playlistModalBatch) {
+      setNewPlTitle(playlistModalBatch.title);
+    } else if (!playlistModalSongId) {
+      setNewPlTitle('');
+    }
+  }, [playlistModalBatch, playlistModalSongId]);
 
   // Studio session target
   const [selectedSessionId, setSelectedSessionId] = useState(studio?.sessions[0]?.id || '');
@@ -288,88 +299,149 @@ export const StudioModals: React.FC = () => {
         </div>
       )}
 
-      {/* Save Song to Playlist Modal */}
-      {playlistModalSongId && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-2xl border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#151220] p-6 shadow-2xl">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
-                <ListPlus className="w-5 h-5 text-violet-500" />
-                <h3 className="font-display font-bold text-base text-zinc-900 dark:text-white">
-                  {t.modals.addToPlaylistTitle}
-                </h3>
+      {/* Save Song or Full Album to Playlist Modal */}
+      {(playlistModalSongId || playlistModalBatch) && (() => {
+        const isBatch = Boolean(playlistModalBatch);
+        const batchSongIds = playlistModalBatch?.songIds || [];
+        const singleSong = playlistModalSongId ? getSongById(playlistModalSongId) : undefined;
+        const closePlaylistModal = () => {
+          setPlaylistModalSongId(null);
+          setPlaylistModalBatch(null);
+          setNewPlTitle('');
+        };
+
+        return (
+          <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="w-full max-w-md rounded-2xl border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#151220] p-6 shadow-2xl">
+              <div className="flex items-center justify-between mb-4">
+                <div className="flex items-center gap-2">
+                  <ListPlus className="w-5 h-5 text-violet-500" />
+                  <h3 className="font-display font-bold text-base text-zinc-900 dark:text-white">
+                    {isBatch ? 'Adicionar álbum à playlist' : t.modals.addToPlaylistTitle}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={closePlaylistModal}
+                  className="p-1.5 rounded-lg text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/5 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setPlaylistModalSongId(null)}
-                className="p-1.5 rounded-lg text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/5 cursor-pointer"
+
+              {isBatch && playlistModalBatch ? (
+                <div className="flex items-center gap-3 mb-4 p-2.5 rounded-xl bg-zinc-50 dark:bg-[#0E0C15] border border-zinc-200/80 dark:border-[#2A2438]">
+                  <SafeArtwork
+                    src={playlistModalBatch.coverImage}
+                    alt={playlistModalBatch.title}
+                    className="w-11 h-11 rounded-lg shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-zinc-900 dark:text-white truncate">
+                      {playlistModalBatch.title}
+                    </p>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                      {playlistModalBatch.subtitle ? `${playlistModalBatch.subtitle} · ` : ''}
+                      {batchSongIds.length} faixas
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mb-3">
+                  {singleSong?.title} — {singleSong?.artistName}
+                </p>
+              )}
+
+              <div className="space-y-2 max-h-56 overflow-y-auto mb-4">
+                {allUserPlaylists.length === 0 ? (
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 py-3 text-center">
+                    Nenhuma playlist criada ainda. Crie uma abaixo!
+                  </p>
+                ) : (
+                  allUserPlaylists.map((pl) => {
+                    const alreadyIn = isBatch
+                      ? batchSongIds.length > 0 && batchSongIds.every((id) => pl.songIds.includes(id))
+                      : Boolean(playlistModalSongId && pl.songIds.includes(playlistModalSongId));
+                    const missingCount = isBatch
+                      ? batchSongIds.filter((id) => !pl.songIds.includes(id)).length
+                      : 0;
+                    return (
+                      <button
+                        key={pl.id}
+                        type="button"
+                        onClick={() => {
+                          if (isBatch) {
+                            addSongsToPlaylist(pl.id, batchSongIds);
+                          } else if (playlistModalSongId) {
+                            addSongToPlaylist(pl.id, playlistModalSongId);
+                          }
+                          closePlaylistModal();
+                        }}
+                        className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2A2438] hover:border-violet-500 text-left transition-colors cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-zinc-900 dark:text-white truncate">
+                            {pl.title}
+                          </div>
+                          <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                            {pl.songIds.length} {t.common.songsCount}
+                            {pl.studioId ? ' · Meu Studio' : ' · Personalizada'}
+                          </div>
+                        </div>
+                        <span className="text-xs font-semibold text-violet-600 dark:text-violet-400 shrink-0">
+                          {alreadyIn
+                            ? isBatch
+                              ? 'Todas na lista'
+                              : 'Na lista'
+                            : isBatch
+                              ? `+ ${missingCount} faixas`
+                              : '+ Adicionar'}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const titleToUse = newPlTitle.trim() || (isBatch ? playlistModalBatch?.title || '' : '');
+                  if (!titleToUse) return;
+                  if (isBatch && playlistModalBatch) {
+                    createPlaylist(
+                      titleToUse,
+                      playlistModalBatch.subtitle ? `Álbum de ${playlistModalBatch.subtitle}` : '',
+                      batchSongIds,
+                      undefined,
+                      playlistModalBatch.coverImage
+                    );
+                  } else if (playlistModalSongId) {
+                    createPlaylist(titleToUse, '', [playlistModalSongId]);
+                  }
+                  closePlaylistModal();
+                }}
+                className="flex gap-2 pt-3 border-t border-zinc-200 dark:border-[#2A2438]"
               >
-                <X className="w-4 h-4" />
-              </button>
+                <input
+                  type="text"
+                  value={newPlTitle}
+                  onChange={(e) => setNewPlTitle(e.target.value)}
+                  placeholder={t.modals.quickCreatePlaylist}
+                  className="flex-1 px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm focus:outline-none focus:border-violet-500"
+                />
+                <button
+                  type="submit"
+                  className="px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  {t.library.createBtn}
+                </button>
+              </form>
             </div>
-
-            <p className="text-xs text-zinc-500 dark:text-zinc-400 mb-3">
-              {getSongById(playlistModalSongId)?.title} — {getSongById(playlistModalSongId)?.artistName}
-            </p>
-
-            <div className="space-y-2 max-h-56 overflow-y-auto mb-4">
-              {allUserPlaylists.map((pl) => {
-                const alreadyIn = pl.songIds.includes(playlistModalSongId);
-                return (
-                  <button
-                    key={pl.id}
-                    type="button"
-                    onClick={() => {
-                      addSongToPlaylist(pl.id, playlistModalSongId);
-                      setPlaylistModalSongId(null);
-                    }}
-                    className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2A2438] hover:border-violet-500 text-left transition-colors cursor-pointer"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-zinc-900 dark:text-white truncate">
-                        {pl.title}
-                      </div>
-                      <div className="text-xs text-zinc-500 dark:text-zinc-400">
-                        {pl.songIds.length} {t.common.songsCount}
-                        {pl.studioId ? ' · Meu Studio' : ''}
-                      </div>
-                    </div>
-                    <span className="text-xs font-semibold text-violet-600 dark:text-violet-400">
-                      {alreadyIn ? 'Na lista' : '+ Adicionar'}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!newPlTitle.trim()) return;
-                createPlaylist(newPlTitle, '', [playlistModalSongId]);
-                setNewPlTitle('');
-                setPlaylistModalSongId(null);
-              }}
-              className="flex gap-2 pt-3 border-t border-zinc-200 dark:border-[#2A2438]"
-            >
-              <input
-                type="text"
-                value={newPlTitle}
-                onChange={(e) => setNewPlTitle(e.target.value)}
-                placeholder={t.modals.quickCreatePlaylist}
-                className="flex-1 px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#0E0C15] text-sm focus:outline-none focus:border-violet-500"
-              />
-              <button
-                type="submit"
-                className="px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold inline-flex items-center gap-1 cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                {t.library.createBtn}
-              </button>
-            </form>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Add Song to Studio Session Modal */}
       {studioModalSongId && (
