@@ -173,6 +173,14 @@ export const IntegratedPlayer: React.FC = () => {
     setIsDraggingVideo(true);
   };
 
+  const isPreviewMode = !user || player.playbackMode === 'preview';
+
+  useEffect(() => {
+    if (isPreviewMode && showMiniVideo) {
+      setShowMiniVideo(false);
+    }
+  }, [isPreviewMode, showMiniVideo]);
+
   const currentSong = player.currentSongId ? getSongById(player.currentSongId) : undefined;
   if (!currentSong) {
     return null;
@@ -190,13 +198,6 @@ export const IntegratedPlayer: React.FC = () => {
   const activeDeviceName = player.activeDeviceName || localDevice.name;
   const activeDeviceIsMobile = (player.activeDeviceType || localDevice.type) === 'mobile';
   const overlayBottomClass = isRemotePlaying ? 'bottom-28' : 'bottom-24';
-  const isPreviewMode = !user || player.playbackMode === 'preview';
-
-  useEffect(() => {
-    if (isPreviewMode && showMiniVideo) {
-      setShowMiniVideo(false);
-    }
-  }, [isPreviewMode, showMiniVideo]);
 
   return (
     <>
