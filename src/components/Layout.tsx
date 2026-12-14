@@ -40,6 +40,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
     requireAuth,
     setAuthModalOpen,
     switchToVisitor,
+    studios,
     studio,
     activeStudioRole,
     incomingInvites,
@@ -211,11 +212,30 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
     };
   }, [notificationsOpen]);
 
+  const collaborativeStudios = useMemo(
+    () =>
+      user
+        ? studios.filter(
+            (st) => Math.max(st.members?.length || 0, st.memberUids?.length || 0) > 1
+          )
+        : [],
+    [user, studios]
+  );
+
+  const hasUnreadChat = useMemo(
+    () =>
+      chatNotifications.some(
+        (n) => !n.read && collaborativeStudios.some((st) => st.id === n.studioId)
+      ) || chatNotifications.some((n) => !n.read),
+    [chatNotifications, collaborativeStudios]
+  );
+
   const navItems: Array<{
     id: string;
     label: string;
     icon: React.ReactNode;
     active: boolean;
+    badgeDot?: boolean;
     onClick: () => void;
   }> = [
     {
@@ -236,9 +256,33 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
       id: 'studio',
       label: t.nav.myStudio,
       icon: <Users className="w-4 h-4" />,
-      active: route.page === 'studio',
+      active:
+        route.page === 'studio' &&
+        (collaborativeStudios.length !== 1 || route.tab !== 'chat'),
       onClick: () => requireAuth(() => navigate({ page: 'studio' })),
     },
+    ...(collaborativeStudios.length > 0
+      ? [
+          {
+            id: 'chat',
+            label: t.studio.tabs.chat,
+            icon: <MessageCircle className="w-4 h-4" />,
+            active: route.page === 'studio' && route.tab === 'chat',
+            badgeDot: hasUnreadChat,
+            onClick: () =>
+              requireAuth(() => {
+                if (collaborativeStudios.length === 1) {
+                  const targetStudio = collaborativeStudios[0];
+                  selectStudio(targetStudio.id);
+                  markChatNotificationsRead(targetStudio.id);
+                  navigate({ page: 'studio', tab: 'chat' });
+                } else {
+                  navigate({ page: 'studio' });
+                }
+              }),
+          },
+        ]
+      : []),
     {
       id: 'create',
       label: t.nav.create,
@@ -345,7 +389,19 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
                   : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/5'
               }`}
             >
-              <span className="shrink-0">{item.icon}</span>
+              <span className="relative shrink-0">
+                {item.icon}
+                {item.badgeDot && (
+                  <span
+                    aria-label="Mensagens não lidas"
+                    className={`w-2.5 h-2.5 rounded-full ring-2 absolute -top-1 -right-1 ${
+                      item.active
+                        ? 'bg-amber-400 ring-violet-600'
+                        : 'bg-violet-500 ring-white dark:ring-[#110F19]'
+                    }`}
+                  />
+                )}
+              </span>
               {!collapsed && <span className="truncate">{item.label}</span>}
             </button>
           ))}
