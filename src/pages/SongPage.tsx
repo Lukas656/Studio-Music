@@ -24,8 +24,11 @@ import {
   Send,
   Share2,
   SlidersHorizontal,
+  Square,
   Timer,
   Users,
+  Volume2,
+  Waves,
   Youtube,
 } from 'lucide-react';
 import { useStudio } from '../context/StudioContext';
@@ -45,7 +48,7 @@ import {
   suggestBestCapo,
   transposeChordLine,
 } from '../utils/chords';
-import { audioEngine } from '../utils/audioEngine';
+import { audioEngine, PadTexture } from '../utils/audioEngine';
 import { ChordDiagram, InlineChordToken } from '../components/ChordDiagram';
 import { StaffRenderer, TablatureBlock } from '../components/StaffAndTab';
 import { SafeArtwork } from '../components/Artwork';
@@ -154,6 +157,11 @@ export const SongPage: React.FC<{
   const [countInBeat, setCountInBeat] = useState<number | null>(null);
   const [staffRate, setStaffRate] = useState(1);
   const [openControlMenu, setOpenControlMenu] = useState<'key' | 'capo' | null>(null);
+  const [padPanelOpen, setPadPanelOpen] = useState(false);
+  const [padPlaying, setPadPlaying] = useState(false);
+  const [padCustomKey, setPadCustomKey] = useState<string | null>(null);
+  const [padTexture, setPadTexture] = useState<PadTexture>('warm');
+  const [padVolume, setPadVolume] = useState(0.55);
   const lyricsRef = useRef<HTMLDivElement | null>(null);
   const inlineYtContainerRef = useRef<HTMLDivElement | null>(null);
   const countInTimerRef = useRef<number | null>(null);
@@ -169,6 +177,9 @@ export const SongPage: React.FC<{
     setInlineEmbedBlocked(false);
     setMetronomeOn(false);
     setCountInBeat(null);
+    setPadPlaying(false);
+    setPadCustomKey(null);
+    audioEngine.stopPad();
     if (countInTimerRef.current) window.clearInterval(countInTimerRef.current);
     void ensureSongDetails(songId);
   }, [songId, ensureSongDetails]);
@@ -266,6 +277,7 @@ export const SongPage: React.FC<{
   useEffect(() => {
     return () => {
       if (countInTimerRef.current) window.clearInterval(countInTimerRef.current);
+      audioEngine.stopPad();
     };
   }, []);
 
@@ -343,6 +355,16 @@ export const SongPage: React.FC<{
     return null;
   }, [song, hasOfficialLyrics, resolvedArrangements, instrument, t.song.sheetTitle]);
 
+  const displayedKey = song ? formatDisplayKey(song.originalKey, soundingSemitones) : 'C';
+  const defaultSongRoot = extractKeyRoot(displayedKey);
+  const effectivePadRoot = extractKeyRoot(padCustomKey ?? displayedKey);
+
+  useEffect(() => {
+    if (padPlaying && song) {
+      audioEngine.setPadKey(effectivePadRoot);
+    }
+  }, [padPlaying, song, effectivePadRoot]);
+
   if (!song) {
     return (
       <div className="p-8 rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] text-center">
@@ -355,7 +377,6 @@ export const SongPage: React.FC<{
   const isFav = favoriteSongIds.includes(song.id);
   const isSavedOffline = offlineStageSongIds.includes(song.id);
   const isActiveLoopSong = player.currentSongId === song.id;
-  const displayedKey = formatDisplayKey(song.originalKey, soundingSemitones);
   const displayedShapeKey = formatDisplayKey(song.originalKey, chordShapeSemitones);
   const shapePreferFlats = getKeyPreferFlats(displayedShapeKey);
   const songIsMinor = isMinorKey(song.originalKey);
@@ -363,6 +384,28 @@ export const SongPage: React.FC<{
   const embedBlocked = song.youtubeEmbedAllowed === false || inlineEmbedBlocked;
   const isSingerMode = instrument === 'voz';
   const showUnavailableLyricsState = !isFetchingDetails && !hasOfficialLyrics;
+
+  const handleTogglePad = () => {
+    if (padPlaying) {
+      audioEngine.stopPad();
+      setPadPlaying(false);
+    } else {
+      audioEngine.startPad(effectivePadRoot, { volume: padVolume, texture: padTexture });
+      setPadPlaying(true);
+      setPadPanelOpen(true);
+    }
+  };
+
+  const handleSelectPadKey = (rootNote: string) => {
+    const nextCustom = rootNote === defaultSongRoot ? null : rootNote;
+    setPadCustomKey(nextCustom);
+    if (!padPlaying) {
+      audioEngine.startPad(rootNote, { volume: padVolume, texture: padTexture });
+      setPadPlaying(true);
+    } else {
+      audioEngine.setPadKey(rootNote);
+    }
+  };
 
   const handleToggleSimplified = () => {
     const next = !simplified;
@@ -1086,8 +1129,181 @@ export const SongPage: React.FC<{
                   </button>
                 )}
               </div>
+
+              {/* Infinite Keyboard Pad Control */}
+              <div className="inline-flex items-center rounded-xl border border-zinc-200 dark:border-[#2A2438] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={handleTogglePad}
+                  aria-pressed={padPlaying}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    padPlaying
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/5'
+                  }`}
+                  title="Tocar Pad infinito no teclado para acompanhamento"
+                >
+                  <Waves className="w-3.5 h-3.5" />
+                  <span>
+                    {padPlaying ? `PAD ativo (${effectivePadRoot})` : `PADs (${effectivePadRoot})`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPadPanelOpen((v) => !v)}
+                  aria-expanded={padPanelOpen}
+                  aria-label="Configurar tom e textura do PAD"
+                  title="Escolher tom, textura e volume do PAD"
+                  className={`px-2 py-1.5 border-l transition-colors cursor-pointer ${
+                    padPlaying
+                      ? 'bg-emerald-700 border-emerald-500/40 text-white hover:bg-emerald-800'
+                      : padPanelOpen
+                      ? 'bg-violet-500/15 border-zinc-200 dark:border-[#2A2438] text-violet-600 dark:text-violet-300'
+                      : 'border-zinc-200 dark:border-[#2A2438] text-zinc-500 dark:text-zinc-400 hover:text-violet-500'
+                  }`}
+                >
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform ${padPanelOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+              </div>
             </div>
           </div>
+
+          {/* Expanded Infinite Keyboard Pad Console */}
+          {padPanelOpen && (
+            <div className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handleTogglePad}
+                    className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold text-white transition-colors cursor-pointer whitespace-nowrap ${
+                      padPlaying
+                        ? 'bg-emerald-600 hover:bg-emerald-500'
+                        : 'bg-violet-600 hover:bg-violet-500'
+                    }`}
+                  >
+                    {padPlaying ? (
+                      <>
+                        <Square className="w-3.5 h-3.5 fill-current" />
+                        <PlayingBars tone="white" />
+                        <span>Parar PAD ({effectivePadRoot})</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-3.5 h-3.5" />
+                        <span>Ligar Infinite Pad ({effectivePadRoot})</span>
+                      </>
+                    )}
+                  </button>
+
+                  <div className="text-xs text-zinc-600 dark:text-zinc-300">
+                    Pad contínuo em{' '}
+                    <span className="font-mono-chord font-bold text-violet-600 dark:text-violet-400">
+                      {effectivePadRoot}
+                    </span>
+                    {padCustomKey === null ? (
+                      <span className="text-zinc-500 dark:text-zinc-400"> · seguindo tom da música</span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPadCustomKey(null);
+                          if (padPlaying) audioEngine.setPadKey(defaultSongRoot);
+                        }}
+                        className="ml-1.5 text-violet-600 dark:text-violet-400 hover:underline font-medium cursor-pointer"
+                      >
+                        Usar tom da música ({defaultSongRoot})
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  {/* Pad Texture Selector */}
+                  <div className="flex items-center gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-[#100D18] border border-zinc-200 dark:border-[#2A2438]">
+                    {(
+                      [
+                        { id: 'warm', label: 'Suave' },
+                        { id: 'worship', label: 'Worship' },
+                        { id: 'deep', label: 'Grave' },
+                      ] as Array<{ id: PadTexture; label: string }>
+                    ).map((tex) => (
+                      <button
+                        key={tex.id}
+                        type="button"
+                        onClick={() => {
+                          setPadTexture(tex.id);
+                          audioEngine.setPadTexture(tex.id);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                          padTexture === tex.id
+                            ? 'bg-white dark:bg-[#231D34] text-violet-600 dark:text-violet-300 shadow-xs'
+                            : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+                        }`}
+                      >
+                        {tex.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Pad Volume Slider */}
+                  <div className="flex items-center gap-2 min-w-[135px]">
+                    <Volume2 className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                    <input
+                      type="range"
+                      min={10}
+                      max={100}
+                      value={Math.round(padVolume * 100)}
+                      onChange={(e) => {
+                        const nextVol = Number(e.target.value) / 100;
+                        setPadVolume(nextVol);
+                        audioEngine.setPadVolume(nextVol);
+                      }}
+                      aria-label="Volume do PAD"
+                      className="w-24 accent-violet-600 cursor-pointer"
+                    />
+                    <span className="text-[11px] font-mono-chord text-zinc-500 dark:text-zinc-400 w-8 text-right">
+                      {Math.round(padVolume * 100)}%
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 12-Key Chromatic Selector for Infinite Pad */}
+              <div className="grid grid-cols-6 sm:grid-cols-12 gap-1.5 pt-1 border-t border-zinc-100 dark:border-white/5">
+                {CHROMATIC_KEY_OPTIONS.map((opt) => {
+                  const isActive = noteToSemitone(effectivePadRoot) === opt.semitone;
+                  const isSongKey = noteToSemitone(defaultSongRoot) === opt.semitone;
+                  return (
+                    <button
+                      key={opt.major}
+                      type="button"
+                      onClick={() => handleSelectPadKey(opt.major)}
+                      aria-pressed={isActive}
+                      title={
+                        isSongKey
+                          ? `Tom da música (${opt.major})`
+                          : `Tocar PAD contínuo em ${opt.major}`
+                      }
+                      className={`min-h-[36px] rounded-xl font-mono-chord text-xs font-bold transition-colors cursor-pointer ${
+                        isActive
+                          ? padPlaying
+                            ? 'bg-emerald-600 text-white shadow-sm'
+                            : 'bg-violet-600 text-white shadow-sm'
+                          : isSongKey
+                          ? 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/40 hover:bg-violet-500/25'
+                          : 'bg-zinc-100 dark:bg-[#1D182B] text-zinc-700 dark:text-zinc-200 hover:bg-violet-500/15 hover:text-violet-600 dark:hover:text-violet-300'
+                      }`}
+                    >
+                      {opt.major}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

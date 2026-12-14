@@ -91,10 +91,28 @@ function createPluckedGuitarBuffer(
   return buffer;
 }
 
+export type PadTexture = 'warm' | 'worship' | 'deep';
+
+interface ActivePadVoice {
+  gain: GainNode;
+  filter: BiquadFilterNode;
+  oscillators: OscillatorNode[];
+  lfo: OscillatorNode;
+  cleanupTimer: number | null;
+}
+
 class StudioAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private guitarBus: GainNode | null = null;
+  private padMasterGain: GainNode | null = null;
+  private activePadVoice: ActivePadVoice | null = null;
+  private padState: { playing: boolean; key: string; volume: number; texture: PadTexture } = {
+    playing: false,
+    key: 'C',
+    volume: 0.55,
+    texture: 'warm',
+  };
   private melodyTimers: number[] = [];
   private bgKeepAliveAudio: HTMLAudioElement | null = null;
   private bgKeepAliveUrl: string | null = null;
@@ -175,6 +193,10 @@ class StudioAudioEngine {
       bodyPeak.connect(midDip);
       midDip.connect(warmRolloff);
       warmRolloff.connect(this.masterGain);
+
+      this.padMasterGain = this.ctx.createGain();
+      this.padMasterGain.gain.value = this.padState.volume * 0.44;
+      this.padMasterGain.connect(this.masterGain);
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
@@ -328,6 +350,183 @@ class StudioAudioEngine {
 
     osc.start(now);
     osc.stop(now + 0.06);
+  }
+
+  private disposePadVoice(voice: ActivePadVoice, fadeSec = 0.75) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    if (voice.cleanupTimer !== null) {
+      window.clearTimeout(voice.cleanupTimer);
+    }
+    const now = ctx.currentTime;
+    try {
+      voice.gain.gain.cancelScheduledValues(now);
+      voice.gain.gain.setValueAtTime(Math.max(0.0001, voice.gain.gain.value), now);
+      voice.gain.gain.exponentialRampToValueAtTime(0.0001, now + fadeSec);
+    } catch {
+      // ignore gain automation errors
+    }
+    voice.cleanupTimer = window.setTimeout(() => {
+      voice.oscillators.forEach((osc) => {
+        try {
+          osc.stop();
+          osc.disconnect();
+        } catch {
+          // ignore
+        }
+      });
+      try {
+        voice.lfo.stop();
+        voice.lfo.disconnect();
+        voice.filter.disconnect();
+        voice.gain.disconnect();
+      } catch {
+        // ignore
+      }
+    }, Math.round((fadeSec + 0.12) * 1000));
+  }
+
+  private spawnPadVoice(key: string, texture: PadTexture) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.padMasterGain) return;
+
+    const rootMatch = key.trim().match(/^([A-G][#b]?)/);
+    const semi = noteToSemitone(rootMatch?.[1] || 'C');
+    // Center root nicely in C3..B3 (MIDI 48..59) so sub is C2..B2 (65..123Hz)
+    const coreMidi = 48 + semi;
+
+    const voiceGain = ctx.createGain();
+    const now = ctx.currentTime;
+    voiceGain.gain.setValueAtTime(0.0001, now);
+    voiceGain.gain.exponentialRampToValueAtTime(1.0, now + 0.95);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    const baseCutoff = texture === 'worship' ? 1320 : texture === 'deep' ? 520 : 820;
+    filter.frequency.setValueAtTime(baseCutoff, now);
+    filter.Q.setValueAtTime(0.65, now);
+
+    // Subtle slow filter breathing (0.14 Hz) for living ambient motion
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(0.14, now);
+    lfoGain.gain.setValueAtTime(texture === 'worship' ? 260 : 150, now);
+    lfo.connect(lfoGain);
+    lfoGain.connect(filter.frequency);
+    lfo.start(now);
+
+    voiceGain.connect(filter);
+    filter.connect(this.padMasterGain);
+
+    // Open fifth + octave harmonic layers (no 3rd so pad fits major, minor, sus & slash chords)
+    const layers: Array<{ midi: number; detune: number; type: OscillatorType; gain: number }> = [
+      // Sub octave foundation
+      { midi: coreMidi - 12, detune: 0, type: 'sine', gain: texture === 'deep' ? 0.44 : 0.32 },
+      // Warm detuned root pair
+      { midi: coreMidi, detune: -6, type: texture === 'deep' ? 'triangle' : 'sawtooth', gain: 0.22 },
+      { midi: coreMidi, detune: 6, type: 'triangle', gain: 0.24 },
+      // Perfect 5th chorus
+      { midi: coreMidi + 7, detune: -4, type: 'triangle', gain: texture === 'deep' ? 0.14 : 0.19 },
+      { midi: coreMidi + 7, detune: 5, type: 'sine', gain: 0.16 },
+      // Warm octave
+      { midi: coreMidi + 12, detune: 3, type: 'sine', gain: texture === 'deep' ? 0.06 : 0.14 },
+    ];
+
+    if (texture === 'worship') {
+      // Gentle upper shimmer (5th + octave)
+      layers.push({ midi: coreMidi + 19, detune: -5, type: 'sine', gain: 0.055 });
+      layers.push({ midi: coreMidi + 14, detune: 4, type: 'sine', gain: 0.035 });
+    }
+
+    const oscillators: OscillatorNode[] = [];
+    for (const layer of layers) {
+      const osc = ctx.createOscillator();
+      const lGain = ctx.createGain();
+      osc.type = layer.type;
+      osc.frequency.setValueAtTime(midiToFrequency(layer.midi), now);
+      osc.detune.setValueAtTime(layer.detune, now);
+      lGain.gain.setValueAtTime(layer.gain, now);
+      osc.connect(lGain);
+      lGain.connect(voiceGain);
+      osc.start(now);
+      oscillators.push(osc);
+    }
+
+    const previous = this.activePadVoice;
+    this.activePadVoice = {
+      gain: voiceGain,
+      filter,
+      oscillators,
+      lfo,
+      cleanupTimer: null,
+    };
+
+    if (previous) {
+      this.disposePadVoice(previous, 0.9);
+    }
+  }
+
+  public startPad(key: string, options?: { volume?: number; texture?: PadTexture }) {
+    if (options?.volume !== undefined) {
+      this.padState.volume = Math.max(0, Math.min(1, options.volume));
+    }
+    if (options?.texture) {
+      this.padState.texture = options.texture;
+    }
+    this.padState.key = key || 'C';
+    this.padState.playing = true;
+
+    const ctx = this.ensureContext();
+    if (ctx && this.padMasterGain) {
+      this.padMasterGain.gain.setTargetAtTime(
+        Math.max(0.0001, this.padState.volume * 0.44),
+        ctx.currentTime,
+        0.06
+      );
+    }
+    this.spawnPadVoice(this.padState.key, this.padState.texture);
+  }
+
+  public setPadKey(key: string) {
+    const clean = key || 'C';
+    if (this.padState.key === clean && this.padState.playing) return;
+    this.padState.key = clean;
+    if (this.padState.playing) {
+      this.spawnPadVoice(clean, this.padState.texture);
+    }
+  }
+
+  public setPadTexture(texture: PadTexture) {
+    if (this.padState.texture === texture) return;
+    this.padState.texture = texture;
+    if (this.padState.playing) {
+      this.spawnPadVoice(this.padState.key, texture);
+    }
+  }
+
+  public setPadVolume(volume: number) {
+    const clamped = Math.max(0, Math.min(1, volume));
+    this.padState.volume = clamped;
+    if (this.ctx && this.padMasterGain) {
+      this.padMasterGain.gain.setTargetAtTime(
+        Math.max(0.0001, clamped * 0.44),
+        this.ctx.currentTime,
+        0.05
+      );
+    }
+  }
+
+  public stopPad() {
+    this.padState.playing = false;
+    if (this.activePadVoice) {
+      this.disposePadVoice(this.activePadVoice, 0.7);
+      this.activePadVoice = null;
+    }
+  }
+
+  public isPadPlaying(): boolean {
+    return this.padState.playing;
   }
 }
 
