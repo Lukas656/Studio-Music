@@ -60,6 +60,7 @@ import {
   fetchRealSongDetails,
   getTemplateForKey,
 } from '../services/musicApi';
+import { findVerifiedSongChart, mapVerifiedChordsToSections } from '../data/verifiedChords';
 import { youtubePlayer } from '../utils/youtubePlayer';
 import { previewPlayer } from '../utils/previewPlayer';
 import {
@@ -1650,12 +1651,17 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const fetchedLineCount = details.sections.reduce((sum, sec) => sum + sec.lines.length, 0);
         const hasRealFetchedLyrics = details.lyricsFound && details.sections.length > 0;
         const isCuratedCatalogSong = existing.id.startsWith('song-');
+        const verifiedChart = findVerifiedSongChart(existing.title, existing.artistName);
 
-        const targetKey = existing.originalKey || merged.originalKey;
+        const targetKey = verifiedChart?.originalKey || existing.originalKey || merged.originalKey;
         const tpl = getTemplateForKey(targetKey, existing.title);
 
         const resolvedSections = hasRealFetchedLyrics
-          ? !isCuratedCatalogSong || fetchedLineCount > existingLineCount + 2 || existing.sections.length < 4
+          ? verifiedChart
+            ? isCuratedCatalogSong && existing.sections.length >= 4 && fetchedLineCount <= existingLineCount + 2
+              ? existing.sections
+              : mapVerifiedChordsToSections(details.sections, verifiedChart)
+            : !isCuratedCatalogSong || fetchedLineCount > existingLineCount + 2 || existing.sections.length < 4
             ? applyHarmonicChordsToSections(details.sections, tpl)
             : existing.sections
           : isCuratedCatalogSong
@@ -1663,7 +1669,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           : [];
 
         const hasPlayableContent = hasRealFetchedLyrics || (isCuratedCatalogSong && resolvedSections.length > 0);
-        const resolvedBpm = details.bpm || existing.bpm;
+        const resolvedBpm = verifiedChart?.bpm || details.bpm || existing.bpm;
         const resolvedArrangements = hasPlayableContent
           ? buildCompleteArrangements({
               title: existing.title,
@@ -1685,7 +1691,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           youtubeId: details.youtube?.videoId || existing.youtubeId,
           youtubeEmbedAllowed: details.youtube ? details.youtube.embedAllowed : existing.youtubeEmbedAllowed,
           youtubeFallbackIds: details.youtube?.fallbackIds || existing.youtubeFallbackIds,
-          audioDemoPattern: hasPlayableContent ? (existing.audioDemoPattern || tpl.verseChords) : undefined,
+          chordsVerified: existing.chordsVerified ?? Boolean(verifiedChart),
+          suggestedCapo: existing.suggestedCapo ?? verifiedChart?.suggestedCapo,
+          audioDemoPattern: hasPlayableContent
+            ? existing.audioDemoPattern ||
+              (verifiedChart ? verifiedChart.verse[0].trim().split(/\s+/) : tpl.verseChords)
+            : undefined,
           detailsLoaded: true,
           lyricsFound: hasPlayableContent,
           sections: resolvedSections,

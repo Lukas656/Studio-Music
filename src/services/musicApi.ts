@@ -10,6 +10,7 @@ import {
   SongSection,
   StaffNote,
 } from '../types/studio';
+import { findVerifiedSongChart, mapVerifiedChordsToSections } from '../data/verifiedChords';
 
 export interface ApiArtistResult {
   id: string;
@@ -507,13 +508,17 @@ export function apiSongToSong(
   s: ApiSongResult,
   details?: SongDetailsResponse | null
 ): Song {
-  const tpl = getTemplateForKey(undefined, `${s.title}-${s.artistName}`);
-  const bpm = details?.bpm || s.bpm || 88;
+  const verifiedChart = findVerifiedSongChart(s.title, s.artistName);
+  const tpl = getTemplateForKey(verifiedChart?.originalKey, `${s.title}-${s.artistName}`);
+  const resolvedKey = verifiedChart?.originalKey || tpl.key;
+  const bpm = verifiedChart?.bpm || details?.bpm || s.bpm || 88;
   const hasOfficialLyrics = Boolean(details?.lyricsFound && details.sections && details.sections.length > 0);
   const detailsLoaded = Boolean(details);
 
   const baseSections: SongSection[] = hasOfficialLyrics && details
-    ? applyHarmonicChordsToSections(details.sections, tpl)
+    ? verifiedChart
+      ? mapVerifiedChordsToSections(details.sections, verifiedChart)
+      : applyHarmonicChordsToSections(details.sections, tpl)
     : [];
 
   return {
@@ -525,7 +530,7 @@ export function apiSongToSong(
     artistName: s.artistName,
     album: details?.album || s.album || 'Single Oficial',
     genre: normalizeGenre(s.genre),
-    originalKey: tpl.key,
+    originalKey: resolvedKey,
     bpm,
     durationSec: details?.durationSec || s.durationSec || 210,
     coverImage: details?.coverImage || s.coverImage,
@@ -534,7 +539,13 @@ export function apiSongToSong(
     youtubeId: details?.youtube?.videoId,
     youtubeEmbedAllowed: details?.youtube ? details.youtube.embedAllowed : true,
     youtubeFallbackIds: details?.youtube?.fallbackIds,
-    audioDemoPattern: hasOfficialLyrics ? tpl.verseChords : undefined,
+    chordsVerified: Boolean(verifiedChart),
+    suggestedCapo: verifiedChart?.suggestedCapo,
+    audioDemoPattern: hasOfficialLyrics
+      ? verifiedChart
+        ? verifiedChart.verse[0].trim().split(/\s+/)
+        : tpl.verseChords
+      : undefined,
     accessCount: s.rank || 1000,
     createdAt: details?.releaseDate || s.releaseDate || '2025-01-01',
     detailsLoaded,
@@ -543,7 +554,7 @@ export function apiSongToSong(
     arrangements: hasOfficialLyrics
       ? buildCompleteArrangements({
           title: s.title,
-          key: tpl.key,
+          key: resolvedKey,
           bpm,
           lyricsFound: true,
         })

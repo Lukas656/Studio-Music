@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   ArrowLeft,
   BookOpen,
+  CheckCircle2,
+  ChevronDown,
   CloudOff,
   Columns,
   Download,
@@ -13,15 +15,15 @@ import {
   ListPlus,
   Loader2,
   Mic,
-  Minus,
   Music,
   Pause,
   Play,
-  Plus,
   Printer,
   Repeat,
+  RotateCcw,
   Send,
   Share2,
+  SlidersHorizontal,
   Timer,
   Users,
   Youtube,
@@ -29,9 +31,22 @@ import {
 import { useStudio } from '../context/StudioContext';
 import { buildCompleteArrangements } from '../services/musicApi';
 import { InstrumentType } from '../types/studio';
-import { extractUniqueChords, transposeChord, transposeChordLine } from '../utils/chords';
+import {
+  CHROMATIC_KEY_OPTIONS,
+  extractKeyRoot,
+  extractUniqueChords,
+  formatDisplayKey,
+  getKeyPreferFlats,
+  getShortestTransposeDelta,
+  isMinorKey,
+  noteToSemitone,
+  simplifyChord,
+  simplifyChordLine,
+  suggestBestCapo,
+  transposeChordLine,
+} from '../utils/chords';
 import { audioEngine } from '../utils/audioEngine';
-import { ChordDiagram } from '../components/ChordDiagram';
+import { ChordDiagram, InlineChordToken } from '../components/ChordDiagram';
 import { StaffRenderer, TablatureBlock } from '../components/StaffAndTab';
 import { SafeArtwork } from '../components/Artwork';
 import { youtubePlayer } from '../utils/youtubePlayer';
@@ -40,7 +55,11 @@ import { PlayingBars } from '../components/PlayingIndicator';
 const CHORD_TOKEN_REGEX =
   /([A-G][#b]?(?:maj|min|dim|aug|sus|add|m|M)?[0-9+#b°]*(?:\/[A-G][#b]?)?)/g;
 
-const InteractiveChordLine: React.FC<{ line: string }> = ({ line }) => {
+const InteractiveChordLine: React.FC<{
+  line: string;
+  instrument: InstrumentType;
+  capo?: number;
+}> = ({ line, instrument, capo = 0 }) => {
   const parts: Array<{ text: string; isChord: boolean }> = [];
   let lastIndex = 0;
   for (const match of line.matchAll(CHORD_TOKEN_REGEX)) {
@@ -57,21 +76,19 @@ const InteractiveChordLine: React.FC<{ line: string }> = ({ line }) => {
 
   return (
     <pre className="font-mono-chord text-xs sm:text-sm font-bold text-violet-600 dark:text-violet-400 whitespace-pre-wrap select-none">
-      {parts.map((part, idx) =>
-        part.isChord ? (
-          <button
+      {parts.map((part, idx) => {
+        if (!part.isChord) {
+          return <React.Fragment key={idx}>{part.text}</React.Fragment>;
+        }
+        return (
+          <InlineChordToken
             key={`${part.text}-${idx}`}
-            type="button"
-            onClick={() => audioEngine.playChord(part.text)}
-            title={`Ouvir ${part.text} no violão`}
-            className="inline p-0 m-0 border-0 bg-transparent align-baseline font-mono-chord font-bold text-violet-600 dark:text-violet-400 hover:text-amber-500 dark:hover:text-amber-400 hover:underline transition-colors cursor-pointer"
-          >
-            {part.text}
-          </button>
-        ) : (
-          <React.Fragment key={idx}>{part.text}</React.Fragment>
-        )
-      )}
+            chord={part.text}
+            instrument={instrument}
+            capo={capo}
+          />
+        );
+      })}
     </pre>
   );
 };
@@ -124,6 +141,7 @@ export const SongPage: React.FC<{
   );
   const [transpose, setTranspose] = useState(0);
   const [capo, setCapo] = useState(0);
+  const [simplified, setSimplified] = useState(false);
   const [autoScroll, setAutoScroll] = useState(false);
   const [scrollSpeed, setScrollSpeed] = useState<0.5 | 1 | 1.5 | 2>(1);
   const [splitColumns, setSplitColumns] = useState(false);
@@ -135,11 +153,18 @@ export const SongPage: React.FC<{
   const [metronomeBeat, setMetronomeBeat] = useState(0);
   const [countInBeat, setCountInBeat] = useState<number | null>(null);
   const [staffRate, setStaffRate] = useState(1);
+  const [openControlMenu, setOpenControlMenu] = useState<'key' | 'capo' | null>(null);
   const lyricsRef = useRef<HTMLDivElement | null>(null);
   const inlineYtContainerRef = useRef<HTMLDivElement | null>(null);
   const countInTimerRef = useRef<number | null>(null);
+  const keyMenuRef = useRef<HTMLDivElement | null>(null);
+  const capoMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    setTranspose(0);
+    setCapo(0);
+    setSimplified(false);
+    setOpenControlMenu(null);
     setShowMelodyNotes(false);
     setInlineEmbedBlocked(false);
     setMetronomeOn(false);
@@ -147,6 +172,29 @@ export const SongPage: React.FC<{
     if (countInTimerRef.current) window.clearInterval(countInTimerRef.current);
     void ensureSongDetails(songId);
   }, [songId, ensureSongDetails]);
+
+  useEffect(() => {
+    if (!openControlMenu) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (keyMenuRef.current?.contains(target) || capoMenuRef.current?.contains(target)) {
+        return;
+      }
+      setOpenControlMenu(null);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpenControlMenu(null);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openControlMenu]);
 
   const activeYoutubeId = song?.youtubeId;
   const isEmbedExplicitlyBlocked = song?.youtubeEmbedAllowed === false;
@@ -221,17 +269,42 @@ export const SongPage: React.FC<{
     };
   }, []);
 
-  const effectiveSemitones = transpose - capo;
+  const soundingSemitones = transpose;
+  const isFrettedInstrument =
+    instrument === 'violao' || instrument === 'guitarra' || instrument === 'cavaquinho';
+  const activeCapo = isFrettedInstrument ? capo : 0;
+  const chordShapeSemitones = soundingSemitones - activeCapo;
+
   const isExternalTrack = song ? !song.isAuthorial && !song.id.startsWith('song-') : false;
   const hasOfficialLyrics = song
     ? song.sections.length > 0 && (!isExternalTrack || song.lyricsFound !== false)
     : false;
 
+  const rawChordsAtSoundingKey = useMemo(() => {
+    if (!song || !hasOfficialLyrics) return [];
+    const allLines = song.sections.flatMap((sec) => sec.lines);
+    const targetSoundingKey = formatDisplayKey(song.originalKey, soundingSemitones);
+    return extractUniqueChords(allLines, soundingSemitones, getKeyPreferFlats(targetSoundingKey));
+  }, [song, hasOfficialLyrics, soundingSemitones]);
+
+  const capoSuggestion = useMemo(() => {
+    if (!song || !hasOfficialLyrics || !isFrettedInstrument) return null;
+    const soundingKey = formatDisplayKey(song.originalKey, soundingSemitones);
+    return suggestBestCapo(
+      rawChordsAtSoundingKey,
+      soundingKey,
+      soundingSemitones === 0 ? song.suggestedCapo : undefined
+    );
+  }, [song, hasOfficialLyrics, isFrettedInstrument, rawChordsAtSoundingKey, soundingSemitones]);
+
   const uniqueChords = useMemo(() => {
     if (!song || !hasOfficialLyrics) return [];
     const allLines = song.sections.flatMap((sec) => sec.lines);
-    return extractUniqueChords(allLines, effectiveSemitones);
-  }, [song, hasOfficialLyrics, effectiveSemitones]);
+    const shapeKey = formatDisplayKey(song.originalKey, chordShapeSemitones);
+    const extracted = extractUniqueChords(allLines, chordShapeSemitones, getKeyPreferFlats(shapeKey));
+    if (!simplified) return extracted;
+    return Array.from(new Set(extracted.map((c) => simplifyChord(c))));
+  }, [song, hasOfficialLyrics, chordShapeSemitones, simplified]);
 
   const resolvedArrangements = useMemo(() => {
     if (!song) return {};
@@ -282,10 +355,31 @@ export const SongPage: React.FC<{
   const isFav = favoriteSongIds.includes(song.id);
   const isSavedOffline = offlineStageSongIds.includes(song.id);
   const isActiveLoopSong = player.currentSongId === song.id;
-  const displayedKey = transposeChord(song.originalKey, effectiveSemitones);
+  const displayedKey = formatDisplayKey(song.originalKey, soundingSemitones);
+  const displayedShapeKey = formatDisplayKey(song.originalKey, chordShapeSemitones);
+  const shapePreferFlats = getKeyPreferFlats(displayedShapeKey);
+  const songIsMinor = isMinorKey(song.originalKey);
+  const activeKeySemitone = noteToSemitone(extractKeyRoot(displayedKey));
   const embedBlocked = song.youtubeEmbedAllowed === false || inlineEmbedBlocked;
   const isSingerMode = instrument === 'voz';
   const showUnavailableLyricsState = !isFetchingDetails && !hasOfficialLyrics;
+
+  const handleToggleSimplified = () => {
+    const next = !simplified;
+    setSimplified(next);
+    if (next) {
+      if (isFrettedInstrument && activeCapo === 0 && capoSuggestion && capoSuggestion.barreAfter < capoSuggestion.barreBefore) {
+        setCapo(capoSuggestion.fret);
+        showToast(
+          `Versão simplificada ativada (Capo na ${capoSuggestion.fret}ª casa · formas em ${capoSuggestion.shapeKey}).`
+        );
+      } else {
+        showToast('Versão simplificada ativada: acordes convertidos para formas básicas.');
+      }
+    } else {
+      showToast('Cifra original restaurada.');
+    }
+  };
 
   const formatLoopTime = (sec: number | null | undefined) => {
     if (sec == null) return '--:--';
@@ -313,7 +407,7 @@ export const SongPage: React.FC<{
         if (countInTimerRef.current) window.clearInterval(countInTimerRef.current);
         countInTimerRef.current = null;
         setCountInBeat(null);
-        playSong(song.id, { instrument, transpose: effectiveSemitones });
+        playSong(song.id, { instrument, transpose: soundingSemitones });
       }
     }, msPerBeat);
   };
@@ -329,7 +423,9 @@ export const SongPage: React.FC<{
         <div className="text-xs uppercase tracking-widest text-zinc-500">Synora · Modo Palco</div>
         <h1 className="text-2xl font-bold text-black mt-1">{song.title}</h1>
         <p className="text-sm text-zinc-700 mt-0.5">
-          {song.artistName} · Tom: {displayedKey} · {song.bpm} BPM · Instrumento: {t.instruments[instrument]}
+          {song.artistName} · Tom: {displayedKey}
+          {activeCapo > 0 ? ` · Capo ${activeCapo}ª casa (formas em ${displayedShapeKey})` : ''}
+          {simplified ? ' · Versão simplificada' : ''} · {song.bpm} BPM · Instrumento: {t.instruments[instrument]}
         </p>
       </div>
 
@@ -421,10 +517,50 @@ export const SongPage: React.FC<{
                 <span>{song.album}</span>
                 <span>·</span>
                 <span className="font-mono-chord font-semibold text-zinc-800 dark:text-zinc-200">
-                  TOM: {displayedKey}
+                  Tom: {displayedKey}
                 </span>
+                {activeCapo > 0 && (
+                  <>
+                    <span className="text-zinc-500 dark:text-zinc-400">
+                      (com forma de {displayedShapeKey})
+                    </span>
+                    <span>·</span>
+                    <span className="font-mono-chord font-semibold text-violet-600 dark:text-violet-400">
+                      Capotraste: {activeCapo}ª casa
+                    </span>
+                  </>
+                )}
+                {simplified && (
+                  <>
+                    <span>·</span>
+                    <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                      Simplificada
+                    </span>
+                  </>
+                )}
                 <span>·</span>
                 <span className="font-mono-chord">{song.bpm} BPM</span>
+                {hasOfficialLyrics && !isSingerMode && !lyricsOnly && (
+                  <>
+                    <span>·</span>
+                    <span
+                      className={`inline-flex items-center gap-1 text-xs font-semibold ${
+                        song.chordsVerified || song.isAuthorial
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-amber-600 dark:text-amber-400'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>
+                        {song.isAuthorial
+                          ? 'Cifra autoral'
+                          : song.chordsVerified
+                          ? 'Cifra verificada'
+                          : 'Referência harmônica'}
+                      </span>
+                    </span>
+                  </>
+                )}
               </div>
               {song.collaborators && song.collaborators.length > 0 && (
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
@@ -443,7 +579,7 @@ export const SongPage: React.FC<{
                   type="button"
                   onClick={() => {
                     if (isSongInPlayer) togglePlayPause();
-                    else playSong(song.id, { instrument, transpose: effectiveSemitones });
+                    else playSong(song.id, { instrument, transpose: soundingSemitones });
                   }}
                   aria-pressed={isSongInPlayer}
                   className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-white text-sm font-semibold transition-all cursor-pointer ${
@@ -561,57 +697,225 @@ export const SongPage: React.FC<{
 
       {/* Musical Controls Toolbar */}
       {!readingMode && hasOfficialLyrics && (
-        <div className="no-print space-y-3">
+        <div className="no-print space-y-3 relative z-20">
           <div className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-            {/* Transpose Control */}
-            <div className="flex items-center gap-1.5 rounded-xl border border-zinc-200 dark:border-[#2A2438] px-2.5 py-1.5">
-              <span className="text-xs text-zinc-500 dark:text-zinc-400 mr-1">
-                {t.song.transpose}:
-              </span>
+            {/* Key Selector Popover (-1/2 tom, +1/2 tom, 12-key grid, Restaurar) */}
+            <div ref={keyMenuRef} className="relative">
               <button
                 type="button"
-                onClick={() => setTranspose((v) => v - 1)}
-                className="p-1 rounded-lg hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer"
-                aria-label="Baixar meio tom"
+                onClick={() => setOpenControlMenu((curr) => (curr === 'key' ? null : 'key'))}
+                aria-expanded={openControlMenu === 'key'}
+                aria-haspopup="dialog"
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  openControlMenu === 'key'
+                    ? 'border-violet-500 bg-violet-500/10 text-zinc-900 dark:text-white'
+                    : 'border-zinc-200 dark:border-[#2A2438] bg-zinc-50 dark:bg-[#100D18] text-zinc-700 dark:text-zinc-200 hover:border-violet-500/70'
+                }`}
               >
-                <Minus className="w-3.5 h-3.5" />
+                <span className="text-zinc-500 dark:text-zinc-400">Tom:</span>
+                <span className="font-mono-chord font-bold text-violet-600 dark:text-violet-400">
+                  {displayedKey}
+                </span>
+                {activeCapo > 0 && (
+                  <span className="hidden sm:inline text-xs text-zinc-500 dark:text-zinc-400">
+                    (com forma de <span className="font-mono-chord font-semibold text-zinc-800 dark:text-zinc-200">{displayedShapeKey}</span>)
+                  </span>
+                )}
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-zinc-400 transition-transform ${
+                    openControlMenu === 'key' ? 'rotate-180 text-violet-500' : ''
+                  }`}
+                />
               </button>
-              <span className="font-mono-chord font-bold text-sm text-violet-600 dark:text-violet-400 min-w-[26px] text-center">
-                {displayedKey}
-              </span>
-              <button
-                type="button"
-                onClick={() => setTranspose((v) => v + 1)}
-                className="p-1 rounded-lg hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer"
-                aria-label="Subir meio tom"
-              >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
+
+              {openControlMenu === 'key' && (
+                <div
+                  role="dialog"
+                  aria-label="Selecionar tom da música"
+                  className="absolute left-0 top-full mt-2 z-50 w-[min(340px,calc(100vw-2rem))] rounded-2xl border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#171323] p-3.5 shadow-2xl space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2 px-0.5">
+                    <div className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">
+                      Tom:{' '}
+                      <span className="font-mono-chord font-bold text-violet-600 dark:text-violet-400">
+                        {displayedKey}
+                      </span>
+                      {activeCapo > 0 && (
+                        <span className="text-xs font-normal text-zinc-500 dark:text-zinc-400 ml-1">
+                          (forma de {displayedShapeKey})
+                        </span>
+                      )}
+                    </div>
+                    {transpose !== 0 && (
+                      <span className="text-xs text-zinc-500 dark:text-zinc-400 font-mono-chord">
+                        Original: {song.originalKey}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setTranspose((v) => v - 1)}
+                      className="min-h-[40px] rounded-xl bg-zinc-100 dark:bg-[#211B31] hover:bg-violet-500/15 text-zinc-800 dark:text-zinc-100 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      -1/2 tom
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTranspose((v) => v + 1)}
+                      className="min-h-[40px] rounded-xl bg-zinc-100 dark:bg-[#211B31] hover:bg-violet-500/15 text-zinc-800 dark:text-zinc-100 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      +1/2 tom
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5">
+                    {CHROMATIC_KEY_OPTIONS.map((opt) => {
+                      const label = songIsMinor ? opt.minor : opt.major;
+                      const isActive = activeKeySemitone === opt.semitone;
+                      return (
+                        <button
+                          key={opt.major}
+                          type="button"
+                          onClick={() => setTranspose(getShortestTransposeDelta(song.originalKey, opt.semitone))}
+                          aria-pressed={isActive}
+                          className={`min-h-[40px] rounded-xl font-mono-chord text-xs sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                            isActive
+                              ? 'bg-zinc-900 dark:bg-violet-600 text-white shadow-sm'
+                              : 'bg-zinc-100 dark:bg-[#211B31] text-zinc-700 dark:text-zinc-200 hover:bg-violet-500/15 hover:text-violet-600 dark:hover:text-violet-300'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={transpose === 0}
+                    onClick={() => setTranspose(0)}
+                    className={`w-full min-h-[40px] rounded-xl border inline-flex items-center justify-center gap-2 text-xs sm:text-sm font-semibold transition-colors ${
+                      transpose === 0
+                        ? 'border-zinc-200 dark:border-[#2A2438] text-zinc-400 dark:text-zinc-600 cursor-not-allowed'
+                        : 'border-zinc-200 dark:border-[#2E2740] text-zinc-800 dark:text-zinc-100 hover:border-violet-500 hover:text-violet-600 dark:hover:text-violet-300 cursor-pointer'
+                    }`}
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    <span>Restaurar</span>
+                  </button>
+                </div>
+              )}
             </div>
 
-            {!isSingerMode && !lyricsOnly && (
-              <div className="flex items-center gap-1.5 rounded-xl border border-zinc-200 dark:border-[#2A2438] px-2.5 py-1.5">
-                <span className="text-xs text-zinc-500 dark:text-zinc-400 mr-1">
-                  {t.song.capo}:
-                </span>
+            {/* Capo Radio Selector Popover */}
+            {!isSingerMode && !lyricsOnly && isFrettedInstrument && (
+              <div ref={capoMenuRef} className="relative flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setCapo((c) => Math.max(0, c - 1))}
-                  className="p-1 rounded-lg hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer"
+                  onClick={() => setOpenControlMenu((curr) => (curr === 'capo' ? null : 'capo'))}
+                  aria-expanded={openControlMenu === 'capo'}
+                  aria-haspopup="listbox"
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    openControlMenu === 'capo' || activeCapo > 0
+                      ? 'border-violet-500/70 bg-violet-500/10 text-zinc-900 dark:text-white'
+                      : 'border-zinc-200 dark:border-[#2A2438] bg-zinc-50 dark:bg-[#100D18] text-zinc-700 dark:text-zinc-200 hover:border-violet-500/70'
+                  }`}
                 >
-                  <Minus className="w-3.5 h-3.5" />
+                  <span className="text-zinc-500 dark:text-zinc-400">{t.song.capo}:</span>
+                  <span className="font-mono-chord font-bold text-violet-600 dark:text-violet-400">
+                    {activeCapo === 0 ? 'Sem capotraste' : `${activeCapo}ª casa`}
+                  </span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 text-zinc-400 transition-transform ${
+                      openControlMenu === 'capo' ? 'rotate-180 text-violet-500' : ''
+                    }`}
+                  />
                 </button>
-                <span className="font-mono-chord font-bold text-sm min-w-[18px] text-center">
-                  {capo}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setCapo((c) => Math.min(7, c + 1))}
-                  className="p-1 rounded-lg hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
+
+                {activeCapo === 0 && capoSuggestion && capoSuggestion.barreAfter < capoSuggestion.barreBefore && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCapo(capoSuggestion.fret);
+                      setOpenControlMenu(null);
+                      showToast(
+                        `Capotraste aplicado na ${capoSuggestion.fret}ª casa (formas em ${capoSuggestion.shapeKey}).`
+                      );
+                    }}
+                    className="px-2.5 py-1.5 rounded-xl bg-violet-500/15 text-violet-600 dark:text-violet-300 text-xs font-semibold hover:bg-violet-600 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    title="Aplicar posição de capotraste mais confortável para violão"
+                  >
+                    Sugerido: {capoSuggestion.fret}ª ({capoSuggestion.shapeKey})
+                  </button>
+                )}
+
+                {openControlMenu === 'capo' && (
+                  <div
+                    role="listbox"
+                    aria-label="Selecionar casa do capotraste"
+                    className="absolute left-0 top-full mt-2 z-50 w-64 rounded-2xl border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#171323] shadow-2xl overflow-hidden"
+                  >
+                    <div className="px-4 py-2.5 border-b border-zinc-100 dark:border-white/5 text-xs text-zinc-500 dark:text-zinc-400">
+                      Tom:{' '}
+                      <span className="font-mono-chord font-bold text-violet-600 dark:text-violet-400">
+                        {displayedKey}
+                      </span>
+                      {activeCapo > 0 && (
+                        <span> (com forma de {displayedShapeKey})</span>
+                      )}
+                    </div>
+                    <div className="max-h-72 overflow-y-auto divide-y divide-zinc-100 dark:divide-white/5">
+                      {Array.from({ length: 13 }, (_, fret) => {
+                        const isSelected = capo === fret;
+                        const isSuggested =
+                          capoSuggestion &&
+                          capoSuggestion.fret === fret &&
+                          capoSuggestion.barreAfter < capoSuggestion.barreBefore;
+                        return (
+                          <button
+                            key={fret}
+                            type="button"
+                            role="option"
+                            aria-selected={isSelected}
+                            onClick={() => {
+                              setCapo(fret);
+                              setOpenControlMenu(null);
+                            }}
+                            className={`w-full min-h-[44px] px-4 py-2.5 flex items-center justify-between gap-3 text-left text-sm transition-colors cursor-pointer ${
+                              isSelected
+                                ? 'bg-violet-500/10 text-zinc-900 dark:text-white font-semibold'
+                                : 'text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/5'
+                            }`}
+                          >
+                            <span className="truncate">
+                              {fret === 0 ? 'Sem capotraste' : `${fret}ª casa`}
+                              {isSuggested && (
+                                <span className="ml-1.5 text-xs text-violet-600 dark:text-violet-400 font-medium">
+                                  · Sugerido ({capoSuggestion.shapeKey})
+                                </span>
+                              )}
+                            </span>
+                            <span
+                              aria-hidden="true"
+                              className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors ${
+                                isSelected
+                                  ? 'border-violet-600 dark:border-violet-400'
+                                  : 'border-zinc-300 dark:border-zinc-600'
+                              }`}
+                            >
+                              {isSelected && (
+                                <span className="w-2.5 h-2.5 rounded-full bg-violet-600 dark:bg-violet-400" />
+                              )}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -642,6 +946,23 @@ export const SongPage: React.FC<{
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Simplified Chords Toggle (like Cifra Club) */}
+            {!isSingerMode && !lyricsOnly && (
+              <button
+                type="button"
+                onClick={handleToggleSimplified}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                  simplified
+                    ? 'bg-emerald-600 border-emerald-600 text-white'
+                    : 'border-zinc-200 dark:border-[#2A2438] text-zinc-600 dark:text-zinc-300 hover:border-violet-500'
+                }`}
+                title="Simplificar acordes complexos para formas abertas e básicas"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>{simplified ? 'Simplificada' : 'Simplificar cifra'}</span>
+              </button>
+            )}
+
             {/* Lyrics Only Toggle */}
             <button
               type="button"
@@ -798,16 +1119,33 @@ export const SongPage: React.FC<{
           {!lyricsOnly && hasOfficialLyrics && uniqueChords.length > 0 && (
             <section className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-4 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                <h2 className="font-display font-bold text-sm text-zinc-900 dark:text-white">
-                  {t.song.chordsStripTitle} ({t.instruments[instrument]})
-                </h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="font-display font-bold text-sm text-zinc-900 dark:text-white">
+                    {t.song.chordsStripTitle} ({t.instruments[instrument]})
+                  </h2>
+                  {activeCapo > 0 && (
+                    <span className="text-xs font-mono-chord text-violet-600 dark:text-violet-400">
+                      · Capo {activeCapo}ª casa (formas em {displayedShapeKey})
+                    </span>
+                  )}
+                  {simplified && (
+                    <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                      · Versão simplificada
+                    </span>
+                  )}
+                </div>
                 <span className="text-xs text-zinc-500 dark:text-zinc-400">
                   {t.song.chordHoverHint}
                 </span>
               </div>
               <div className="flex flex-wrap gap-2.5">
                 {uniqueChords.map((chord) => (
-                  <ChordDiagram key={chord} chord={chord} instrument={instrument} />
+                  <ChordDiagram
+                    key={chord}
+                    chord={chord}
+                    instrument={instrument}
+                    capo={activeCapo}
+                  />
                 ))}
               </div>
             </section>
@@ -854,7 +1192,7 @@ export const SongPage: React.FC<{
               title={melodyStaffData.title}
               notes={melodyStaffData.notes}
               bpm={song.bpm}
-              transposeSteps={effectiveSemitones}
+              transposeSteps={soundingSemitones}
               playLabel={t.song.playMelody}
               stopLabel={t.song.stopMelody}
               notesSubtitle={t.song.melodyNotesTitle}
@@ -900,7 +1238,7 @@ export const SongPage: React.FC<{
                         type="button"
                         onClick={() => {
                           if (isSongInPlayer) togglePlayPause();
-                          else playSong(song.id, { instrument, transpose: effectiveSemitones });
+                          else playSong(song.id, { instrument, transpose: soundingSemitones });
                         }}
                         aria-pressed={isSongInPlayer}
                         className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-white text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
@@ -957,13 +1295,23 @@ export const SongPage: React.FC<{
                     </h3>
                     <div className={lyricsOnly ? 'space-y-2.5' : 'space-y-2'}>
                       {section.lines.map((line, lIdx) => {
-                        const chordLine =
+                        const transposedLine =
                           !lyricsOnly && line.chords
-                            ? transposeChordLine(line.chords, effectiveSemitones)
+                            ? transposeChordLine(line.chords, chordShapeSemitones, shapePreferFlats)
                             : '';
+                        const chordLine =
+                          transposedLine && simplified
+                            ? simplifyChordLine(transposedLine)
+                            : transposedLine;
                         return (
                           <div key={lIdx} className="leading-snug">
-                            {chordLine && <InteractiveChordLine line={chordLine} />}
+                            {chordLine && (
+                              <InteractiveChordLine
+                                line={chordLine}
+                                instrument={instrument}
+                                capo={activeCapo}
+                              />
+                            )}
                             <p
                               className={
                                 lyricsOnly
@@ -1010,7 +1358,7 @@ export const SongPage: React.FC<{
                       type="button"
                       onClick={() => {
                         if (player.currentSongId === song.id) togglePlayPause();
-                        else playSong(song.id, { instrument, transpose: effectiveSemitones });
+                        else playSong(song.id, { instrument, transpose: soundingSemitones });
                       }}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold cursor-pointer"
                     >

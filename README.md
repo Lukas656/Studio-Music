@@ -1,118 +1,97 @@
-# STUDIO — Plataforma Musical Colaborativa
-<img width="1847" height="990" alt="Captura de tela 2026-12-08 210740" src="https://github.com/user-attachments/assets/2aa4e202-6649-43e0-812f-7a5947054e33" />
+# Synora — Plataforma Musical Colaborativa
 
-Aplicação web full-stack para músicos, cantores e bandas ensaiarem em conjunto, pesquisarem artistas e músicas reais em tempo real, visualizarem cifras, tablaturas, partituras e letras limpas por instrumento, criarem composições autorais e gerenciarem playlists sincronizadas na nuvem.
+![Synora — Tela Inicial](./public/assets/aistudio/studio_v1_home_roxo_01dea2aa.png)
 
-> **Documentação em PDF:** O guia completo ilustrado passo a passo também está disponível em [`public/STUDIO_Documentacao_Passo_a_Passo.pdf`](./public/STUDIO_Documentacao_Passo_a_Passo.pdf) (acessível diretamente em `/STUDIO_Documentacao_Passo_a_Passo.pdf` com o servidor em execução).
+Aplicação web full-stack para músicos, cantores e bandas estudarem repertórios, pesquisarem artistas e músicas reais em tempo real, visualizarem **cifras verificadas com capotraste e versão simplificada**, tablaturas, partituras na Clave de Sol e letras limpas por instrumento, criarem composições autorais e ensaiarem em conjunto com **sincronização entre celular e computador**.
+
+> **Documentação Ilustrada em PDF:** A versão completa diagramada com capturas de tela e o estudo estratégico final está disponível em [`public/Synora_Documentacao_Atualizada.pdf`](./public/Synora_Documentacao_Atualizada.pdf) (acessível em `/Synora_Documentacao_Atualizada.pdf` com o servidor em execução).
 
 ---
 
 ## Sumário
 
 1. [Arquitetura e Stack Tecnológica](#1-arquitetura-e-stack-tecnológica)
-2. [Passo a Passo da Implementação](#2-passo-a-passo-da-implementação)
-   - [Passo 1 — Identidade Visual, Tema, Acessibilidade e Idiomas](#passo-1--identidade-visual-tema-acessibilidade-e-idiomas)
-   - [Passo 2 — Login Real com Google e Foto de Perfil Personalizável](#passo-2--login-real-com-google-e-foto-de-perfil-personalizável)
-   - [Passo 3 — Persistência no Firestore e Regras de Segurança](#passo-3--persistência-no-firestore-e-regras-de-segurança)
-   - [Passo 4 — Backend Express e Integração Multi-API de Músicas Reais](#passo-4--backend-express-e-integração-multi-api-de-músicas-reais)
-   - [Passo 5 — Busca em Tempo Real, Artistas, Bandas e Álbuns](#passo-5--busca-em-tempo-real-artistas-bandas-e-álbuns)
-   - [Passo 6 — Música Completa, Aba Voz/Cantor, Notas e YouTube Real](#passo-6--música-completa-aba-vozcantor-notas-e-youtube-real)
-   - [Passo 7 — Player Integrado (Áudio Oficial + Síntese Harmônica)](#passo-7--player-integrado-áudio-oficial--síntese-harmônica)
-   - [Passo 8 — Biblioteca, Playlists Personalizadas, Favoritos e Histórico](#passo-8--biblioteca-playlists-personalizadas-favoritos-e-histórico)
-   - [Passo 9 — Composições Autorais com Controle de Visibilidade](#passo-9--composições-autorais-com-controle-de-visibilidade)
-   - [Passo 10 — Meu Studio Colaborativo para Bandas](#passo-10--meu-studio-colaborativo-para-bandas)
+2. [Funcionalidades Atuais do Synora](#2-funcionalidades-atuais-do-synora)
+   - [Módulo 1 — Identidade Visual, Acessibilidade e Idiomas](#módulo-1--identidade-visual-acessibilidade-e-idiomas)
+   - [Módulo 2 — Login Google, Visitante (Prévia 30s) e Acesso Completo](#módulo-2--login-google-visitante-prévia-30s-e-acesso-completo)
+   - [Módulo 3 — Firestore, Segurança e Sincronização Celular ↔ Computador](#módulo-3--firestore-segurança-e-sincronização-celular--computador)
+   - [Módulo 4 — Backend Express e Integração Multi-API](#módulo-4--backend-express-e-integração-multi-api)
+   - [Módulo 5 — Explorar, Split-Grid de Álbuns e Página Sobre o Artista](#módulo-5--explorar-split-grid-de-álbuns-e-página-sobre-o-artista)
+   - [Módulo 6 — Cifras Verificadas, Capotraste, Versão Simplificada e Partituras](#módulo-6--cifras-verificadas-capotraste-versão-simplificada-e-partituras)
+   - [Módulo 7 — Player Integrado, Vídeo Móvel e Ferramentas de Ensaio](#módulo-7--player-integrado-vídeo-móvel-e-ferramentas-de-ensaio)
+   - [Módulo 8 — Biblioteca, Álbum na Playlist e Favoritos](#módulo-8--biblioteca-álbum-na-playlist-e-favoritos)
+   - [Módulo 9 — Composições Autorais e Meu Studio Colaborativo](#módulo-9--composições-autorais-e-meu-studio-colaborativo)
 3. [Endpoints da API (`/api/*`)](#3-endpoints-da-api-api)
 4. [Estrutura de Arquivos](#4-estrutura-de-arquivos)
 5. [Como Executar e Validar Localmente](#5-como-executar-e-validar-localmente)
+6. [Abordagens Estratégicas: SaaS Oficial vs. Projeto Pessoal / Estudantil](#6-abordagens-estratégicas-saas-oficial-vs-projeto-pessoal--estudantil)
 
 ---
 
 ## 1. Arquitetura e Stack Tecnológica
 
-| Camada | Tecnologia | Função no Projeto |
+| Camada | Tecnologia | Função no Synora |
 | --- | --- | --- |
-| **Frontend** | React 19 + TypeScript + Vite | SPA modular com rotas internas, transposição cromática e engine de áudio |
-| **Estilização** | Tailwind CSS v4 + Lucide Icons | Design system Dark Charcoal/Violet e Light Mode, fontes `Plus Jakarta Sans`, `Manrope` e `JetBrains Mono` |
-| **Backend / Proxy** | Node.js + Express (`server.ts`) | Proxy seguro para APIs musicais externas, verificação YouTube oEmbed e servidor Vite/dist na porta `3000` |
-| **Autenticação** | Firebase Authentication (`GoogleAuthProvider`) | Login real com conta Google (`signInWithPopup`), inicialização automática de `photoURL` e modo visitante |
-| **Banco de Dados** | Cloud Firestore (`firebase-applet-config.json`) | Persistência por usuário de perfil, foto customizada, favoritos, playlists, composições e denúncias |
-| **APIs Musicais Reais** | Deezer, iTunes BR, MusicBrainz, LRCLIB, YouTube | Catálogo oficial, prévias MP3 de 30s, biografias/gêneros, letras completas e vídeos verificados |
+| **Frontend** | React 19 + TypeScript + Vite | SPA modular com rotas internas, transposição cromática, cálculo de capotraste e motor de áudio |
+| **Estilização** | Tailwind CSS v4 + Lucide Icons | Design system Dark Charcoal/Violet (`#0B0A10` / `#7C3AED`) e Light Mode, fontes `Plus Jakarta Sans`, `Manrope` e `JetBrains Mono` |
+| **Backend / Proxy** | Node.js + Express (`server.ts` + `musicApiRouter.ts`) | Proxy seguro para APIs musicais/enciclopédicas, verificação YouTube `oEmbed` e entrega na porta `3000` |
+| **Autenticação** | Firebase Authentication (`GoogleAuthProvider`) | Login Google (`signInWithPopup`), avatar automático `photoURL` e modo visitante com prévias de 30s |
+| **Banco de Dados** | Cloud Firestore (`firebase-applet-config.json`) | Persistência de perfis, bibliotecas, playlists, studios, convites, denúncias e estado de reprodução entre dispositivos |
+| **APIs Externas** | Deezer, iTunes BR, MusicBrainz, Wikipedia/Wikidata, LRCLIB, YouTube | Catálogo oficial, prévias MP3 de 30s, biografias/premiações/imagens, letras sincronizáveis e vídeos verificados |
 
 ---
 
-## 2. Passo a Passo da Implementação
+## 2. Funcionalidades Atuais do Synora
 
-### Passo 1 — Identidade Visual, Tema, Acessibilidade e Idiomas
-- **Tokens e tipografia (`src/index.css`, `index.html`):** Implementados tema escuro padrão (`#0B0A10` / acento violeta `#7C3AED`) e tema claro com alternância instantânea no elemento `<html>`.
-- **Acessibilidade (`src/pages/SettingsPage.tsx`):** Controle de escala de fonte (`normal`, `large`, `xlarge`) e modo de alto contraste (`data-high-contrast`), além de escolha do instrumento principal padrão e preferências de notificação.
-- **Internacionalização desacoplada (`src/i18n/translations.ts`):** Dicionários completos em **Português (`pt-BR`)**, **Inglês (`en`)** e **Espanhol (`es`)** aplicados dinamicamente em toda a interface.
+### Módulo 1 — Identidade Visual, Acessibilidade e Idiomas
+- **Identidade Synora (`src/index.css`, `index.html`, `src/utils/assets.ts`):** Logo e símbolo oficiais do Synora, alternância instantânea entre tema escuro e claro e toasts informativos com duração de **5 segundos** e botão de fechamento manual.
+- **Acessibilidade (`src/pages/SettingsPage.tsx`):** Ajuste de escala de fonte (`normal`, `large`, `xlarge`), alto contraste (`data-high-contrast`), instrumento padrão e preferências de notificação.
+- **Internacionalização (`src/i18n/translations.ts`):** Dicionários completos em **Português (`pt-BR`)**, **Inglês (`en`)** e **Espanhol (`es`)**.
 
-### Passo 2 — Login Real com Google e Foto de Perfil Personalizável
-- **Fluxo de Autenticação (`src/firebase.ts`, `src/context/StudioContext.tsx`, `src/components/Modals.tsx`):**
-  - Configurado `GoogleAuthProvider` com `signInWithPopup` e listener `onAuthStateChanged`.
-  - Ao fazer login pela primeira vez, o perfil do usuário recebe automaticamente `displayName`, `email` e a **foto da conta Google (`photoURL`)**.
-  - Visitantes não autenticados podem navegar livremente pelo catálogo, cifras e vídeos públicos do YouTube; ações que salvam dados abrem o modal de login.
-- **Troca de Foto de Perfil (`src/pages/ProfilePage.tsx`):**
-  - Cada usuário autenticado pode enviar uma imagem do dispositivo (comprimida automaticamente via `<canvas>` HTML5 para até `256px` JPEG para respeitar os limites do Firestore), informar uma URL `https://...`, ou clicar em **"Usar foto da conta Google"** para restaurar o avatar original.
+### Módulo 2 — Login Google, Visitante (Prévia 30s) e Acesso Completo
+- **Visitantes deslogados:** Podem navegar pelo catálogo, cifras, partituras e ouvir a **prévia oficial de 30 segundos** (via Deezer/iTunes ou síntese harmônica de demonstração), sem obrigatoriedade de cadastro imediato. Ao iniciar a prévia ou tentar reproduzir a faixa completa/assistir ao vídeo, o app exibe um aviso claro informando que a reprodução completa exige login gratuito.
+- **Usuários logados:** Acesso liberado a **todos os recursos da plataforma** (sem divisão Free/Pro), incluindo reprodução completa com YouTube Player incorporado, criação de Studios ilimitados, histórico, favoritos, playlists na nuvem e troca de foto de perfil (upload local comprimido via `<canvas>` ou restauração da foto Google).
 
-### Passo 3 — Persistência no Firestore e Regras de Segurança
-- **Modelagem (`firebase-blueprint.json`, `security_spec.md`):** Definidas 6 coleções protegidas:
-  - `users/{userId}` — Perfil do músico (inclui `photoURL` até 350 KB, nome, bio e instrumento principal; leitura/escrita restrita ao dono).
-  - `userLibrary/{userId}` — Músicas favoritas, artistas seguidos, histórico e preferências.
-  - `playlists/{playlistId}` — Playlists pessoais e compartilhadas no Studio (`ownerId == auth.uid`).
-  - `authorialSongs/{songId}` — Composições autorais com visibilidade `private`, `studio` ou `public`.
-  - `studios/{studioId}` — Dados colaborativos do Studio vinculados a `ownerId` e `memberUids`.
-  - `reports/{reportId}` — Denúncias e notificações de direitos autorais (somente criação/leitura pelo autor).
-- **Auditoria e Deploy (`firestore.rules`, `eslint.config.mjs`):** Validado com `@firebase/eslint-plugin-security-rules` (0 erros) e publicado no projeto Firebase provisionado.
+### Módulo 3 — Firestore, Segurança e Sincronização Celular ↔ Computador
+- **Reprodução Sincronizada Multi-Dispositivo (`src/context/StudioContext.tsx`, `src/components/IntegratedPlayer.tsx`):** A mesma conta Google conectada no celular e no computador sincroniza a música atual, posição do tempo (`currentTimeSec`), fila e status (`play`/`pause`) em tempo real via Firestore (`users/{uid}`). Um seletor de dispositivos no player mostra qual aparelho está ativo (*Celular* ou *Computador*) e permite **alternar a saída de reprodução entre dispositivos** com um clique.
+- **Modelagem e Regras (`firebase-blueprint.json`, `firestore.rules`, `security_spec.md`):** Coleções protegidas (`users`, `userLibrary`, `playlists`, `authorialSongs`, `studios`, `studioInvites`, `reports`) validadas via `@firebase/eslint-plugin-security-rules`.
 
-### Passo 4 — Backend Express e Integração Multi-API de Músicas Reais
-- **Servidor Unificado (`server.ts`):** Roda na porta `3000` servindo o frontend via middleware do Vite em desenvolvimento (`tsx server.ts`) ou arquivos estáticos em produção (`dist/`), expondo rotas `/api/*` sem expor chamadas CORS diretas no navegador:
-  1. **Deezer API:** Charts globais e brasileiros, busca de artistas, faixas, álbuns completos (`tracklist`), BPM e URLs de prévia de áudio MP3 oficial (`previewUrl`).
-  2. **iTunes Search API (BR):** Busca complementar de faixas no catálogo brasileiro com capa em alta resolução (`600x600`) e prévia oficial.
-  3. **MusicBrainz API:** Enriquecimento de perfil de artistas e bandas com origem, ano de início, tipo (`Artist` / `Group`) e tags de gênero.
-  4. **LRCLIB API:** Busca de letras completas reais estruturadas em seções (`Verso`, `Refrão`, `Ponte`, etc.).
-  5. **YouTube Search + `youtube.com/oembed`:** Localiza o vídeo correspondente à música e valida antecipadamente se o vídeo permite incorporação (`embedAllowed: true/false`), evitando vídeos quebrados ou fictícios.
+### Módulo 4 — Backend Express e Integração Multi-API
+- **Servidor Unificado (`server.ts` + `musicApiRouter.ts`):**
+  1. **Deezer API:** Charts globais e nacionais, busca de artistas/faixas/álbuns, BPM e URLs de prévia MP3 oficial (30s).
+  2. **iTunes Search API (BR):** Catálogo complementar, capas em alta resolução (`600x600`) e prévia alternativa.
+  3. **MusicBrainz + Wikidata + Wikipedia (`pt`/`en`):** Origem, período de atividade, sinopse, resumo de trajetória, premiações/reconhecimentos, galeria de fotos e links oficiais (Instagram, YouTube, Spotify, site oficial).
+  4. **LRCLIB & Lyrics.ovh:** Letras completas estruturadas em seções.
+  5. **YouTube Search + `youtube.com/oembed`:** Localização do vídeo oficial com validação prévia de permissão para embed (`embedAllowed`).
 
-### Passo 5 — Busca em Tempo Real, Artistas, Bandas e Álbuns
-- **Cliente API (`src/services/musicApi.ts`):** Normaliza respostas heterogêneas das APIs externas para os tipos internos (`Artist`, `Song`, `ApiAlbumResult`, `SongDetailsResponse`) e gera bases harmônicas e escalas coerentes com o tom da faixa.
-- **Explorar (`src/pages/ExplorePage.tsx`):** Busca com *debounce* (350 ms) nas abas **Tudo**, **Artistas**, **Músicas**, **Bandas**, **Álbuns** e **Playlists**, com filtros por gênero e formato. Clicar em qualquer álbum carrega sua lista completa de faixas reais diretamente na tela.
-- **Página do Artista (`src/pages/ArtistPage.tsx`):** Carrega perfil oficial, biografia do MusicBrainz, top músicas, discografia interativa por álbum, playlists relacionadas e vídeos.
+### Módulo 5 — Explorar, Split-Grid de Álbuns e Página Sobre o Artista
+- **Explorar (`src/pages/ExplorePage.tsx`):** Busca com *debounce* nas abas **Tudo**, **Artistas**, **Músicas**, **Bandas**, **Álbuns** e **Playlists**.
+- **Split-Grid Álbum ↔ Faixas (`src/pages/ArtistPage.tsx`, `src/pages/ExplorePage.tsx`):** Ao selecionar um álbum, a lista de faixas abre ao lado dividindo o grid de forma intuitiva, permitindo ouvir faixas, abrir a cifra ou **adicionar o álbum inteiro** a uma playlist personalizada em um único clique.
+- **Aba "Sobre" Enriquecida (`src/pages/ArtistPage.tsx`):** Apresenta sinopse editorial, linha do tempo / trajetória resumida, quadro de premiações, origem e ano de formação, galeria de imagens verificadas e links oficiais externos.
 
-### Passo 6 — Música Completa, Aba Voz/Cantor, Notas e YouTube Real
-- **Página da Música (`src/pages/SongPage.tsx`):**
-  - Ao abrir qualquer música (curada ou buscada na API), chama `ensureSongDetails(songId)` automaticamente para buscar letra completa no LRCLIB, BPM/áudio no Deezer e o vídeo verificado no YouTube.
-  - **Abas por Instrumento:** `Voz / Cantor (Letra)`, `Violão`, `Guitarra`, `Teclado`, `Baixo`, `Violino` e `Cavaquinho / Ukulele`.
-  - **Experiência para Cantores:** Selecionar `Voz / Cantor (Letra)` ou ativar o botão **`Apenas letra`** oculta cifras e diagramas para leitura limpa com fonte ampliada, mantendo extensão vocal, dicas interpretativas e partitura melódica opcional.
-  - **Ferramentas Musicais:** Transposição cromática (`-1` / `+1` semitom em `src/utils/chords.ts`), ajuste de capotraste (0–7), rolagem automática com controle de velocidade (`0.5x`–`2.0x`), divisão em duas colunas e **Modo Leitura**.
-  - **Diagramas e Partituras (`src/components/ChordDiagram.tsx`, `src/components/StaffAndTab.tsx`):** Diagramas de violão/teclado/cavaquinho ao passar ou clicar no acorde (com som real) e pauta musical interativa na Clave de Sol com botão **Ouvir notas** e notas clicáveis individualmente.
-  - **Vídeo do YouTube:** Player incorporado público (`youtube.com/embed/...`) com fallback automático elegante e link direto `"Abrir no YouTube"` quando o detentor dos direitos bloqueia embed.
+### Módulo 6 — Cifras Verificadas, Capotraste, Versão Simplificada e Partituras
+- **Catálogo de Cifras Verificadas (`src/data/verifiedChords.ts`, `src/data/catalogData.ts`):** Correção dos tons oficiais e progressões harmônicas reais das músicas principais (ex.: *Emaús* em **B**, *Teu Amor Não Falha* em **C**, *Lugar Secreto* em **Am**, *Grandes Coisas* em **C**, *Tempo Perdido* em **Em**, *Andei Só* em **C#m**, além de faixas adicionais como *Só Tu És Santo*, *Me Atraiu*, *Faz Chover*, *Galileu* e *Pais e Filhos*). Músicas com cifra validada exibem o selo **Cifra verificada**, enquanto faixas externas sem revisão manual indicam **Referência harmônica**.
+- **Capotraste Real com Separação de Altura Sonora (`src/pages/SongPage.tsx`, `src/utils/chords.ts`):**
+  - Seletor de capotraste da **1ª à 12ª casa** para instrumentos de braço (`Violão`, `Guitarra`, `Cavaquinho`) com sugestão automática inteligente (*Sugerido: 2ª (A)*, *4ª (Am)*) quando a música original usa muitas pestanas.
+  - **Separação musical fiel:** O capo altera apenas as **formas dos acordes e diagramas** (`transpose - capo`), mantendo a altura real soante (`transpose`) na partitura melódica, voz, teclado, baixo e no áudio reproduzido ao clicar em qualquer acorde ou diagrama.
+- **Versão Simplificada (`simplifyChord` / `simplifyChordLine`):** Alterna instantaneamente entre os acordes originais (com baixos invertidos, 7M, 9, sus4) e formas básicas abertas, oferecendo e aplicando automaticamente o capotraste ideal quando benéfico.
+- **Experiência Completa por Instrumento:** Abas para **Voz / Cantor**, **Violão**, **Guitarra**, **Teclado**, **Baixo**, **Violino** e **Cavaquinho**, além de modo **Apenas letra**, divisão em duas colunas, **Modo Leitura**, armazenamento **Offline Palco** e **Exportar PDF** limpo.
 
-### Passo 7 — Player Integrado (Áudio Oficial + Síntese Harmônica)
-- **Motor de Áudio (`src/utils/audioEngine.ts`, `src/components/IntegratedPlayer.tsx`):**
-  - Quando a faixa possui `previewUrl` oficial (Deezer/iTunes), o player reproduz o streaming real de áudio (`HTMLAudioElement`) com controle de progresso, seek e volume.
-  - Para composições autorais ou faixas sem stream, executa a progressão harmônica sintetizada via Web Audio API no tom transposto.
-  - Inclui fila de reprodução expansível, modo aleatório (`shuffle`), repetição (`off` / `all` / `one`) e atalho direto para abrir a cifra da faixa atual.
+### Módulo 7 — Player Integrado, Vídeo Móvel e Ferramentas de Ensaio
+- **Player Integrado (`src/components/IntegratedPlayer.tsx`, `src/utils/previewPlayer.ts`, `src/utils/youtubePlayer.ts`):**
+  - Visitantes: ouvem prévia oficial de 30s com barra de progresso dedicada.
+  - Usuários autenticados: reprodução completa via YouTube Player com **janela de vídeo flutuante arrastável e redimensionável** na tela, fila expansível, modo aleatório (`shuffle`), repetição (`off`/`all`/`one`) e sincronização entre dispositivos.
+- **Ferramentas de Ensaio (`src/pages/SongPage.tsx`):** Metrônomo no BPM da música, **Contagem 1-2-3-4** antes do play e **Loop A-B** para treinar trechos difíceis.
 
-### Passo 8 — Biblioteca, Playlists Personalizadas, Favoritos e Histórico
+### Módulo 8 — Biblioteca, Álbum na Playlist e Favoritos
 - **Biblioteca (`src/pages/LibraryPage.tsx`):**
-  - **Playlists personalizadas:** Criar, editar nome/descrição, reordenar faixas (subir/descer), remover músicas e iniciar a fila completa no Player Integrado.
-  - **Favoritos:** Lista sincronizada com o Firestore (`userLibrary`).
-  - **Histórico:** Registro das últimas faixas acessadas/tocadas com barra de progresso.
+  - **Playlists Personalizadas:** Criar, editar, reordenar faixas, **adicionar álbuns inteiros de uma vez** e reproduzir a fila completa.
+  - **Favoritos:** Botão dedicado **"Reproduzir todos"** para iniciar toda a lista de favoritos em sequência no Player Integrado.
+  - **Histórico:** Registro contínuo das faixas estudadas e reproduzidas.
 
-### Passo 9 — Composições Autorais com Controle de Visibilidade
-- **Estúdio de Criação (`src/pages/CreateSongPage.tsx`):**
-  - Formulário completo para título, autor, coautores, gênero, tom, BPM, link do YouTube, múltiplas seções (`Verso`, `Refrão`, etc.), atalhos para inserção rápida de acordes, tablatura/notas complementares e pré-visualização em tempo real.
-  - **3 Níveis de Visibilidade:**
-    - `Privado` — visível apenas no perfil do autor.
-    - `Studio` — compartilhado apenas com os integrantes do Studio selecionado.
-    - `Público` — visível no perfil e indexado na busca de Explorar.
-
-### Passo 10 — Meu Studio Colaborativo para Bandas
-- **Workspace Privado da Banda (`src/pages/StudioPage.tsx`, `src/context/StudioContext.tsx`):**
-  - **Isolamento por Participação:** Cada músico visualiza apenas os Studios que criou ou nos quais participa como integrante (`ownerId` / `memberUids` sincronizados com o Firestore); quem ainda não faz parte de nenhum grupo vê uma tela para criar o seu próprio Studio.
-  - **Sessões de 0 a 3:** É possível manter o Studio com **0 sessões** (inclusive excluir todas as sessões existentes) ou criar até **3 sessões simultâneas**, com bloqueio orientativo ao atingir o limite do Plano V1.
-  - **Visualização por Instrumento na Mesma Música:** Cada integrante da banda (Voz, Violão, Guitarra, Baixo, Teclado, Violino) pode abrir a música da sessão já adaptada ao seu instrumento e formato.
-  - **Gestão de Integrantes e Chat:** Permite adicionar e **remover integrantes**, alterar cargos (`Administrador`, `Editor`, `Visualizador`), gerenciar convites, excluir anotações e **apagar mensagens individuais ou limpar toda a conversa do chat** para mantê-lo organizado.
+### Módulo 9 — Composições Autorais e Meu Studio Colaborativo
+- **Composições Autorais (`src/pages/CreateSongPage.tsx`):** Editor completo com título, coautores, gênero, tom, BPM, vídeo YouTube, seções personalizadas, atalhos de acordes e 3 níveis de visibilidade (`Privado`, `Studio`, `Público`).
+- **Meu Studio (`src/pages/StudioPage.tsx`):** Criação e gestão de bandas com sessões de ensaio liberadas, anotações por música e instrumento, gestão de cargos (`Administrador`, `Editor`, `Visualizador`), convites por e-mail e **chat em tempo real** com notificações em toast lateral (5s + botão fechar).
 
 ---
 
@@ -120,12 +99,12 @@ Aplicação web full-stack para músicos, cantores e bandas ensaiarem em conjunt
 
 | Método | Rota | Descrição |
 | --- | --- | --- |
-| `GET` | `/api/music/charts` | Retorna artistas e faixas reais em destaque (Deezer Global + buscas brasileiras Gospel/Rock). |
+| `GET` | `/api/music/charts` | Charts reais do Deezer (artistas/faixas) combinados com destaques nacionais. |
 | `GET` | `/api/music/search?q={termo}` | Busca paralela em Deezer (artistas, faixas, álbuns) e iTunes BR (faixas). |
-| `GET` | `/api/music/artist/{id}?name={nome}` | Perfil oficial do artista/banda no Deezer enriquecido com dados biográficos do MusicBrainz, top faixas e álbuns. |
-| `GET` | `/api/music/album/{id}` | Detalhes do álbum e lista completa de faixas reais no Deezer. |
-| `GET` | `/api/music/song-details?title={t}&artist={a}&deezerId={id}` | Agrega metadados/BPM/preview do Deezer, letra completa via LRCLIB e vídeo real do YouTube verificado via `oembed`. |
-| `GET` | `/api/youtube/search?q={termo}` | Busca direta e verificação de incorporação no YouTube. |
+| `GET` | `/api/music/artist/{id}?name={nome}` | Perfil Deezer enriquecido com MusicBrainz, Wikidata e Wikipedia (sinopse, trajetória, prêmios, galeria e links). |
+| `GET` | `/api/music/album/{id}` | Detalhes e lista completa de faixas de um álbum no Deezer. |
+| `GET` | `/api/music/song-details?title={t}&artist={a}&deezerId={id}` | Metadados/BPM/prévia do Deezer, letra no LRCLIB/Lyrics.ovh e vídeo do YouTube validado via `oEmbed`. |
+| `GET` | `/api/youtube/search?q={termo}` | Pesquisa e verificação de incorporação de vídeo no YouTube. |
 
 ---
 
@@ -133,69 +112,96 @@ Aplicação web full-stack para músicos, cantores e bandas ensaiarem em conjunt
 
 ```text
 .
-├── server.ts                          # Servidor Express (porta 3000) + proxy de APIs musicais + Vite middleware
-├── index.html                         # Ponto de entrada HTML e fontes Google
-├── firebase-applet-config.json        # Configuração do projeto Firebase provisionado
-├── firebase-blueprint.json            # Esquema formal das coleções Firestore
-├── firestore.rules                    # Regras de segurança implantadas no Firestore
-├── eslint.config.mjs                  # Auditoria ESLint para regras de segurança do Firebase
-├── security_spec.md                   # Especificação de segurança e controle de acesso
+├── server.ts                                 # Servidor Express (porta 3000) + Vite middleware
+├── musicApiRouter.ts                         # Proxy multi-API (Deezer, iTunes, MusicBrainz, Wikipedia, LRCLIB, YouTube)
+├── index.html                                # Ponto de entrada HTML e tipografia Google Fonts
+├── firebase-applet-config.json               # Configuração do projeto Firebase
+├── firebase-blueprint.json                   # Esquema das coleções Firestore
+├── firestore.rules                           # Regras de segurança implantadas no Firestore
+├── security_spec.md                          # Especificação de segurança e acesso
 ├── public/
-│   └── STUDIO_Documentacao_Passo_a_Passo.pdf  # Documentação completa em PDF
+│   ├── Synora_Documentacao_Atualizada.pdf    # Documentação completa ilustrada em PDF
+│   └── assets/aistudio/                      # Logos, avatares e capturas da interface Synora
 └── src/
-    ├── App.tsx                        # Roteamento interno das páginas
-    ├── firebase.ts                    # Inicialização Firebase Auth (Google) + Firestore + tratador de erros
-    ├── context/StudioContext.tsx      # Estado global, sincronização Auth/Firestore, Player e cache da API
-    ├── services/musicApi.ts           # Cliente tipado e normalizador de Deezer, iTunes, LRCLIB e YouTube
-    ├── types/studio.ts                # Tipos TypeScript do domínio (Song, Artist, Studio, Playlist, UserProfile)
-    ├── i18n/translations.ts           # Traduções completas pt-BR, en e es
-    ├── data/catalogData.ts            # Repertório curado inicial, Studio de exemplo e histórico
+    ├── App.tsx                               # Roteamento interno das páginas
+    ├── firebase.ts                           # Inicialização Firebase Auth + Firestore
+    ├── context/StudioContext.tsx             # Estado global, Auth/Firestore, Sync Celular/PC e cache de APIs
+    ├── data/
+    │   ├── catalogData.ts                    # Catálogo inicial curado, cifras oficiais e Studio exemplo
+    │   └── verifiedChords.ts                 # Base de cifras verificadas, tons oficiais e capotraste sugerido
+    ├── services/musicApi.ts                  # Cliente tipado e normalizador das APIs musicais
+    ├── types/studio.ts                       # Contratos TypeScript (Song, Artist, Studio, PlayerState, etc.)
+    ├── i18n/translations.ts                  # Traduções pt-BR, en e es
     ├── utils/
-    │   ├── chords.ts                  # Transposição cromática e dicionário de diagramas
-    │   ├── audioEngine.ts             # Motor de áudio (HTMLAudioElement para prévias + Web Audio API)
-    │   └── assets.ts                  # Mapeamento dos assets visuais gerados
+    │   ├── chords.ts                         # Transposição, simplificação de cifras, sugestão de capo e diagramas
+    │   ├── audioEngine.ts                    # Motor de áudio (Karplus-Strong violão + metrônomo + melodia)
+    │   ├── previewPlayer.ts                  # Reprodutor de prévias oficiais de 30s (visitantes)
+    │   ├── youtubePlayer.ts                  # Controlador do YouTube IFrame Player
+    │   └── assets.ts                         # Mapeamento dos assets visuais
     ├── components/
-    │   ├── Layout.tsx                 # Sidebar responsiva, barra de busca, notificações e avatar do usuário
-    │   ├── IntegratedPlayer.tsx       # Barra fixa inferior do player com fila e controles
-    │   ├── ChordDiagram.tsx           # Diagramas interativos para violão, teclado e cavaquinho
-    │   ├── StaffAndTab.tsx            # Partitura na Clave de Sol clicável + player melódico + tablaturas
-    │   ├── Artwork.tsx                # Renderização resiliente de capas e avatares
-    │   └── Modals.tsx                 # Modais de Login Google, Playlists, Sessão do Studio e Denúncias
+    │   ├── Layout.tsx                        # Sidebar, busca, notificações e toasts (5s + fechar)
+    │   ├── IntegratedPlayer.tsx              # Barra inferior do player + janela arrastável + sync de dispositivos
+    │   ├── ChordDiagram.tsx                  # Diagramas interativos para violão, teclado e cavaquinho
+    │   ├── StaffAndTab.tsx                   # Partitura interativa na Clave de Sol + tablaturas
+    │   ├── Artwork.tsx / CoverPicker.tsx     # Renderização resiliente e seleção de capas
+    │   └── Modals.tsx                        # Modais de Login, Playlists, Sessão do Studio e Denúncias
     └── pages/
-        ├── HomePage.tsx               # Carrossel 5 slides, Top Artistas, Mais Acessadas, Histórico e Meu Studio
-        ├── ExplorePage.tsx            # Busca multi-API em tempo real (artistas, bandas, álbuns, músicas, playlists)
-        ├── ArtistPage.tsx             # Perfil do artista/banda, discografia e faixas de álbuns
-        ├── SongPage.tsx               # Cifras, Voz/Cantor, Apenas Letra, partitura, notas e vídeo YouTube
-        ├── StudioPage.tsx             # Ensaios colaborativos, limite 3 sessões, notas, chat e membros
-        ├── CreateSongPage.tsx         # Editor de composições autorais com visibilidade granular
-        ├── LibraryPage.tsx            # Playlists personalizadas, favoritos e histórico
-        ├── ProfilePage.tsx            # Perfil com foto da conta Google, upload de foto customizada e autorais
-        └── SettingsPage.tsx           # Idioma, tema claro/escuro, instrumento padrão e acessibilidade
+        ├── HomePage.tsx                      # Destaques, Top Artistas, Mais Acessadas e Meu Studio
+        ├── ExplorePage.tsx                   # Busca em tempo real e split-grid de álbuns
+        ├── ArtistPage.tsx                    # Discografia split-grid e aba Sobre (sinopse, prêmios, galeria)
+        ├── SongPage.tsx                      # Cifras verificadas, capo, simplificação, voz/cantor e ferramentas de ensaio
+        ├── StudioPage.tsx                    # Ensaios colaborativos, sessões, notas, chat e integrantes
+        ├── CreateSongPage.tsx                # Editor de composições autorais com visibilidade granular
+        ├── LibraryPage.tsx                   # Playlists personalizadas, favoritos ("Reproduzir todos") e histórico
+        ├── ProfilePage.tsx                   # Perfil do músico e composições autorais
+        ├── SettingsPage.tsx                  # Idioma, tema, instrumento padrão e acessibilidade
+        └── AboutPage.tsx                     # Página institucional do Synora
 ```
 
 ---
 
-## 5. Como Clonar, Executar e Validar Localmente
+## 5. Como Executar e Validar Localmente
 
 ```bash
-# 1. Clonar o repositório oficial
-gh repo clone Lukas656/StudioMusic
-# ou via Git HTTPS:
-git clone https://github.com/Lukas656/StudioMusic.git
-cd StudioMusic
-
-# 2. Instalar dependências
+# 1. Instalar dependências
 npm install
 
-# 3. Iniciar servidor full-stack (Express + Vite na porta 3000)
+# 2. Iniciar servidor full-stack (Express + Vite na porta 3000)
 npm run dev
 
-# 4. Verificar tipagem TypeScript
+# 3. Verificar tipagem TypeScript
 npm run lint
 
-# 5. Gerar build de produção e iniciar servidor
+# 4. Gerar build de produção e iniciar servidor
 npm run build
 npm start
 ```
 
-> **Observação de Segurança e Deploy:** Sempre revise o arquivo `firestore.rules` antes de ampliar o acesso público no Firebase Console. Caso publique em um novo domínio próprio, adicione esse domínio em **Firebase Authentication → Settings → Authorized domains** para que o login com Google funcione fora de `localhost`.
+> **Observação sobre Deploy e Firebase:** Caso publique em um domínio próprio, adicione o domínio em **Firebase Authentication → Settings → Authorized domains** para habilitar o login Google fora de `localhost`.
+
+---
+
+## 6. Abordagens Estratégicas: SaaS Oficial vs. Projeto Pessoal / Estudantil
+
+A análise jurídica e técnica das APIs utilizadas pelo Synora (Deezer, iTunes Search API, MusicBrainz, LRCLIB e YouTube Data API / IFrame Player) mostra que **API gratuita, API paga e licença de direitos autorais musicais são coisas distintas**. A seguir estão as duas rotas viáveis para o futuro do projeto:
+
+### Abordagem 1 — SaaS Oficial de Ferramentas Musicais (Monetizável por Assinatura)
+
+Nesta estratégia, o produto **não vende acesso a músicas de terceiros nem compete com Spotify/Deezer**, mas cobra assinatura pelas **ferramentas de produtividade, ensaio e colaboração** desenvolvidas no Synora:
+
+| Recurso | Como operar de forma legal e sustentável no modelo SaaS |
+| --- | --- |
+| **O que entra na Assinatura Pro** | Estúdios colaborativos ampliados, sessões ilimitadas, exportação profissional de repertórios e PDFs de palco, edição avançada de composições autorais, partituras/tablaturas, sincronização multi-dispositivo e biblioteca em nuvem. |
+| **YouTube IFrame Player** | Deve permanecer **100% gratuito, visível na tela (sem ocultar/arrastar fora de vista para simular áudio em segundo plano), sem remoção de anúncios e sem extração isolada de áudio**. Usar a **YouTube Data API v3** oficial com chave/quota do projeto (em vez de *scraping*). |
+| **Deezer & iTunes Search** | Manter Deezer para metadados/catálogo e **prévias de 30s** dentro dos termos da API; para iTunes, exibir atribuição e link de promoção da loja conforme exigência da Apple. |
+| **MusicBrainz** | Migrar para o plano comercial / parceria da **MetaBrainz** antes de comercializar o SaaS em escala. |
+| **Letras e Cifras (Direitos Autorais)** | Não depender apenas de APIs comunitárias abertas (como LRCLIB) para exibição comercial sem licença. Para operação comercial oficial: contratar provedor licenciado de letras (ex.: **Musixmatch / LyricFind**) ou trabalhar com **letras próprias/autorais, domínio público, licenciamento via editoras/UBEM** e fluxo estruturado de *Notice & Takedown* (já previsto no módulo de denúncias do Synora). |
+| **Custos a calcular antes do preço** | Infraestrutura (Cloud Run + Firebase/Firestore), cotas comerciais de APIs/letras, taxas de gateway de pagamento (Stripe/Mercado Pago) e impostos. |
+
+### Abordagem 2 — Projeto Pessoal / Estudantil (Portfólio Técnico Gratuito)
+
+Caso o objetivo principal seja estudo de arquitetura full-stack, portfólio profissional ou uso pessoal sem fins lucrativos:
+
+1. **Zero Monetização:** Não cobrar assinatura, não vender planos e não exibir anúncios comerciais ligados às faixas ou letras consultadas.
+2. **Transparência e Boas Práticas:** Exibir aviso explícito de projeto educacional/demonstrativo sem fins lucrativos, mantendo a prévia de 30s para visitantes, os links de atribuição oficiais (YouTube, Deezer, Wikipedia) e respeitando os limites de requisição das APIs gratuitas (como o limite de 1 req/s do MusicBrainz).
+3. **Destaque Técnico no Portfólio:** Mesmo sem venda de assinatura, o projeto já comprova domínio prático em React 19, TypeScript, Express proxy multi-API, Firebase Auth + Firestore Security Rules, sincronização em tempo real entre dispositivos, síntese de áudio Karplus-Strong via Web Audio API e teoria musical aplicada (transposição cromática, capotraste e simplificação de cifras).

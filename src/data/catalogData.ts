@@ -146,12 +146,14 @@ export const INITIAL_SONGS: Song[] = [
     artistName: 'Morada',
     album: 'Lembre-se',
     genre: 'Gospel',
-    originalKey: 'G',
+    originalKey: 'B',
     bpm: 72,
     durationSec: 272,
     coverImage: STUDIO_ASSETS.albumWorshipAcoustic,
     coverAccent: '#7C3AED',
-    audioDemoPattern: ['G', 'D/F#', 'Em7', 'C9'],
+    chordsVerified: true,
+    suggestedCapo: 2,
+    audioDemoPattern: ['E', 'G#m', 'F#', 'B/D#'],
     accessCount: 18420,
     createdAt: '2025-01-10',
     sections: [
@@ -159,64 +161,64 @@ export const INITIAL_SONGS: Song[] = [
         id: 'sec-intro',
         label: '[Intro]',
         lines: [
-          { chords: 'G   D/F#   Em7   C9', lyrics: '(Base suave de violão com pads de teclado)' },
+          { chords: 'E   G#m   F#   B/D#   E   G#m   F#', lyrics: '(Base suave de violão e piano em Si maior — Capo 2ª casa usa formas em A)' },
         ],
       },
       {
         id: 'sec-v1',
         label: 'Verso 1',
         lines: [
-          { chords: 'G                  D/F#', lyrics: 'O caminho parecia tão distante ao entardecer' },
-          { chords: 'Em7                C9', lyrics: 'E os nossos passos carregavam dúvidas no olhar' },
-          { chords: 'G                  D/F#', lyrics: 'Mas uma voz serena veio caminhar ao nosso lado' },
-          { chords: 'Em7                C9', lyrics: 'Trazendo paz onde havia medo de continuar' },
+          { chords: 'E                  B', lyrics: 'O caminho parecia tão distante ao entardecer' },
+          { chords: 'E                  B       F#', lyrics: 'E os nossos passos carregavam dúvidas no olhar' },
+          { chords: 'E                  B', lyrics: 'Mas uma voz serena veio caminhar ao nosso lado' },
+          { chords: 'E         F#       E       F#', lyrics: 'Trazendo paz onde havia medo de continuar' },
         ],
       },
       {
         id: 'sec-pre',
         label: 'Pré-Refrão',
         lines: [
-          { chords: 'Am7        G/B        C9', lyrics: 'E ao partir o pão nossos olhos se abriram' },
-          { chords: 'Am7        G/B        D4    D', lyrics: 'O coração ardeu ao Te ouvir falar' },
+          { chords: 'C#m7       B/D#      E       F#', lyrics: 'E ao partir o pão nossos olhos se abriram' },
+          { chords: 'C#m7       B/D#      E       F#', lyrics: 'O coração ardeu ao Te ouvir falar' },
         ],
       },
       {
         id: 'sec-refrao',
         label: 'Refrão',
         lines: [
-          { chords: 'G                  D/F#', lyrics: 'Fica conosco, Senhor, o dia já declina' },
-          { chords: 'Em7                C9', lyrics: 'Tua presença aquece toda a estrada' },
-          { chords: 'G                  D/F#', lyrics: 'Não vamos voltar sem Te reconhecer' },
-          { chords: 'Em7        D       C9', lyrics: 'Em cada acorde, em cada madrugada' },
+          { chords: 'E          G#m       F#      B', lyrics: 'Fica conosco, Senhor, o dia já declina' },
+          { chords: 'C#m7       B/D#      E       F#', lyrics: 'Tua presença aquece toda a estrada' },
+          { chords: 'E          G#m       F#      B', lyrics: 'Não vamos voltar sem Te reconhecer' },
+          { chords: 'C#m7       B/D#      E       F#', lyrics: 'Em cada acorde, em cada madrugada' },
         ],
       },
       {
         id: 'sec-v2',
         label: 'Verso 2',
         lines: [
-          { chords: 'G                  D/F#', lyrics: 'A mesa está posta e o vento sopra manso no salão' },
-          { chords: 'Em7                C9', lyrics: 'Toda palavra Tua acalma o nosso coração' },
-          { chords: 'G                  D/F#', lyrics: 'Se o sol se esconder nós seguiremos em adoração' },
-          { chords: 'Em7        D       C9', lyrics: 'Contigo o caminho inteiro vira canção' },
+          { chords: 'E                  B', lyrics: 'A mesa está posta e o vento sopra manso no salão' },
+          { chords: 'E                  B       F#', lyrics: 'Toda palavra Tua acalma o nosso coração' },
+          { chords: 'E                  B', lyrics: 'Se o sol se esconder nós seguiremos em adoração' },
+          { chords: 'E         F#       E       F#', lyrics: 'Contigo o caminho inteiro vira canção' },
         ],
       },
       {
         id: 'sec-ponte',
         label: 'Ponte',
         lines: [
-          { chords: 'C9         D       Em7', lyrics: 'Arde o nosso coração quando falas ao andar' },
-          { chords: 'C9         D       G/B', lyrics: 'Fica conosco aqui neste lugar' },
-          { chords: 'C9         D       Em7', lyrics: 'Arde o nosso coração quando partes o pão' },
-          { chords: 'Am7        D       G', lyrics: 'Tua glória enche esta reunião' },
+          { chords: 'C#m7       B/D#      E       F#', lyrics: 'Arde o nosso coração quando falas ao andar' },
+          { chords: 'E          G#m       F#      B', lyrics: 'Fica conosco aqui neste lugar' },
+          { chords: 'C#m7       B/D#      E       F#', lyrics: 'Arde o nosso coração quando partes o pão' },
+          { chords: 'E          G#m       F#      B', lyrics: 'Tua glória enche esta reunião' },
         ],
       },
       {
         id: 'sec-final',
         label: 'Refrão Final & Final',
         lines: [
-          { chords: 'G                  D/F#', lyrics: 'Fica conosco, Senhor, o dia já declina' },
-          { chords: 'Em7                C9', lyrics: 'Tua presença aquece toda a estrada' },
-          { chords: 'G   D/F#   Em7   C9   G', lyrics: '(Encerrar suave com voz, violino e acorde final em Sol)' },
+          { chords: 'E          G#m       F#      B', lyrics: 'Fica conosco, Senhor, o dia já declina' },
+          { chords: 'C#m7       B/D#      E       F#', lyrics: 'Tua presença aquece toda a estrada' },
+          { chords: 'E   G#m   F#   B', lyrics: '(Encerrar suave com voz, violino e acorde final em Si maior)' },
         ],
       },
     ],
@@ -224,107 +226,107 @@ export const INITIAL_SONGS: Song[] = [
       voz: {
         instrument: 'voz',
         availableFormats: ['letra', 'partitura', 'video'],
-        vocalRange: 'Sol3 – Mi5 (Mezzo / Tenor leve)',
+        vocalRange: 'Fá#3 – Dó#5 (Mezzo / Tenor leve em Si maior)',
         vocalTips: 'Comece o Verso 1 em voz íntima e suave; cresça o apoio vocal no Pré-Refrão e abra o registro de peito no Refrão e na Ponte.',
-        staffTitle: 'Melodia Principal & Notas da Voz — Emaús',
+        staffTitle: 'Melodia Principal & Notas da Voz (Tom B) — Emaús',
         staffNotes: [
-          { pitch: 'G4', duration: 'q', lyric: 'Fi-' },
-          { pitch: 'B4', duration: 'q', lyric: 'ca' },
-          { pitch: 'D5', duration: 'h', lyric: 'co-' },
-          { pitch: 'C5', duration: 'q', lyric: 'nos-' },
+          { pitch: 'F#4', duration: 'q', lyric: 'Fi-' },
+          { pitch: 'G#4', duration: 'q', lyric: 'ca' },
+          { pitch: 'B4', duration: 'h', lyric: 'co-' },
+          { pitch: 'C#5', duration: 'q', lyric: 'nos-' },
           { pitch: 'B4', duration: 'q', lyric: 'co,' },
-          { pitch: 'A4', duration: 'h', lyric: 'Se-nhor' },
-          { pitch: 'G4', duration: 'q', lyric: 'o' },
-          { pitch: 'A4', duration: 'q', lyric: 'di-' },
+          { pitch: 'A#4', duration: 'h', lyric: 'Se-nhor' },
+          { pitch: 'F#4', duration: 'q', lyric: 'o' },
+          { pitch: 'G#4', duration: 'q', lyric: 'di-' },
           { pitch: 'B4', duration: 'h', lyric: 'a' },
-          { pitch: 'D5', duration: 'q', lyric: 'já' },
-          { pitch: 'E5', duration: 'q', lyric: 'de-' },
-          { pitch: 'D5', duration: 'w', lyric: 'clina' },
+          { pitch: 'C#5', duration: 'q', lyric: 'já' },
+          { pitch: 'D#5', duration: 'q', lyric: 'de-' },
+          { pitch: 'B4', duration: 'w', lyric: 'clina' },
         ],
       },
       violao: {
         instrument: 'violao',
         availableFormats: ['cifra', 'letra', 'partitura', 'video'],
-        tuning: 'Padrão (E A D G B e)',
-        summary: 'Levada dedilhada no Verso 1 e Verso 2; batida pop worship crescente a partir do Pré-Refrão.',
-        staffTitle: 'Melodia & Notas de Referência — Emaús',
+        tuning: 'Padrão (E A D G B e) · Capo opcional na 2ª casa (formas em A)',
+        summary: 'Tom oficial em B (Si maior). Para tocar com acordes abertos sem pestana, ative o Capotraste na 2ª casa (formas em A).',
+        staffTitle: 'Melodia & Notas de Referência (Tom B) — Emaús',
         staffNotes: [
-          { pitch: 'G4', duration: 'q', lyric: 'Fi-' },
-          { pitch: 'B4', duration: 'q', lyric: 'ca' },
-          { pitch: 'D5', duration: 'h', lyric: 'co-' },
-          { pitch: 'C5', duration: 'q', lyric: 'nos-' },
+          { pitch: 'F#4', duration: 'q', lyric: 'Fi-' },
+          { pitch: 'G#4', duration: 'q', lyric: 'ca' },
+          { pitch: 'B4', duration: 'h', lyric: 'co-' },
+          { pitch: 'C#5', duration: 'q', lyric: 'nos-' },
           { pitch: 'B4', duration: 'q', lyric: 'co' },
-          { pitch: 'A4', duration: 'h', lyric: 'Se-nhor' },
-          { pitch: 'B4', duration: 'q', lyric: 'Tu-' },
-          { pitch: 'D5', duration: 'q', lyric: 'a' },
-          { pitch: 'G4', duration: 'w', lyric: 'paz' },
+          { pitch: 'A#4', duration: 'h', lyric: 'Se-nhor' },
+          { pitch: 'G#4', duration: 'q', lyric: 'Tu-' },
+          { pitch: 'F#4', duration: 'q', lyric: 'a' },
+          { pitch: 'B4', duration: 'w', lyric: 'paz' },
         ],
       },
       guitarra: {
         instrument: 'guitarra',
         availableFormats: ['cifra', 'tablatura', 'solo', 'video'],
-        tuning: 'Padrão · Delay pontuado 1/8',
-        tablature: `Intro & Ponte (Clean + Shimmer Reverb)
-e|------10----------10----------10----------10-------|
-B|--8------8----8------8----8------8----8------8-----|
-G|----7------7----7------7----9------9----9------9---|
+        tuning: 'Padrão · Delay pontuado 1/8 (Tom B)',
+        tablature: `Intro & Ponte (Clean + Shimmer Reverb em Si Maior)
+e|------11----------11----------11----------11-------|
+B|--12-----12---12-----12---11-----11---11-----11----|
+G|----11-----11---11-----11---11-----11---11-----11--|
 D|---------------------------------------------------|
 A|---------------------------------------------------|
 E|---------------------------------------------------|
 
-Solo Pós-Refrão (Diatônico em Sol Maior)
-e|--10h12-10----10-----------------------------------|
-B|-----------12----10b12r10--8--10--8----------------|
-G|-------------------------------------9--7----------|
-D|-------------------------------------------9--7--5-|`,
+Solo Pós-Refrão (Diatônico em Si Maior)
+e|--11h12-11----11-----------------------------------|
+B|-----------12----11h12p11--9--11--9----------------|
+G|-------------------------------------11--9--8------|
+D|-----------------------------------------------9---|`,
       },
       teclado: {
         instrument: 'teclado',
         availableFormats: ['cifra', 'partitura', 'video'],
-        keyboardTips: 'Mão esquerda em quintas abertas (G2+D3); mão direita com tríades em inversão próxima entre D4 e B4 com pad analógico.',
-        staffTitle: 'Motivo Completo de Piano — Intro, Refrão & Ponte',
+        keyboardTips: 'Mão esquerda em quintas abertas (E2+B2 / B2+F#3); mão direita em tríades fechadas entre F#4 e D#5 com pad quente.',
+        staffTitle: 'Motivo Completo de Piano (Tom B) — Intro, Refrão & Ponte',
         staffNotes: [
-          { pitch: 'G4', duration: 'q', lyric: 'Fi-' },
-          { pitch: 'B4', duration: 'q', lyric: 'ca' },
-          { pitch: 'D5', duration: 'h', lyric: 'co-' },
-          { pitch: 'C5', duration: 'q', lyric: 'nos-' },
+          { pitch: 'F#4', duration: 'q', lyric: 'Fi-' },
+          { pitch: 'G#4', duration: 'q', lyric: 'ca' },
+          { pitch: 'B4', duration: 'h', lyric: 'co-' },
+          { pitch: 'C#5', duration: 'q', lyric: 'nos-' },
           { pitch: 'B4', duration: 'q', lyric: 'co,' },
-          { pitch: 'A4', duration: 'h', lyric: 'Senhor' },
-          { pitch: 'G4', duration: 'q', lyric: 'Ar-' },
-          { pitch: 'A4', duration: 'q', lyric: 'de' },
+          { pitch: 'A#4', duration: 'h', lyric: 'Senhor' },
+          { pitch: 'G#4', duration: 'q', lyric: 'Ar-' },
+          { pitch: 'A#4', duration: 'q', lyric: 'de' },
           { pitch: 'B4', duration: 'q', lyric: 'em' },
-          { pitch: 'D5', duration: 'w', lyric: 'nós' },
+          { pitch: 'D#5', duration: 'w', lyric: 'nós' },
         ],
       },
       baixo: {
         instrument: 'baixo',
         availableFormats: ['cifra', 'linha_baixo', 'tablatura'],
-        basslineTab: `Verso 2 & Refrão (Notas cheias + passagem no 4º tempo)
+        basslineTab: `Verso & Refrão em B (E - G#m - F# - B/D#)
 G|---------------------------------------------------|
 D|---------------------------------------------------|
-A|----------------2--3--5---7--7--5---3--3--2--0-----|
-E|--3---3---2---2------------------------------------|
+A|--7---7---------------6---6---4--4--6--7-----------|
+E|----------4---4---2--------------------------------|
 
-Ponte (Crescendo em colcheias)
+Ponte (C#m7 - B/D# - E - F#)
 G|---------------------------------------------------|
 D|---------------------------------------------------|
-A|--3-3-3-3-3-3-3-3--5-5-5-5-5-5-5-5--7-7-7-7-7-7-7--|
+A|--4-4-4-4-6-6-6-6--7-7-7-7-7-7-7-7--9-9-9-9-9-9-9--|
 E|---------------------------------------------------|`,
       },
       violino: {
         instrument: 'violino',
         availableFormats: ['partitura'],
-        staffTitle: 'Linha Completa de Cordas — Emaús (Clave de Sol)',
+        staffTitle: 'Linha Completa de Cordas — Emaús (Tom B · Clave de Sol)',
         staffNotes: [
-          { pitch: 'D5', duration: 'h', lyric: 'Fica' },
-          { pitch: 'F#5', duration: 'q', lyric: 'co-' },
-          { pitch: 'G5', duration: 'q', lyric: 'nos-' },
-          { pitch: 'E5', duration: 'h', lyric: 'co' },
-          { pitch: 'D5', duration: 'q', lyric: 'Se-' },
-          { pitch: 'C5', duration: 'q', lyric: 'nhor' },
-          { pitch: 'B4', duration: 'h', lyric: 'o dia' },
-          { pitch: 'A4', duration: 'q', lyric: 'já' },
-          { pitch: 'G4', duration: 'w', lyric: 'vai' },
+          { pitch: 'B4', duration: 'h', lyric: 'Fica' },
+          { pitch: 'C#5', duration: 'q', lyric: 'co-' },
+          { pitch: 'D#5', duration: 'q', lyric: 'nos-' },
+          { pitch: 'C#5', duration: 'h', lyric: 'co' },
+          { pitch: 'B4', duration: 'q', lyric: 'Se-' },
+          { pitch: 'A#4', duration: 'q', lyric: 'nhor' },
+          { pitch: 'G#4', duration: 'h', lyric: 'o dia' },
+          { pitch: 'F#4', duration: 'q', lyric: 'já' },
+          { pitch: 'B4', duration: 'w', lyric: 'vai' },
         ],
       },
     },
@@ -341,49 +343,51 @@ E|---------------------------------------------------|`,
     durationSec: 304,
     coverImage: STUDIO_ASSETS.heroStudioStage,
     coverAccent: '#6D28D9',
-    audioDemoPattern: ['Am7', 'F7M', 'C', 'G'],
+    chordsVerified: true,
+    suggestedCapo: 0,
+    audioDemoPattern: ['Am', 'F', 'C', 'G/B'],
     accessCount: 15980,
     createdAt: '2025-01-18',
     sections: [
       {
         id: 'ta-intro',
         label: '[Intro]',
-        lines: [{ chords: 'Am7   F7M   C   G', lyrics: '(Piano e violão em dinâmica suave)' }],
+        lines: [{ chords: 'Am   F   C   G/B', lyrics: '(Piano e violão em dinâmica suave)' }],
       },
       {
         id: 'ta-v1',
         label: 'Verso 1',
         lines: [
-          { chords: 'Am7               F7M', lyrics: 'Nada vai me separar da luz do Teu olhar' },
-          { chords: 'C                 G', lyrics: 'Mesmo quando a tempestade insiste em soprar' },
-          { chords: 'Am7               F7M', lyrics: 'Tua graça permanece firme sobre mim' },
-          { chords: 'C                 G', lyrics: 'Do começo até o fim' },
+          { chords: 'Am                F', lyrics: 'Nada vai me separar, mesmo se eu me abalar' },
+          { chords: 'C                 G', lyrics: 'Teu amor não falha' },
+          { chords: 'Am                F', lyrics: 'Se as águas subirem, não vou temer' },
+          { chords: 'C                 G', lyrics: 'Pois Tua promessa me faz vencer' },
         ],
       },
       {
         id: 'ta-pre',
         label: 'Pré-Refrão',
         lines: [
-          { chords: 'Dm7               F7M', lyrics: 'Se as águas subirem, não vou temer' },
-          { chords: 'Am7               G', lyrics: 'Pois Tua promessa me faz vencer' },
+          { chords: 'Dm7               F', lyrics: 'Tudo pode passar, mas Tua palavra fica' },
+          { chords: 'Am                G', lyrics: 'Tu és o mesmo para sempre' },
         ],
       },
       {
         id: 'ta-ref',
         label: 'Refrão',
         lines: [
-          { chords: 'F7M        C         G', lyrics: 'Teu amor não falha, nunca falhará' },
-          { chords: 'Am7        F7M       C      G', lyrics: 'Em todo tempo Tua bondade vai me sustentar' },
-          { chords: 'F7M        C         G', lyrics: 'Mesmo na noite mais escura vou cantar' },
-          { chords: 'Am7        F7M       G      C', lyrics: 'Teu amor não falha, sempre reinará' },
+          { chords: 'F          C         G       Dm', lyrics: 'Teu amor não falha, nunca falhará' },
+          { chords: 'F          C         G', lyrics: 'Tu és o mesmo para sempre' },
+          { chords: 'F          C         G       Dm', lyrics: 'Teu amor não falha, sempre reinará' },
+          { chords: 'F          C         G', lyrics: 'Em todo tempo em mim' },
         ],
       },
       {
         id: 'ta-ponte',
         label: 'Ponte',
         lines: [
-          { chords: 'F7M        G         Am7', lyrics: 'Tudo passa, mas Tua palavra fica para sempre' },
-          { chords: 'F7M        G         C', lyrics: 'Fiel e presente em toda geração' },
+          { chords: 'F          Am        G', lyrics: 'Todas as coisas cooperam para o bem' },
+          { chords: 'F          C         G', lyrics: 'Daqueles que Te amam, Senhor' },
         ],
       },
     ],
@@ -461,12 +465,14 @@ E|--1---1----------3---3---5---5---|`,
     artistName: 'Gabriela Rocha',
     album: 'Céu',
     genre: 'Gospel',
-    originalKey: 'C',
+    originalKey: 'Am',
     bpm: 68,
     durationSec: 290,
     coverImage: STUDIO_ASSETS.artistMoradaCover,
     coverAccent: '#9333EA',
-    audioDemoPattern: ['F7M', 'Am7', 'G', 'C'],
+    chordsVerified: true,
+    suggestedCapo: 0,
+    audioDemoPattern: ['F7M', 'Am7', 'G', 'Em7'],
     accessCount: 14750,
     createdAt: '2025-02-02',
     sections: [
@@ -499,17 +505,17 @@ E|--1---1----------3---3---5---5---|`,
         id: 'ls-ref',
         label: 'Refrão',
         lines: [
-          { chords: 'F7M               Am7', lyrics: 'Quero ir mais fundo, leva-me mais perto' },
-          { chords: 'G', lyrics: 'Onde eu Te encontro no lugar secreto' },
-          { chords: 'F7M               Am7      G', lyrics: 'Aos Teus pés me rendo, pois a Tua glória quero ver' },
+          { chords: 'F7M               Dm7', lyrics: 'Quero ir mais fundo, leva-me mais perto' },
+          { chords: 'Am7               Em7', lyrics: 'Onde eu Te encontro no lugar secreto' },
+          { chords: 'F7M       Dm7     Am7      G', lyrics: 'Aos Teus pés me rendo, pois a Tua glória quero ver' },
         ],
       },
       {
         id: 'ls-ponte',
         label: 'Ponte',
         lines: [
-          { chords: 'F7M        C/E    G', lyrics: 'Tudo o que eu mais quero é Te ver' },
-          { chords: 'F7M        Am7    G', lyrics: 'Me envolver com Tua glória e Teu poder' },
+          { chords: 'F7M        Dm7    Am7      Em7', lyrics: 'Tudo o que eu mais quero é Te ver' },
+          { chords: 'F7M        Dm7    Am7      G', lyrics: 'Me envolver com Tua glória e Teu poder' },
         ],
       },
     ],
@@ -569,91 +575,95 @@ E|--1---1----------3---3---5---5---|`,
     artistName: 'Fernandinho',
     album: 'Teus Sonhos',
     genre: 'Rock',
-    originalKey: 'D',
+    originalKey: 'C',
     bpm: 124,
     durationSec: 256,
     coverImage: STUDIO_ASSETS.albumElectricSession,
     coverAccent: '#4F46E5',
-    audioDemoPattern: ['D', 'Bm7', 'G', 'A'],
+    chordsVerified: true,
+    suggestedCapo: 0,
+    audioDemoPattern: ['Am', 'G', 'F', 'C'],
     accessCount: 13210,
     createdAt: '2025-01-25',
     sections: [
       {
         id: 'gc-intro',
         label: '[Intro]',
-        lines: [{ chords: 'D   Bm7   G   A', lyrics: '(Riff enérgico de guitarra com drive leve)' }],
+        lines: [{ chords: 'Am   F   Am   F', lyrics: '(Riff enérgico de guitarra com drive leve em Dó / Lá menor)' }],
       },
       {
         id: 'gc-v1',
         label: 'Verso 1',
         lines: [
-          { chords: 'D                 Bm7', lyrics: 'Tu és o Deus dessa terra, Tu és Rei desse povo' },
-          { chords: 'G                 A', lyrics: 'És o Senhor da nação, Tu és' },
-          { chords: 'D                 Bm7', lyrics: 'Tu és a luz desse mundo, esperança dos perdidos' },
-          { chords: 'G                 A', lyrics: 'Tu és a paz pro cansado, Tu és' },
+          { chords: 'Am                G', lyrics: 'Tu és o Deus dessa terra, Tu és Rei desse povo' },
+          { chords: 'F                 Am', lyrics: 'És o Senhor da nação, Tu és' },
+          { chords: 'Am                G', lyrics: 'Tu és a luz desse mundo, esperança dos perdidos' },
+          { chords: 'F                 Am', lyrics: 'Tu és a paz pro cansado, Tu és' },
         ],
       },
       {
         id: 'gc-pre',
         label: 'Pré-Refrão',
         lines: [
-          { chords: 'Em7       D/F#    G         A', lyrics: 'Ninguém é como nosso Deus, ninguém é como nosso Deus' },
+          { chords: 'F         G       Am', lyrics: 'Ninguém é como nosso Deus, ninguém é como nosso Deus' },
         ],
       },
       {
         id: 'gc-ref',
         label: 'Refrão',
         lines: [
-          { chords: 'D                 Bm7', lyrics: 'Grandes coisas estão por vir' },
-          { chords: 'G                 A', lyrics: 'Grandes coisas vão acontecer neste lugar' },
-          { chords: 'D                 Bm7', lyrics: 'Grandes coisas estão por vir' },
-          { chords: 'G                 A        D', lyrics: 'Grandes coisas vão acontecer aqui' },
+          { chords: 'C                 G', lyrics: 'Grandes coisas estão por vir' },
+          { chords: 'Am                F', lyrics: 'Grandes coisas vão acontecer neste lugar' },
+          { chords: 'C                 G', lyrics: 'Grandes coisas estão por vir' },
+          { chords: 'Am        F       C', lyrics: 'Grandes coisas vão acontecer aqui' },
         ],
       },
       {
         id: 'gc-final',
         label: 'Final',
-        lines: [{ chords: 'G   A   Bm7   A   D', lyrics: '(Subida de bateria e vocal em uníssono)' }],
+        lines: [{ chords: 'C   G   Am   F   C', lyrics: '(Subida de bateria e vocal em uníssono)' }],
       },
     ],
     arrangements: {
       voz: {
         instrument: 'voz',
         availableFormats: ['letra', 'partitura', 'video'],
-        vocalRange: 'Ré4 – Fá#5 (Barítono / Tenor rock)',
+        vocalRange: 'Dó4 – Mi5 (Tenor rock em Dó maior)',
         vocalTips: 'Ataque firme nas consoantes no Pré-Refrão e projeção cheia no Refrão.',
-        staffTitle: 'Notas da Melodia Vocal — Grandes Coisas',
+        staffTitle: 'Notas da Melodia Vocal (Tom C) — Grandes Coisas',
         staffNotes: [
-          { pitch: 'F#4', duration: 'q', lyric: 'Gran-' },
-          { pitch: 'A4', duration: 'q', lyric: 'des' },
-          { pitch: 'D5', duration: 'h', lyric: 'coi-' },
-          { pitch: 'B4', duration: 'q', lyric: 'sas' },
-          { pitch: 'A4', duration: 'q', lyric: 'es-' },
-          { pitch: 'G4', duration: 'q', lyric: 'tão' },
-          { pitch: 'F#4', duration: 'q', lyric: 'por' },
-          { pitch: 'A4', duration: 'w', lyric: 'vir' },
+          { pitch: 'E4', duration: 'q', lyric: 'Gran-' },
+          { pitch: 'G4', duration: 'q', lyric: 'des' },
+          { pitch: 'C5', duration: 'h', lyric: 'coi-' },
+          { pitch: 'A4', duration: 'q', lyric: 'sas' },
+          { pitch: 'G4', duration: 'q', lyric: 'es-' },
+          { pitch: 'F4', duration: 'q', lyric: 'tão' },
+          { pitch: 'E4', duration: 'q', lyric: 'por' },
+          { pitch: 'G4', duration: 'w', lyric: 'vir' },
         ],
       },
       violao: {
         instrument: 'violao',
         availableFormats: ['cifra', 'letra', 'video'],
+        tuning: 'Padrão (E A D G B e)',
+        summary: 'Tom oficial em C (Verso em Am - G - F - Am e Refrão em C - G - Am - F).',
       },
       guitarra: {
         instrument: 'guitarra',
         availableFormats: ['cifra', 'tablatura', 'solo', 'video'],
-        tablature: `Intro Lead (Overdrive Médio)
-e|--10--10--10--9--10--14--12--10----------|
-B|--------------------------------10--12---|
-G|-----------------------------------------|`,
+        tablature: `Intro Lead em C / Am (Overdrive Médio)
+e|--8--8--8--7--8--12--10--8----------|
+B|---------------------------8--10----|
+G|------------------------------------|`,
       },
       baixo: {
         instrument: 'baixo',
         availableFormats: ['cifra', 'linha_baixo', 'tablatura'],
-        basslineTab: `Levada em colcheias (Palheta ou Pizzicato firme)
+        basslineTab: `Levada em colcheias (C - G - Am - F)
 G|-----------------------------------------|
 D|-----------------------------------------|
-A|--5-5-5-5-5-5-5-5--2-2-2-2-2-2-2-2-------|
-E|-----------------------------------3-3-5-|`,
+A|--3-3-3-3-3-3-3-3------------------------|
+E|-------------------3-3-3-3--5-5-5-5--1-1-|`,
       },
     },
   },
@@ -740,12 +750,14 @@ B|-----10-----10----10------10---|`,
     artistName: 'Legião Urbana',
     album: 'Dois',
     genre: 'Rock',
-    originalKey: 'G',
+    originalKey: 'Em',
     bpm: 118,
     durationSec: 302,
     coverImage: STUDIO_ASSETS.albumElectricSession,
     coverAccent: '#DC2626',
-    audioDemoPattern: ['C', 'Am', 'Bm', 'Em'],
+    chordsVerified: true,
+    suggestedCapo: 0,
+    audioDemoPattern: ['C', 'Am7', 'Bm7', 'Em'],
     accessCount: 21500,
     createdAt: '2025-01-05',
     sections: [
@@ -823,33 +835,43 @@ E|------------------------------0--0--0--0--|`,
     artistName: 'Natiruts',
     album: 'Nossa Missão',
     genre: 'Reggae',
-    originalKey: 'G',
+    originalKey: 'C#m',
     bpm: 94,
     durationSec: 254,
     coverImage: STUDIO_ASSETS.albumWorshipAcoustic,
     coverAccent: '#059669',
-    audioDemoPattern: ['G', 'D', 'Em', 'Bm'],
+    chordsVerified: true,
+    suggestedCapo: 4,
+    audioDemoPattern: ['C#m', 'G#m7', 'F#m7', 'B'],
     accessCount: 11200,
     createdAt: '2025-01-29',
     sections: [
       {
+        id: 'as-intro',
+        label: '[Intro]',
+        lines: [
+          { chords: 'C#m      G#m7      F#m7     B', lyrics: '(Base reggae com skank no contratempo em Dó# menor — Capo 4ª casa usa formas em Am)' },
+          { chords: 'C#m      A7M       F#m7     B', lyrics: '(Variação da introdução)' },
+        ],
+      },
+      {
         id: 'as-v1',
         label: 'Verso 1',
         lines: [
-          { chords: 'G               D', lyrics: 'Andei só pela noite, procurei uma saída' },
-          { chords: 'Em              Bm', lyrics: 'Mas o vento do mar trouxe calma pra minha vida' },
-          { chords: 'C               G', lyrics: 'Cada onda que quebra renova o meu caminhar' },
-          { chords: 'Am7             D', lyrics: 'E me ensina a sorrir antes do sol raiar' },
+          { chords: 'F#m7             G#m7', lyrics: 'Andei só pela noite, cantei um reggae de raiz' },
+          { chords: 'F#m7             B', lyrics: 'Fui buscar na maré mansa a paz que sempre quis' },
+          { chords: 'C#m              G#m7', lyrics: 'Cada onda que quebra renova o meu caminhar' },
+          { chords: 'F#m7             B', lyrics: 'E a brisa do mar vem me lembrar de sonhar' },
         ],
       },
       {
         id: 'as-ref',
         label: 'Refrão',
         lines: [
-          { chords: 'C               G          D', lyrics: 'Deixa a brisa levar o peso do caminhar' },
-          { chords: 'C               D          G', lyrics: 'Que o sol vai brilhar em cada amanhecer' },
-          { chords: 'C               G          D', lyrics: 'Canta livre na paz que vem do coração' },
-          { chords: 'Am7             D          G', lyrics: 'Quando a música une toda a nossa canção' },
+          { chords: 'C#m      G#m7      F#m7     B', lyrics: 'Deixa o vento levar toda a dúvida do olhar' },
+          { chords: 'C#m      A7M       F#m7     B', lyrics: 'Quando o sol despertar nosso reggae vai tocar' },
+          { chords: 'C#m      G#m7      F#m7     B', lyrics: 'Canta livre na paz que vem do coração' },
+          { chords: 'C#m      A7M       F#m7     B', lyrics: 'E transforma o caminho em vibração' },
         ],
       },
     ],
@@ -857,34 +879,39 @@ E|------------------------------0--0--0--0--|`,
       voz: {
         instrument: 'voz',
         availableFormats: ['letra', 'partitura'],
-        vocalRange: 'Sol3 – Ré5',
+        vocalRange: 'Dó#3 – Mi5 (Tom C#m)',
         vocalTips: 'Sinta o balanço sincopado do reggae entre os tempos 2 e 4 sem apressar as frases.',
-        staffTitle: 'Notas da Melodia Vocal — Andei Só',
+        staffTitle: 'Notas da Melodia Vocal (Tom C#m) — Andei Só',
         staffNotes: [
-          { pitch: 'B4', duration: 'q', lyric: 'Dei-' },
-          { pitch: 'A4', duration: 'q', lyric: 'xa a' },
-          { pitch: 'G4', duration: 'h', lyric: 'bri-' },
-          { pitch: 'A4', duration: 'q', lyric: 'sa' },
-          { pitch: 'B4', duration: 'q', lyric: 'le-' },
-          { pitch: 'D5', duration: 'w', lyric: 'var' },
+          { pitch: 'G#4', duration: 'q', lyric: 'An-' },
+          { pitch: 'F#4', duration: 'q', lyric: 'dei' },
+          { pitch: 'E4', duration: 'h', lyric: 'só' },
+          { pitch: 'F#4', duration: 'q', lyric: 'pe-' },
+          { pitch: 'G#4', duration: 'q', lyric: 'la' },
+          { pitch: 'B4', duration: 'w', lyric: 'noite' },
         ],
       },
-      violao: { instrument: 'violao', availableFormats: ['cifra', 'letra'] },
+      violao: {
+        instrument: 'violao',
+        availableFormats: ['cifra', 'letra'],
+        tuning: 'Padrão (Capo sugerido na 4ª casa para formas em Am)',
+        summary: 'Tom original em C#m. Para facilitar sem pestanas, ative o Capotraste na 4ª casa (formas de Am, Em, Dm, G).',
+      },
       cavaquinho: {
         instrument: 'cavaquinho',
         availableFormats: ['cifra', 'tablatura'],
-        tablature: `Levada Reggae no contratempo (2 e 4)
-D|--x--5--x--5--x--4--x--4--|
-B|--x--3--x--3--x--3--x--3--|`,
+        tablature: `Levada Reggae no contratempo (2 e 4 em C#m)
+D|--x--6--x--6--x--4--x--4--|
+B|--x--5--x--5--x--4--x--4--|`,
       },
       baixo: {
         instrument: 'baixo',
         availableFormats: ['cifra', 'linha_baixo'],
-        basslineTab: `Groove Reggae sincopado
+        basslineTab: `Groove Reggae sincopado em C#m (C#m - G#m7 - F#m7 - B)
 G|---------------------------------|
 D|---------------------------------|
-A|----------5--5--7--7--2--2-------|
-E|--3--3---------------------------|`,
+A|--4--4---------------------------|
+E|----------4--4---2--2---7--7-----|`,
       },
     },
   },
@@ -1159,9 +1186,9 @@ export const INITIAL_STUDIO: Studio = {
       name: 'Ensaio Domingo',
       dateLabel: 'Domingo · 19h00',
       songs: [
-        { songId: 'song-emaus', targetKey: 'G', note: 'Entrada só no violão e voz até o Pré-Refrão' },
+        { songId: 'song-emaus', targetKey: 'B', note: 'Entrada só no violão (Capo 2ª casa em A) e voz até o Pré-Refrão' },
         { songId: 'song-teu-amor', targetKey: 'C', note: 'Subir dinâmica na ponte final' },
-        { songId: 'song-deus-cuida', targetKey: 'D', note: 'Guitarra dobra o riff na introdução' },
+        { songId: 'song-deus-cuida', targetKey: 'C', note: 'Guitarra dobra o riff na introdução' },
       ],
     },
     {
@@ -1169,7 +1196,7 @@ export const INITIAL_STUDIO: Studio = {
       name: 'Culto de Quinta',
       dateLabel: 'Quinta · 20h00',
       songs: [
-        { songId: 'song-lugar-secreto', targetKey: 'C' },
+        { songId: 'song-lugar-secreto', targetKey: 'Am' },
         { songId: 'song-culto-domingo', targetKey: 'A' },
         { songId: 'song-autoral-ensaio', targetKey: 'E' },
       ],
@@ -1182,7 +1209,7 @@ export const INITIAL_STUDIO: Studio = {
       songId: 'song-emaus',
       authorName: 'Lucas',
       instrument: 'violao',
-      content: 'No refrão final repetimos a ponte 2x apenas com teclado, violino e voz antes de encerrar em G.',
+      content: 'No refrão final repetimos a ponte 2x apenas com teclado, violino e voz antes de encerrar em B.',
       createdAt: 'Hoje · 14:15',
     },
     {
@@ -1200,7 +1227,7 @@ export const INITIAL_STUDIO: Studio = {
       id: 'chat-1',
       senderName: 'Ana',
       senderInstrument: 'baixo',
-      text: 'Pessoal, conferi o tom de Emaús em Sol maior, a linha de baixo já está bem encaixada!',
+      text: 'Pessoal, conferi o tom de Emaús em Si maior (B) com Capo 2 para o violão, o baixo já está bem encaixado!',
       timestamp: '16:10',
     },
     {

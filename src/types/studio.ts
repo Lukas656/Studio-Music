@@ -106,6 +106,8 @@ export interface Song {
   accessCount: number;
   lyricsFound?: boolean;
   detailsLoaded?: boolean;
+  chordsVerified?: boolean;
+  suggestedCapo?: number;
   sections: SongSection[];
   arrangements: Partial<Record<InstrumentType, InstrumentArrangement>>;
   createdAt: string;
