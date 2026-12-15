@@ -1232,6 +1232,31 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  const presentationModeRef = useRef(presentationMode);
+  presentationModeRef.current = presentationMode;
+  const routeRef = useRef(route);
+  routeRef.current = route;
+
+  const syncPresentationSongRoute = useCallback(
+    (nextSongId: string, inst?: InstrumentType) => {
+      if (!presentationModeRef.current || !nextSongId) return;
+      const currRoute = routeRef.current;
+      if (currRoute.page === 'song' && currRoute.songId === nextSongId) return;
+      const resolvedInst =
+        inst ||
+        (currRoute.page === 'song' ? currRoute.instrument : undefined) ||
+        playerRef.current.activeInstrument;
+      navigate({
+        page: 'song',
+        songId: nextSongId,
+        instrument: resolvedInst,
+        fromStudioId: currRoute.page === 'song' ? currRoute.fromStudioId : undefined,
+        fromSessionId: currRoute.page === 'song' ? currRoute.fromSessionId : undefined,
+      });
+    },
+    [navigate]
+  );
+
   const openPresentationMode = useCallback(
     (songId: string, instrument?: InstrumentType) => {
       navigate({ page: 'song', songId, instrument });
@@ -1251,6 +1276,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const parsed = parseRouteFromHash(window.location.hash);
       if (parsed) {
         setRoute(parsed);
+        if (parsed.page !== 'song') {
+          setPresentationMode(false);
+        }
       }
     };
     window.addEventListener('hashchange', handleHashChange);
@@ -4105,6 +4133,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             activeDeviceName: data.activeDeviceName || 'Outro dispositivo',
             activeDeviceType: data.activeDeviceType || 'desktop',
           }));
+          syncPresentationSongRoute(remoteSongId, inst);
           return;
         }
 
@@ -4131,6 +4160,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           activeDeviceName: localDevice.name,
           activeDeviceType: localDevice.type,
         }));
+        syncPresentationSongRoute(remoteSongId, inst);
 
         if (!data.isPlaying) {
           youtubePlayer.pause();
@@ -4167,7 +4197,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     );
 
     return () => unsub();
-  }, [authReady, user?.id, user?.provider, localDevice, startTrackAudio, showToast]);
+  }, [authReady, user?.id, user?.provider, localDevice, startTrackAudio, showToast, syncPresentationSongRoute]);
 
   const playSong = useCallback(
     (
@@ -4221,6 +4251,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       };
       setPlayer(nextState);
       syncPlaybackToCloud(nextState, { targetDevice: localDevice });
+      syncPresentationSongRoute(songId, inst);
       if (started.mode === 'preview') {
         showToast('Reproduzindo prévia (30s). Faça login para ouvir a música completa.', 4500);
         recordListeningProgress(songId, 1, started.durationSec, 'Prévia (30s)');
@@ -4235,6 +4266,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       recordListeningProgress,
       localDevice,
       syncPlaybackToCloud,
+      syncPresentationSongRoute,
       showToast,
     ]
   );
@@ -4442,6 +4474,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       };
       setPlayer(nextState);
       syncPlaybackToCloud(nextState);
+      syncPresentationSongRoute(nextId, prev.activeInstrument);
       return;
     }
 
@@ -4465,6 +4498,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       };
       setPlayer(failedState);
       syncPlaybackToCloud(failedState, { targetDevice: localDevice });
+      syncPresentationSongRoute(nextId, prev.activeInstrument);
       return;
     }
     const nextState: PlayerState = {
@@ -4483,10 +4517,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
     setPlayer(nextState);
     syncPlaybackToCloud(nextState, { targetDevice: localDevice });
+    syncPresentationSongRoute(nextId, prev.activeInstrument);
     if (started.mode === 'preview') {
       showToast('Reproduzindo prévia (30s). Faça login para ouvir a música completa.', 4500);
     }
-  }, [getSongById, startTrackAudio, localDevice, syncPlaybackToCloud, showToast]);
+  }, [getSongById, startTrackAudio, localDevice, syncPlaybackToCloud, syncPresentationSongRoute, showToast]);
 
   advanceNextTrackRef.current = nextTrack;
 
@@ -4530,6 +4565,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       };
       setPlayer(nextState);
       syncPlaybackToCloud(nextState);
+      syncPresentationSongRoute(prevId, prev.activeInstrument);
       return;
     }
 
@@ -4553,6 +4589,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       };
       setPlayer(failedState);
       syncPlaybackToCloud(failedState, { targetDevice: localDevice });
+      syncPresentationSongRoute(prevId, prev.activeInstrument);
       return;
     }
     const nextState: PlayerState = {
@@ -4571,10 +4608,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
     setPlayer(nextState);
     syncPlaybackToCloud(nextState, { targetDevice: localDevice });
+    syncPresentationSongRoute(prevId, prev.activeInstrument);
     if (started.mode === 'preview') {
       showToast('Reproduzindo prévia (30s). Faça login para ouvir a música completa.', 4500);
     }
-  }, [getSongById, startTrackAudio, localDevice, syncPlaybackToCloud, showToast]);
+  }, [getSongById, startTrackAudio, localDevice, syncPlaybackToCloud, syncPresentationSongRoute, showToast]);
 
   const switchPlaybackDevice = useCallback(
     (targetDeviceId?: string) => {

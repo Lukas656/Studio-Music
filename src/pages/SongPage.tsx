@@ -179,12 +179,17 @@ export const SongPage: React.FC<{
   const keyMenuRef = useRef<HTMLDivElement | null>(null);
   const capoMenuRef = useRef<HTMLDivElement | null>(null);
 
+  const presentationModeRef = useRef(presentationMode);
+  presentationModeRef.current = presentationMode;
+
   useEffect(() => {
     setTranspose(0);
     setCapo(0);
     setSimplified(false);
     setOpenControlMenu(null);
-    setShowMelodyNotes(false);
+    if (!presentationModeRef.current) {
+      setShowMelodyNotes(false);
+    }
     setInlineEmbedBlocked(false);
     setMetronomeOn(false);
     setCountInBeat(null);
@@ -192,6 +197,7 @@ export const SongPage: React.FC<{
     setPadCustomKey(null);
     setSyncOffsetSec(0);
     setLiveAudioTimeSec(0);
+    pageLineRefs.current = {};
     audioEngine.stopPad();
     if (countInTimerRef.current) window.clearInterval(countInTimerRef.current);
     void ensureSongDetails(songId);
@@ -265,7 +271,9 @@ export const SongPage: React.FC<{
   useEffect(() => {
     if (initialInstrument) {
       setInstrument(initialInstrument);
-      setLyricsOnly(initialInstrument === 'voz');
+      if (!presentationModeRef.current) {
+        setLyricsOnly(initialInstrument === 'voz');
+      }
     }
   }, [initialInstrument]);
 
@@ -408,10 +416,20 @@ export const SongPage: React.FC<{
       setLiveAudioTimeSec(isSongInPlayer ? player.currentTimeSec : 0);
       return;
     }
+    const knownYtIds = new Set(
+      [song?.youtubeId, ...(song?.youtubeFallbackIds || [])].filter((id): id is string => Boolean(id))
+    );
     const readPreciseTime = () => {
       if (youtubePlayer.isActive()) {
-        const ytTime = youtubePlayer.getCurrentTime();
-        if (Number.isFinite(ytTime) && ytTime >= 0) return ytTime;
+        const activeVid = youtubePlayer.getActiveVideoId();
+        const matchesSong = knownYtIds.size === 0 || (activeVid ? knownYtIds.has(activeVid) : false);
+        if (matchesSong) {
+          const ytTime = youtubePlayer.getCurrentTime();
+          const isStaleTransition = player.currentTimeSec <= 2 && ytTime > 12;
+          if (!isStaleTransition && Number.isFinite(ytTime) && ytTime >= 0) {
+            return ytTime;
+          }
+        }
       }
       return player.currentTimeSec;
     };
@@ -421,7 +439,15 @@ export const SongPage: React.FC<{
       setLiveAudioTimeSec(readPreciseTime());
     }, 200);
     return () => window.clearInterval(id);
-  }, [isSongInPlayer, audioSync, player.isPlaying, player.playbackMode, player.currentTimeSec]);
+  }, [
+    isSongInPlayer,
+    audioSync,
+    player.isPlaying,
+    player.playbackMode,
+    player.currentTimeSec,
+    song?.youtubeId,
+    song?.youtubeFallbackIds,
+  ]);
 
   const effectiveSyncTimeSec = Math.max(0, liveAudioTimeSec + syncOffsetSec);
   const isAudioSyncActiveNow = Boolean(

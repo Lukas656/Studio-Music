@@ -257,17 +257,19 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
   const padMenuRef = useRef<HTMLDivElement | null>(null);
   const syncMenuRef = useRef<HTMLDivElement | null>(null);
   const lineElementRefs = useRef<Record<string, HTMLDivElement | null>>({});
-  const didStepQueueRef = useRef(false);
+  const prevPlayerSongIdRef = useRef<string | null>(player.currentSongId);
 
   useEffect(() => {
     setFocusedLineKey(null);
+    setOpenMenu(null);
+    lineElementRefs.current = {};
     stageScrollRef.current?.scrollTo({ top: 0 });
   }, [song.id]);
 
   useEffect(() => {
-    if (!didStepQueueRef.current) return;
-    if (player.currentSongId && player.currentSongId !== song.id) {
-      didStepQueueRef.current = false;
+    const prevId = prevPlayerSongIdRef.current;
+    prevPlayerSongIdRef.current = player.currentSongId;
+    if (player.currentSongId && player.currentSongId !== prevId && player.currentSongId !== song.id) {
       navigate({ page: 'song', songId: player.currentSongId, instrument });
     }
   }, [player.currentSongId, song.id, instrument, navigate]);
@@ -464,6 +466,16 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
                 ·
               </span>
               <span className="hidden sm:inline">{t.instruments[instrument]}</span>
+              {isCurrentPlayerSong && player.queueSongIds.length > 1 && (
+                <>
+                  <span className="hidden md:inline" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="hidden md:inline text-emerald-300 font-medium tabular-nums">
+                    {player.queueLabel || 'Playlist'} ({player.queueIndex + 1}/{player.queueSongIds.length})
+                  </span>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -1350,10 +1362,7 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
 
             <button
               type="button"
-              onClick={() => {
-                didStepQueueRef.current = true;
-                prevTrack();
-              }}
+              onClick={prevTrack}
               disabled={!player.currentSongId}
               className="p-1.5 rounded-lg text-zinc-300 hover:text-white disabled:opacity-35 cursor-pointer"
               title={t.player.previous}
@@ -1376,10 +1385,7 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
 
             <button
               type="button"
-              onClick={() => {
-                didStepQueueRef.current = true;
-                nextTrack();
-              }}
+              onClick={nextTrack}
               disabled={!player.currentSongId}
               className="p-1.5 rounded-lg text-zinc-300 hover:text-white disabled:opacity-35 cursor-pointer"
               title={t.player.next}

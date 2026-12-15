@@ -31,7 +31,7 @@ const RouteView: React.FC = () => {
     case 'song':
       return (
         <SongPage
-          key={`${route.songId}-${route.instrument || ''}`}
+          key="song-page"
           songId={route.songId}
           initialInstrument={route.instrument}
         />
