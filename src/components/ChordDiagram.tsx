@@ -22,6 +22,7 @@ interface InlineChordTokenProps {
   chord: string;
   instrument: InstrumentType;
   capo?: number;
+  darkStage?: boolean;
 }
 
 const STRING_NAMES_GUITAR = ['E', 'A', 'D', 'G', 'B', 'e'];
@@ -473,6 +474,7 @@ export const InlineChordToken: React.FC<InlineChordTokenProps> = ({
   chord,
   instrument,
   capo = 0,
+  darkStage = false,
 }) => {
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
@@ -584,11 +586,13 @@ export const InlineChordToken: React.FC<InlineChordTokenProps> = ({
             ? `Ver e ouvir ${chord} (soa como ${soundingChord} com capo na ${capo}ª casa)`
             : `Ver e ouvir ${chord}`
         }
-        className={`inline p-0 m-0 border-0 bg-transparent align-baseline font-mono-chord font-bold transition-colors cursor-pointer ${
-          isOpen
-            ? 'text-amber-500 dark:text-amber-400 underline'
-            : 'text-violet-600 dark:text-violet-400 hover:text-amber-500 dark:hover:text-amber-400 hover:underline'
-        }`}
+          className={`inline p-0 m-0 border-0 bg-transparent align-baseline font-mono-chord font-bold transition-colors cursor-pointer ${
+            isOpen
+              ? 'text-amber-500 dark:text-amber-400 underline'
+              : darkStage
+              ? 'text-violet-300 hover:text-amber-300 hover:underline'
+              : 'text-violet-600 dark:text-violet-400 hover:text-amber-500 dark:hover:text-amber-400 hover:underline'
+          }`}
       >
         {chord}
       </button>
@@ -610,7 +614,7 @@ export const InlineChordToken: React.FC<InlineChordTokenProps> = ({
               ...(coords.top !== undefined ? { top: `${coords.top}px` } : {}),
               ...(coords.bottom !== undefined ? { bottom: `${coords.bottom}px` } : {}),
             }}
-            className="z-50 w-60 rounded-xl border border-zinc-200 dark:border-[#342C47] bg-white dark:bg-[#1C1829] p-3 shadow-2xl pointer-events-auto"
+            className={`${darkStage ? 'dark ' : ''}z-[70] w-60 rounded-xl border border-zinc-200 dark:border-[#342C47] bg-white dark:bg-[#1C1829] p-3 shadow-2xl pointer-events-auto`}
           >
             <ChordDetailPopoverContent
               chord={chord}

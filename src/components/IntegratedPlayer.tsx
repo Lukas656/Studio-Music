@@ -4,6 +4,7 @@ import {
   ExternalLink,
   GripHorizontal,
   ListMusic,
+  Maximize2,
   Monitor,
   Pause,
   Play,
@@ -52,6 +53,8 @@ export const IntegratedPlayer: React.FC = () => {
     playSong,
     stopAndClosePlayer,
     navigate,
+    presentationMode,
+    openPresentationMode,
     setAuthModalOpen,
     showToast,
     t,
@@ -460,8 +463,12 @@ export const IntegratedPlayer: React.FC = () => {
         </div>
       )}
 
-      {/* Persistent Bottom Integrated Player Bar */}
-      <footer className="no-print fixed bottom-0 inset-x-0 z-30 h-20 border-t border-zinc-200 dark:border-[#252035] bg-white/95 dark:bg-[#100E17]/95 backdrop-blur-md px-2.5 sm:px-6 flex items-center justify-between gap-2 sm:gap-3">
+      {/* Persistent Bottom Integrated Player Bar (hidden while Full-Page Presentation handles the bottom bar) */}
+      <footer
+        className={`no-print fixed bottom-0 inset-x-0 z-30 h-20 border-t border-zinc-200 dark:border-[#252035] bg-white/95 dark:bg-[#100E17]/95 backdrop-blur-md px-2.5 sm:px-6 items-center justify-between gap-2 sm:gap-3 ${
+          presentationMode ? 'hidden' : 'flex'
+        }`}
+      >
         {/* Track Info */}
         <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0 sm:flex-none sm:w-64 lg:w-72">
           {currentSong ? (
@@ -720,6 +727,21 @@ export const IntegratedPlayer: React.FC = () => {
             title={t.player.queue}
           >
             <ListMusic className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setDeviceMenuOpen(false);
+              setQueueOpen(false);
+              setShowMiniVideo(false);
+              openPresentationMode(currentSong.id, player.activeInstrument);
+            }}
+            className="p-2 rounded-lg text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10 hover:text-violet-600 dark:hover:text-violet-400 transition-colors cursor-pointer"
+            title="Modo Apresentação (Letra em foco)"
+            aria-label="Modo Apresentação"
+          >
+            <Maximize2 className="w-4 h-4" />
           </button>
 
           <button

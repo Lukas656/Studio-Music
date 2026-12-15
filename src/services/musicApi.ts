@@ -76,6 +76,7 @@ export interface SongDetailsResponse {
   artistId?: string;
   releaseDate?: string;
   lyricsFound: boolean;
+  lyricsSynced?: boolean;
   sections: SongSection[];
   youtube: {
     videoId: string;
@@ -550,6 +551,7 @@ export function apiSongToSong(
     createdAt: details?.releaseDate || s.releaseDate || '2025-01-01',
     detailsLoaded,
     lyricsFound: detailsLoaded ? hasOfficialLyrics : undefined,
+    lyricsSynced: detailsLoaded ? Boolean(details?.lyricsSynced) : undefined,
     sections: baseSections,
     arrangements: hasOfficialLyrics
       ? buildCompleteArrangements({

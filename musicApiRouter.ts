@@ -955,9 +955,79 @@ function stripLrcTimestamps(syncedLyrics: string): string {
   return syncedLyrics
     .replace(/\r\n/g, '\n')
     .split('\n')
-    .map((line) => line.replace(/\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]/g, '').trim())
+    .map((line) => line.replace(/\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]/g, '').trim())
     .filter(Boolean)
     .join('\n');
+}
+
+function parseSyncedLrcToSections(syncedLyrics: string) {
+  const rawLines = syncedLyrics.replace(/\r\n/g, '\n').split('\n');
+  const entries: Array<{ timeSec: number; lyrics: string; breakBefore: boolean }> = [];
+  let pendingBreak = false;
+
+  for (const rawLine of rawLines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      if (entries.length > 0) pendingBreak = true;
+      continue;
+    }
+
+    const timeMatches = Array.from(
+      trimmed.matchAll(/\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g)
+    );
+    if (timeMatches.length === 0) continue;
+
+    const lyricText = trimmed
+      .replace(/\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]/g, '')
+      .trim();
+
+    if (!lyricText) {
+      if (entries.length > 0) pendingBreak = true;
+      continue;
+    }
+
+    for (const m of timeMatches) {
+      const mins = Number(m[1]);
+      const secs = Number(m[2]);
+      const frac = m[3] ? Number(`0.${m[3]}`) : 0;
+      const timeSec = Math.round((mins * 60 + secs + frac) * 100) / 100;
+      entries.push({ timeSec, lyrics: lyricText, breakBefore: pendingBreak });
+      pendingBreak = false;
+    }
+  }
+
+  if (entries.length === 0) return [];
+  entries.sort((a, b) => a.timeSec - b.timeSec);
+
+  const blocks: Array<Array<{ lyrics: string; timeSec: number }>> = [];
+  let currentBlock: Array<{ lyrics: string; timeSec: number }> = [];
+
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    const prev = entries[i - 1];
+    const largeTimeGap = prev && entry.timeSec - prev.timeSec >= 6.5;
+
+    if (currentBlock.length > 0 && (entry.breakBefore || largeTimeGap)) {
+      blocks.push(currentBlock);
+      currentBlock = [];
+    }
+    currentBlock.push({ lyrics: entry.lyrics, timeSec: entry.timeSec });
+  }
+  if (currentBlock.length > 0) blocks.push(currentBlock);
+
+  // Split a single giant block into 4-line stanzas for readability
+  const normalizedBlocks =
+    blocks.length === 1 && blocks[0].length > 8
+      ? Array.from({ length: Math.ceil(blocks[0].length / 4) }, (_, idx) =>
+          blocks[0].slice(idx * 4, idx * 4 + 4)
+        )
+      : blocks;
+
+  return normalizedBlocks.map((lines, idx) => ({
+    id: `lrc-sec-${idx}`,
+    label: idx === 0 ? 'Verso 1' : idx === 1 ? 'Refrão' : `Parte ${idx + 1}`,
+    lines,
+  }));
 }
 
 function cleanTrackTitle(rawTitle: string): string {
@@ -969,34 +1039,40 @@ function cleanTrackTitle(rawTitle: string): string {
     .trim();
 }
 
-function pickBestLrcLyrics(
-  items: Array<{
-    plainLyrics?: string;
-    syncedLyrics?: string;
-    trackName?: string;
-    artistName?: string;
-  }> | null,
+interface LrcSearchItem {
+  plainLyrics?: string;
+  syncedLyrics?: string;
+  trackName?: string;
+  artistName?: string;
+}
+
+function pickBestLrcCandidate(
+  items: LrcSearchItem[] | null,
   targetArtist: string
-): string {
-  if (!items || items.length === 0) return '';
+): { syncedLyrics: string; plainLyrics: string } {
+  if (!items || items.length === 0) return { syncedLyrics: '', plainLyrics: '' };
   const artistLow = targetArtist.toLowerCase().trim();
   const scored = items
     .map((item) => {
-      const text =
+      const synced = item.syncedLyrics?.trim() || '';
+      const plain =
         item.plainLyrics?.trim() ||
-        (item.syncedLyrics ? stripLrcTimestamps(item.syncedLyrics) : '');
-      if (!text) return null;
+        (synced ? stripLrcTimestamps(synced) : '');
+      if (!synced && !plain) return null;
       const itemArtist = (item.artistName || '').toLowerCase();
-      let score = item.plainLyrics?.trim() ? 2 : 1;
+      let score = synced ? 8 : 2;
       if (artistLow && (itemArtist.includes(artistLow) || artistLow.includes(itemArtist))) {
-        score += 10;
+        score += 12;
       }
-      return { text, score };
+      return { synced, plain, score };
     })
-    .filter((x): x is { text: string; score: number } => Boolean(x))
+    .filter((x): x is { synced: string; plain: string; score: number } => Boolean(x))
     .sort((a, b) => b.score - a.score);
 
-  return scored[0]?.text || '';
+  return {
+    syncedLyrics: scored[0]?.synced || '',
+    plainLyrics: scored[0]?.plain || '',
+  };
 }
 
 function parsePlainLyricsToSections(plainLyrics: string) {
@@ -1640,31 +1716,35 @@ export function createMusicApiRouter() {
       if (itPrev) resolvedPreviewUrl = String(itPrev);
     }
 
+    const bestSearchLrc = pickBestLrcCandidate(lrcSearch, artist);
+    let syncedLyrics =
+      lrcDirect?.syncedLyrics?.trim() ||
+      bestSearchLrc.syncedLyrics ||
+      '';
     let plainLyrics =
       lrcDirect?.plainLyrics?.trim() ||
-      (lrcDirect?.syncedLyrics ? stripLrcTimestamps(lrcDirect.syncedLyrics) : '') ||
-      pickBestLrcLyrics(lrcSearch, artist) ||
+      bestSearchLrc.plainLyrics ||
       lyricsOvh?.lyrics?.trim() ||
       '';
 
     // Retry for medleys (e.g. "Tributo a Iehovah / Santo, Santo, Santo") using first song name
-    if (!plainLyrics && medleyFirstPart && medleyFirstPart.length >= 3) {
-      const medleyRes = await fetchJson<
-        Array<{
-          plainLyrics?: string;
-          syncedLyrics?: string;
-          trackName?: string;
-          artistName?: string;
-        }>
-      >(
+    if (!syncedLyrics && !plainLyrics && medleyFirstPart && medleyFirstPart.length >= 3) {
+      const medleyRes = await fetchJson<LrcSearchItem[]>(
         `https://lrclib.net/api/search?q=${encodeURIComponent(
           `${medleyFirstPart} ${artist}`
         )}`
       );
-      plainLyrics = pickBestLrcLyrics(medleyRes, artist);
+      const bestMedley = pickBestLrcCandidate(medleyRes, artist);
+      syncedLyrics = bestMedley.syncedLyrics;
+      plainLyrics = bestMedley.plainLyrics;
     }
 
-    const sections = parsePlainLyricsToSections(plainLyrics);
+    const syncedSections = syncedLyrics ? parseSyncedLrcToSections(syncedLyrics) : [];
+    const sections =
+      syncedSections.length > 0
+        ? syncedSections
+        : parsePlainLyricsToSections(plainLyrics);
+    const lyricsSynced = syncedSections.length > 0;
 
     const dzAlbum = (dzTrack?.album as Record<string, unknown>) || {};
     const dzArtist = (dzTrack?.artist as Record<string, unknown>) || {};
@@ -1682,6 +1762,7 @@ export function createMusicApiRouter() {
       artistId: dzArtist.id ? `dz-art-${dzArtist.id}` : undefined,
       releaseDate: dzTrack?.release_date ? String(dzTrack.release_date) : undefined,
       lyricsFound: sections.length > 0,
+      lyricsSynced,
       sections,
       youtube: ytResult,
     });

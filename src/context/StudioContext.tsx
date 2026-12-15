@@ -63,6 +63,7 @@ import {
 import { findVerifiedSongChart, mapVerifiedChordsToSections } from '../data/verifiedChords';
 import { youtubePlayer } from '../utils/youtubePlayer';
 import { previewPlayer } from '../utils/previewPlayer';
+import { attachSyncedTimestampsToSections } from '../utils/lyricsSync';
 import {
   getPlanLabel,
   PLAN_QUOTAS,
@@ -485,6 +486,9 @@ interface StudioContextValue {
   t: TranslationDictionary;
   route: AppRoute;
   navigate: (next: AppRoute) => void;
+  presentationMode: boolean;
+  setPresentationMode: (open: boolean) => void;
+  openPresentationMode: (songId: string, instrument?: InstrumentType) => void;
   artists: Artist[];
   allSongs: Song[];
   visibleSongs: Song[];
@@ -653,6 +657,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const enrichedSongsRef = useRef<Set<string>>(new Set());
 
   const [route, setRoute] = useState<AppRoute>(loadInitialRoute);
+  const [presentationMode, setPresentationMode] = useState(false);
   const [recentSearches, setRecentSearches] = useState<string[]>(loadRecentSearches);
   const [offlineStageCache, setOfflineStageCache] = useState<Record<string, Song>>(loadOfflineStageCache);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
@@ -1210,6 +1215,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const navigate = useCallback((next: AppRoute) => {
     setRoute(next);
+    if (next.page !== 'song') {
+      setPresentationMode(false);
+    }
     if (typeof window !== 'undefined') {
       try {
         window.sessionStorage.setItem(ROUTE_STORAGE_KEY, JSON.stringify(next));
@@ -1223,6 +1231,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
+
+  const openPresentationMode = useCallback(
+    (songId: string, instrument?: InstrumentType) => {
+      navigate({ page: 'song', songId, instrument });
+      setPresentationMode(true);
+    },
+    [navigate]
+  );
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1656,7 +1672,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const targetKey = verifiedChart?.originalKey || existing.originalKey || merged.originalKey;
         const tpl = getTemplateForKey(targetKey, existing.title);
 
-        const resolvedSections = hasRealFetchedLyrics
+        const baseResolvedSections = hasRealFetchedLyrics
           ? verifiedChart
             ? isCuratedCatalogSong && existing.sections.length >= 4 && fetchedLineCount <= existingLineCount + 2
               ? existing.sections
@@ -1667,6 +1683,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           : isCuratedCatalogSong
           ? existing.sections
           : [];
+
+        const resolvedSections =
+          hasRealFetchedLyrics && details.lyricsSynced
+            ? attachSyncedTimestampsToSections(baseResolvedSections, details.sections)
+            : baseResolvedSections;
+
+        const hasSyncedTimestamps = resolvedSections.some((sec) =>
+          sec.lines.some((ln) => typeof ln.timeSec === 'number')
+        );
 
         const hasPlayableContent = hasRealFetchedLyrics || (isCuratedCatalogSong && resolvedSections.length > 0);
         const resolvedBpm = verifiedChart?.bpm || details.bpm || existing.bpm;
@@ -1699,6 +1724,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             : undefined,
           detailsLoaded: true,
           lyricsFound: hasPlayableContent,
+          lyricsSynced: hasSyncedTimestamps || Boolean(details.lyricsSynced),
           sections: resolvedSections,
           arrangements: resolvedArrangements,
         };
@@ -4985,6 +5011,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     t,
     route,
     navigate,
+    presentationMode,
+    setPresentationMode,
+    openPresentationMode,
     artists,
     allSongs,
     visibleSongs,

@@ -14,11 +14,13 @@ import {
   Heart,
   ListPlus,
   Loader2,
+  Maximize2,
   Mic,
   Music,
   Pause,
   Play,
   Printer,
+  Radio,
   Repeat,
   RotateCcw,
   Send,
@@ -50,9 +52,11 @@ import {
 } from '../utils/chords';
 import { audioEngine, PadTexture } from '../utils/audioEngine';
 import { ChordDiagram, InlineChordToken } from '../components/ChordDiagram';
+import { SongPresentationMode } from '../components/SongPresentationMode';
 import { StaffRenderer, TablatureBlock } from '../components/StaffAndTab';
 import { SafeArtwork } from '../components/Artwork';
 import { youtubePlayer } from '../utils/youtubePlayer';
+import { buildTimedLyricsTimeline, findActiveSyncedLineIndex } from '../utils/lyricsSync';
 import { PlayingBars } from '../components/PlayingIndicator';
 
 const CHORD_TOKEN_REGEX =
@@ -124,9 +128,12 @@ export const SongPage: React.FC<{
     favoriteSongIds,
     toggleFavorite,
     navigate,
+    presentationMode,
+    setPresentationMode,
     playSong,
     togglePlayPause,
     pausePlayback,
+    seekTo,
     requireAuth,
     setPlaylistModalSongId,
     setStudioModalSongId,
@@ -162,7 +169,11 @@ export const SongPage: React.FC<{
   const [padCustomKey, setPadCustomKey] = useState<string | null>(null);
   const [padTexture, setPadTexture] = useState<PadTexture>('warm');
   const [padVolume, setPadVolume] = useState(0.55);
+  const [audioSync, setAudioSync] = useState(true);
+  const [syncOffsetSec, setSyncOffsetSec] = useState(0);
+  const [liveAudioTimeSec, setLiveAudioTimeSec] = useState(0);
   const lyricsRef = useRef<HTMLDivElement | null>(null);
+  const pageLineRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const inlineYtContainerRef = useRef<HTMLDivElement | null>(null);
   const countInTimerRef = useRef<number | null>(null);
   const keyMenuRef = useRef<HTMLDivElement | null>(null);
@@ -179,6 +190,8 @@ export const SongPage: React.FC<{
     setCountInBeat(null);
     setPadPlaying(false);
     setPadCustomKey(null);
+    setSyncOffsetSec(0);
+    setLiveAudioTimeSec(0);
     audioEngine.stopPad();
     if (countInTimerRef.current) window.clearInterval(countInTimerRef.current);
     void ensureSongDetails(songId);
@@ -212,7 +225,15 @@ export const SongPage: React.FC<{
 
   useEffect(() => {
     const el = inlineYtContainerRef.current;
-    if (isVisitor || readingMode || !activeYoutubeId || isEmbedExplicitlyBlocked || inlineEmbedBlocked || !el) {
+    if (
+      isVisitor ||
+      readingMode ||
+      presentationMode ||
+      !activeYoutubeId ||
+      isEmbedExplicitlyBlocked ||
+      inlineEmbedBlocked ||
+      !el
+    ) {
       youtubePlayer.unmountInline(el);
       return;
     }
@@ -231,7 +252,15 @@ export const SongPage: React.FC<{
     return () => {
       youtubePlayer.unmountInline(el);
     };
-  }, [isVisitor, activeYoutubeId, isEmbedExplicitlyBlocked, inlineEmbedBlocked, readingMode, pausePlayback]);
+  }, [
+    isVisitor,
+    activeYoutubeId,
+    isEmbedExplicitlyBlocked,
+    inlineEmbedBlocked,
+    readingMode,
+    presentationMode,
+    pausePlayback,
+  ]);
 
   useEffect(() => {
     if (initialInstrument) {
@@ -250,12 +279,14 @@ export const SongPage: React.FC<{
   };
 
   useEffect(() => {
-    if (!autoScroll || readingMode) return;
+    const isSyncedScrollActive =
+      Boolean(song && player.currentSongId === song.id && player.isPlaying && player.playbackMode !== 'preview' && audioSync);
+    if (!autoScroll || readingMode || presentationMode || isSyncedScrollActive) return;
     const interval = window.setInterval(() => {
       window.scrollBy({ top: Math.round(scrollSpeed * 1.6), behavior: 'auto' });
     }, 50);
     return () => window.clearInterval(interval);
-  }, [autoScroll, scrollSpeed, readingMode]);
+  }, [autoScroll, scrollSpeed, readingMode, presentationMode, song, player.currentSongId, player.isPlaying, player.playbackMode, audioSync]);
 
   useEffect(() => {
     if (!metronomeOn || !song) return;
@@ -358,6 +389,64 @@ export const SongPage: React.FC<{
   const displayedKey = song ? formatDisplayKey(song.originalKey, soundingSemitones) : 'C';
   const defaultSongRoot = extractKeyRoot(displayedKey);
   const effectivePadRoot = extractKeyRoot(padCustomKey ?? displayedKey);
+  const isSongInPlayer = Boolean(song && player.currentSongId === song.id);
+  const canUseTimelineSync = Boolean(
+    song && hasOfficialLyrics && isSongInPlayer && player.playbackMode !== 'preview'
+  );
+
+  const syncTimeline = useMemo(
+    () =>
+      buildTimedLyricsTimeline(
+        song && hasOfficialLyrics ? song.sections : [],
+        (isSongInPlayer && player.durationSec > 0 ? player.durationSec : song?.durationSec) || 210
+      ),
+    [song, hasOfficialLyrics, isSongInPlayer, player.durationSec]
+  );
+
+  useEffect(() => {
+    if (!isSongInPlayer || !audioSync || player.playbackMode === 'preview') {
+      setLiveAudioTimeSec(isSongInPlayer ? player.currentTimeSec : 0);
+      return;
+    }
+    const readPreciseTime = () => {
+      if (youtubePlayer.isActive()) {
+        const ytTime = youtubePlayer.getCurrentTime();
+        if (Number.isFinite(ytTime) && ytTime >= 0) return ytTime;
+      }
+      return player.currentTimeSec;
+    };
+    setLiveAudioTimeSec(readPreciseTime());
+    if (!player.isPlaying) return;
+    const id = window.setInterval(() => {
+      setLiveAudioTimeSec(readPreciseTime());
+    }, 200);
+    return () => window.clearInterval(id);
+  }, [isSongInPlayer, audioSync, player.isPlaying, player.playbackMode, player.currentTimeSec]);
+
+  const effectiveSyncTimeSec = Math.max(0, liveAudioTimeSec + syncOffsetSec);
+  const isAudioSyncActiveNow = Boolean(
+    canUseTimelineSync && audioSync && (player.isPlaying || liveAudioTimeSec > 0)
+  );
+  const activeSyncedLineIndex = useMemo(() => {
+    if (!isAudioSyncActiveNow || syncTimeline.lines.length === 0) return -1;
+    return findActiveSyncedLineIndex(syncTimeline, effectiveSyncTimeSec);
+  }, [isAudioSyncActiveNow, syncTimeline, effectiveSyncTimeSec]);
+  const activeSyncedLineKey =
+    activeSyncedLineIndex >= 0 ? syncTimeline.lines[activeSyncedLineIndex]?.key ?? null : null;
+  const introWaitSec =
+    isAudioSyncActiveNow && player.isPlaying && activeSyncedLineIndex === -1
+      ? Math.max(0, Math.ceil(syncTimeline.firstVocalTimeSec - effectiveSyncTimeSec))
+      : 0;
+
+  useEffect(() => {
+    if (presentationMode || !isAudioSyncActiveNow || !player.isPlaying || !activeSyncedLineKey) {
+      return;
+    }
+    const el = pageLineRefs.current[activeSyncedLineKey];
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [presentationMode, isAudioSyncActiveNow, player.isPlaying, activeSyncedLineKey]);
 
   useEffect(() => {
     if (padPlaying && song) {
@@ -507,6 +596,16 @@ export const SongPage: React.FC<{
             >
               {isSavedOffline ? <CloudOff className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5 text-violet-500" />}
               <span>{isSavedOffline ? 'Salvo Offline' : 'Offline Palco'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPresentationMode(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border border-violet-500/40 bg-violet-600/12 text-violet-700 dark:text-violet-300 hover:bg-violet-600 hover:text-white transition-colors cursor-pointer"
+              title="Abrir modo apresentação em tela cheia com letra em foco"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+              <span>Apresentação</span>
             </button>
 
             <button
@@ -962,11 +1061,52 @@ export const SongPage: React.FC<{
               </div>
             )}
 
-            {/* Auto-scroll */}
+            {/* Audio-Synced Scroll & Manual Auto-scroll */}
+            <button
+              type="button"
+              onClick={() => {
+                setAudioSync((v) => {
+                  const next = !v;
+                  if (next) setAutoScroll(false);
+                  return next;
+                });
+              }}
+              aria-pressed={audioSync}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                audioSync
+                  ? isAudioSyncActiveNow && player.isPlaying
+                    ? 'border-emerald-500/50 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                    : 'border-violet-500/50 bg-violet-500/10 text-violet-700 dark:text-violet-300'
+                  : 'border-zinc-200 dark:border-[#2A2438] text-zinc-600 dark:text-zinc-300 hover:border-violet-500'
+              }`}
+              title={
+                syncTimeline.isExactSynced
+                  ? 'Sincronia exata com o áudio (aguarda a introdução e acompanha cada verso)'
+                  : 'Sincronia automática estimada pelo tempo da música'
+              }
+            >
+              <Radio className="w-3.5 h-3.5" />
+              <span>
+                {isAudioSyncActiveNow && player.isPlaying && introWaitSec > 0
+                  ? `Intro · ${introWaitSec}s`
+                  : audioSync
+                  ? syncTimeline.isExactSynced
+                    ? 'Sincronia Exata'
+                    : 'Sinc. com Áudio'
+                  : 'Sinc. Áudio'}
+              </span>
+            </button>
+
             <div className="flex items-center gap-1.5 rounded-xl border border-zinc-200 dark:border-[#2A2438] px-2.5 py-1.5">
               <button
                 type="button"
-                onClick={() => setAutoScroll((v) => !v)}
+                onClick={() => {
+                  setAutoScroll((v) => {
+                    const next = !v;
+                    if (next) setAudioSync(false);
+                    return next;
+                  });
+                }}
                 className={`inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer ${
                   autoScroll ? 'text-violet-600 dark:text-violet-400' : 'text-zinc-600 dark:text-zinc-300'
                 }`}
@@ -1511,6 +1651,9 @@ export const SongPage: React.FC<{
                     </h3>
                     <div className={lyricsOnly ? 'space-y-2.5' : 'space-y-2'}>
                       {section.lines.map((line, lIdx) => {
+                        const lineKey = `${section.id}-${lIdx}`;
+                        const isSyncedLine = activeSyncedLineKey === lineKey;
+                        const timedEntry = syncTimeline.lines.find((item) => item.key === lineKey);
                         const transposedLine =
                           !lyricsOnly && line.chords
                             ? transposeChordLine(line.chords, chordShapeSemitones, shapePreferFlats)
@@ -1520,7 +1663,24 @@ export const SongPage: React.FC<{
                             ? simplifyChordLine(transposedLine)
                             : transposedLine;
                         return (
-                          <div key={lIdx} className="leading-snug">
+                          <div
+                            key={lIdx}
+                            ref={(el) => {
+                              pageLineRefs.current[lineKey] = el;
+                            }}
+                            onClick={() => {
+                              if (canUseTimelineSync && timedEntry) {
+                                seekTo(Math.max(0, Math.floor(timedEntry.resolvedTimeSec - syncOffsetSec)));
+                              }
+                            }}
+                            className={`leading-snug rounded-xl px-2.5 -mx-2.5 py-1 transition-colors ${
+                              isSyncedLine
+                                ? 'bg-violet-500/12 dark:bg-violet-500/20'
+                                : canUseTimelineSync
+                                ? 'hover:bg-zinc-100/80 dark:hover:bg-white/5 cursor-pointer'
+                                : ''
+                            }`}
+                          >
                             {chordLine && (
                               <InteractiveChordLine
                                 line={chordLine}
@@ -1531,8 +1691,16 @@ export const SongPage: React.FC<{
                             <p
                               className={
                                 lyricsOnly
-                                  ? 'text-base sm:text-lg font-medium text-zinc-900 dark:text-zinc-100 leading-relaxed'
-                                  : 'text-sm sm:text-base text-zinc-800 dark:text-zinc-100'
+                                  ? `text-base sm:text-lg font-medium leading-relaxed ${
+                                      isSyncedLine
+                                        ? 'text-violet-700 dark:text-violet-300 font-semibold'
+                                        : 'text-zinc-900 dark:text-zinc-100'
+                                    }`
+                                  : `text-sm sm:text-base ${
+                                      isSyncedLine
+                                        ? 'text-violet-700 dark:text-violet-300 font-semibold'
+                                        : 'text-zinc-800 dark:text-zinc-100'
+                                    }`
                               }
                             >
                               {line.lyrics}
@@ -1694,6 +1862,92 @@ export const SongPage: React.FC<{
           </aside>
         )}
       </div>
+
+      {presentationMode && (
+        <SongPresentationMode
+          song={song}
+          instrument={instrument}
+          onSelectInstrument={handleSelectInstrument}
+          transpose={transpose}
+          onChangeTranspose={setTranspose}
+          capo={capo}
+          onChangeCapo={setCapo}
+          isFrettedInstrument={isFrettedInstrument}
+          activeCapo={activeCapo}
+          capoSuggestion={capoSuggestion}
+          displayedKey={displayedKey}
+          displayedShapeKey={displayedShapeKey}
+          shapePreferFlats={Boolean(shapePreferFlats)}
+          songIsMinor={songIsMinor}
+          activeKeySemitone={activeKeySemitone}
+          soundingSemitones={soundingSemitones}
+          chordShapeSemitones={chordShapeSemitones}
+          simplified={simplified}
+          onToggleSimplified={handleToggleSimplified}
+          lyricsOnly={lyricsOnly}
+          onToggleLyricsOnly={() => setLyricsOnly((v) => !v)}
+          showMelodyNotes={showMelodyNotes}
+          onToggleMelodyNotes={() => setShowMelodyNotes((v) => !v)}
+          melodyStaffData={melodyStaffData}
+          staffRate={staffRate}
+          onChangeStaffRate={setStaffRate}
+          splitColumns={splitColumns}
+          onToggleSplitColumns={() => setSplitColumns((v) => !v)}
+          autoScroll={autoScroll}
+          onToggleAutoScroll={() => {
+            setAutoScroll((v) => {
+              const next = !v;
+              if (next) setAudioSync(false);
+              return next;
+            });
+          }}
+          scrollSpeed={scrollSpeed}
+          onChangeScrollSpeed={setScrollSpeed}
+          audioSync={audioSync}
+          onToggleAudioSync={() => {
+            setAudioSync((v) => {
+              const next = !v;
+              if (next) setAutoScroll(false);
+              return next;
+            });
+          }}
+          syncOffsetSec={syncOffsetSec}
+          onChangeSyncOffset={setSyncOffsetSec}
+          syncTimeline={syncTimeline}
+          liveAudioTimeSec={liveAudioTimeSec}
+          activeSyncedLineIndex={activeSyncedLineIndex}
+          introWaitSec={introWaitSec}
+          metronomeOn={metronomeOn}
+          metronomeBeat={metronomeBeat}
+          onToggleMetronome={handleToggleMetronome}
+          countInBeat={countInBeat}
+          onStartCountIn={handleStartCountIn}
+          padPlaying={padPlaying}
+          padCustomKey={padCustomKey}
+          effectivePadRoot={effectivePadRoot}
+          defaultSongRoot={defaultSongRoot}
+          padTexture={padTexture}
+          padVolume={padVolume}
+          onTogglePad={handleTogglePad}
+          onSelectPadKey={handleSelectPadKey}
+          onResetPadKey={() => {
+            setPadCustomKey(null);
+            if (padPlaying) audioEngine.setPadKey(defaultSongRoot);
+          }}
+          onChangePadTexture={(tex) => {
+            setPadTexture(tex);
+            audioEngine.setPadTexture(tex);
+          }}
+          onChangePadVolume={(vol) => {
+            setPadVolume(vol);
+            audioEngine.setPadVolume(vol);
+          }}
+          uniqueChords={uniqueChords}
+          hasOfficialLyrics={hasOfficialLyrics}
+          isFetchingDetails={isFetchingDetails}
+          onClose={() => setPresentationMode(false)}
+        />
+      )}
     </div>
   );
 };

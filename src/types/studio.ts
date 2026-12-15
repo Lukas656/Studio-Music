@@ -48,6 +48,7 @@ export type AppRoute =
 export interface SongLine {
   chords?: string;
   lyrics: string;
+  timeSec?: number;
 }
 
 export interface SongSection {
@@ -105,6 +106,7 @@ export interface Song {
   audioDemoPattern?: string[];
   accessCount: number;
   lyricsFound?: boolean;
+  lyricsSynced?: boolean;
   detailsLoaded?: boolean;
   chordsVerified?: boolean;
   suggestedCapo?: number;
