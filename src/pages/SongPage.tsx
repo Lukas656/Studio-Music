@@ -1842,7 +1842,7 @@ export const SongPage: React.FC<{
 
                     {song.youtubeId && (
                       <span className="text-[11px] font-medium text-violet-500">
-                        Música completa disponível no Player Integrado
+                        Vídeo completo disponível no Player Integrado
                       </span>
                     )}
                   </div>

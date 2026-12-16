@@ -3815,7 +3815,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       previewPlayer.stop();
-      audioEngine.startBackgroundSession();
+      audioEngine.stopBackgroundSession();
 
       const launchYoutubeCandidates = (ytCandidates: string[], resumeAtSec: number) => {
         ytFallbackRef.current = { songId: song.id, candidates: ytCandidates, index: 0 };
@@ -4181,7 +4181,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             if (Math.abs(youtubePlayer.getCurrentTime() - livePos) > 2) {
               youtubePlayer.seekTo(livePos);
             }
-            audioEngine.startBackgroundSession();
+            audioEngine.stopBackgroundSession();
             youtubePlayer.play();
           } else {
             startTrackAudio(targetSong, prevPlayer.volume, prevPlayer.muted, livePos);
@@ -4362,7 +4362,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       previewPlayer.stop();
       if (youtubePlayer.isActive() && prev.playbackMode !== 'preview') {
-        audioEngine.startBackgroundSession();
+        audioEngine.stopBackgroundSession();
         youtubePlayer.play();
         const nextState: PlayerState = {
           ...prev,
@@ -4651,7 +4651,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             youtubePlayer.getActiveVideoId() === song.youtubeId
           ) {
             youtubePlayer.seekTo(livePos);
-            audioEngine.startBackgroundSession();
+            audioEngine.stopBackgroundSession();
             youtubePlayer.play();
           } else {
             startTrackAudio(song, prev.volume, prev.muted, livePos);
@@ -5005,7 +5005,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
 
     const handleVisibility = () => {
-      if (playerRef.current.isPlaying) {
+      const curr = playerRef.current;
+      if (!curr.isPlaying) return;
+      const isRemote = Boolean(curr.activeDeviceId && curr.activeDeviceId !== localDevice.id);
+      if (document.hidden && curr.playbackMode === 'youtube' && !isRemote) {
+        pausePlayback();
+        return;
+      }
+      if (curr.playbackMode === 'preview') {
         audioEngine.startBackgroundSession();
       }
     };
@@ -5013,7 +5020,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [togglePlayPause, pausePlayback, prevTrack, nextTrack, seekTo]);
+  }, [togglePlayPause, pausePlayback, prevTrack, nextTrack, seekTo, localDevice.id]);
 
   useEffect(() => {
     if (!player.currentSongId || player.currentTimeSec === 0) return;
