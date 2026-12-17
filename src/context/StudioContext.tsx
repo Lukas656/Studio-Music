@@ -65,6 +65,15 @@ import { youtubePlayer } from '../utils/youtubePlayer';
 import { previewPlayer } from '../utils/previewPlayer';
 import { attachSyncedTimestampsToSections } from '../utils/lyricsSync';
 import {
+  buildTvSongSnapshot,
+  buildTvWsUrl,
+  makeTvCommandId,
+  snapshotToTvSong,
+  TvCastCommandPayload,
+  TvRoomState,
+  TvServerMessage,
+} from '../utils/tvCastClient';
+import {
   getPlanLabel,
   PLAN_QUOTAS,
   PlanQuotaConfig,
@@ -76,6 +85,8 @@ const ROUTE_STORAGE_KEY = 'synora_last_route_v1';
 const RECENT_SEARCHES_KEY = 'synora_recent_searches_v1';
 const OFFLINE_STAGE_KEY = 'synora_offline_stage_v1';
 const DEVICE_ID_STORAGE_KEY = 'synora_device_id_v1';
+const TV_CAST_ROOM_STORAGE_KEY = 'synora_tv_cast_room_v1';
+export const TV_CAST_DEVICE_ID = 'tv-cast';
 
 function detectLocalDevice(): PlaybackDeviceEntry {
   if (typeof window === 'undefined') {
@@ -212,6 +223,9 @@ function serializeRouteToHash(r: AppRoute): string {
       return '#settings';
     case 'about':
       return '#about';
+    case 'tv':
+      if (r.room) params.set('room', r.room);
+      return `#tv${params.toString() ? `?${params.toString()}` : ''}`;
     default:
       return '#home';
   }
@@ -267,6 +281,10 @@ function parseRouteFromHash(hash: string): AppRoute | null {
       return { page: 'settings' };
     case 'about':
       return { page: 'about' };
+    case 'tv': {
+      const room = params.get('room') || undefined;
+      return { page: 'tv', room };
+    }
     default:
       return null;
   }
@@ -620,6 +638,15 @@ interface StudioContextValue {
   localDevice: PlaybackDeviceEntry;
   syncDevices: PlaybackDeviceEntry[];
   switchPlaybackDevice: (targetDeviceId?: string) => void;
+  tvCastStatus: 'disconnected' | 'connecting' | 'connected' | 'error';
+  tvCastRoomId: string | null;
+  tvCastError: string | null;
+  tvRoomState: TvRoomState | null;
+  isCastingToTv: boolean;
+  connectToTvRoom: (roomCode: string) => void;
+  disconnectTvRoom: () => void;
+  toggleTvLyrics: () => void;
+  openTvReceiverView: () => void;
   playSong: (songId: string, options?: { queueIds?: string[]; queueLabel?: string; instrument?: InstrumentType; transpose?: number }) => void;
   playPlaylist: (playlistId: string) => void;
   togglePlayPause: () => void;
@@ -706,6 +733,32 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const lastProcessedCommandIdRef = useRef<string>('');
   const registeredDeviceSessionRef = useRef<string>('');
   const seekSyncTimerRef = useRef<number | null>(null);
+
+  const [tvCastRoomId, setTvCastRoomId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const fromQuery = new URLSearchParams(window.location.search).get('pairTv')?.trim().toUpperCase().replace(/[^A-Z0-9]/g, '') || '';
+    if (fromQuery.length >= 4) return fromQuery.slice(0, 8);
+    try {
+      const saved = window.sessionStorage.getItem(TV_CAST_ROOM_STORAGE_KEY)?.trim().toUpperCase() || '';
+      return saved.length >= 4 ? saved.slice(0, 8) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [tvCastStatus, setTvCastStatus] = useState<'disconnected' | 'connecting' | 'connected' | 'error'>(
+    tvCastRoomId ? 'connecting' : 'disconnected'
+  );
+  const [tvCastError, setTvCastError] = useState<string | null>(null);
+  const [tvRoomState, setTvRoomState] = useState<TvRoomState | null>(null);
+  const tvCastRoomIdRef = useRef<string | null>(tvCastRoomId);
+  tvCastRoomIdRef.current = tvCastRoomId;
+  const tvRoomStateRef = useRef<TvRoomState | null>(tvRoomState);
+  tvRoomStateRef.current = tvRoomState;
+  const tvWsRef = useRef<WebSocket | null>(null);
+  const tvPendingCommandsRef = useRef<TvCastCommandPayload[]>([]);
+  const tvManualDisconnectRef = useRef<boolean>(false);
+  const tvInitialJoinSyncedRef = useRef<boolean>(false);
+  const tvIsRemoteUpdateRef = useRef<boolean>(false);
 
   const [player, setPlayer] = useState<PlayerState>({
     currentSongId: null,
@@ -1001,12 +1054,20 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => unsub();
   }, [local.preferences.defaultInstrument]);
 
-  // Clean ?invite=<token> from URL bar after capturing into state
+  // Clean ?invite=<token> and ?pairTv=<code> from URL bar after capturing into state
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
+    let dirty = false;
     if (params.has('invite')) {
       params.delete('invite');
+      dirty = true;
+    }
+    if (params.has('pairTv')) {
+      params.delete('pairTv');
+      dirty = true;
+    }
+    if (dirty) {
       const nextSearch = params.toString();
       const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
       window.history.replaceState({}, '', nextUrl);
@@ -3510,6 +3571,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       nextState: PlayerState,
       override?: { targetDevice?: PlaybackDeviceEntry; commandId?: string }
     ) => {
+      if (nextState.activeDeviceId === TV_CAST_DEVICE_ID || override?.targetDevice?.id === TV_CAST_DEVICE_ID) {
+        return;
+      }
       const fbUser = auth.currentUser;
       if (!fbUser || !fbUser.emailVerified) return;
       const uid = fbUser.uid;
@@ -3651,10 +3715,398 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [localDevice]
   );
 
+  const sendTvCommand = useCallback((command: TvCastCommandPayload) => {
+    if (tvIsRemoteUpdateRef.current) return;
+    const ws = tvWsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(
+        JSON.stringify({
+          type: 'playback:command',
+          commandId: makeTvCommandId('ctrl'),
+          command,
+        })
+      );
+    } else if (tvCastRoomIdRef.current) {
+      tvPendingCommandsRef.current = [...tvPendingCommandsRef.current.slice(-10), command];
+    }
+  }, []);
+
+  const pushQueueToTv = useCallback(
+    (
+      nextPlayer: PlayerState,
+      overrideStartSec?: number,
+      primarySongOverride?: Song
+    ) => {
+      const songId = nextPlayer.currentSongId;
+      if (!songId) return;
+      const qIds = (nextPlayer.queueSongIds.length > 0 ? nextPlayer.queueSongIds : [songId]).slice(0, 60);
+      const seen = new Set<string>();
+      const snapshots = [];
+      const primary = primarySongOverride || getSongByIdRef.current(songId);
+      if (primary) {
+        seen.add(primary.id);
+        snapshots.push(buildTvSongSnapshot(primary, true));
+      }
+      for (const id of qIds) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const s = getSongByIdRef.current(id);
+        if (s) {
+          snapshots.push(buildTvSongSnapshot(s, snapshots.length < 3));
+        }
+      }
+
+      sendTvCommand({
+        action: 'play_queue',
+        songId,
+        queueSongIds: qIds,
+        queueLabel: nextPlayer.queueLabel || primary?.album || 'Playlist na TV',
+        songSnapshots: snapshots,
+        activeInstrument: nextPlayer.activeInstrument,
+        transposeSteps: nextPlayer.transposeSteps,
+        startSec: overrideStartSec ?? nextPlayer.currentTimeSec ?? 0,
+        isPlaying: nextPlayer.isPlaying,
+      });
+
+      if (primary && !primary.isAuthorial && (!enrichedSongsRef.current.has(primary.id) || !primary.youtubeId)) {
+        void ensureSongDetails(primary.id).then((enriched) => {
+          if (
+            enriched &&
+            tvCastRoomIdRef.current &&
+            playerRef.current.currentSongId === enriched.id &&
+            playerRef.current.activeDeviceId === TV_CAST_DEVICE_ID
+          ) {
+            sendTvCommand({
+              action: 'update_song_snapshot',
+              snapshot: buildTvSongSnapshot(enriched, true),
+            });
+          }
+        });
+      }
+    },
+    [sendTvCommand, ensureSongDetails]
+  );
+
+  // WebSocket controller connection to paired TV room on same Wi-Fi / URL
+  useEffect(() => {
+    if (!tvCastRoomId || route.page === 'tv') {
+      if (tvWsRef.current) {
+        tvWsRef.current.close();
+        tvWsRef.current = null;
+      }
+      if (!tvCastRoomId) {
+        setTvCastStatus('disconnected');
+        setTvRoomState(null);
+      }
+      return;
+    }
+
+    let cancelled = false;
+    let reconnectTimer: number | null = null;
+    let pingTimer: number | null = null;
+    let retryDelay = 1200;
+    tvInitialJoinSyncedRef.current = false;
+
+    try {
+      window.sessionStorage.setItem(TV_CAST_ROOM_STORAGE_KEY, tvCastRoomId);
+    } catch {
+      // ignore
+    }
+
+    const connect = () => {
+      if (cancelled) return;
+      setTvCastStatus('connecting');
+      const ws = new WebSocket(buildTvWsUrl());
+      tvWsRef.current = ws;
+
+      ws.onopen = () => {
+        if (cancelled) {
+          ws.close();
+          return;
+        }
+        retryDelay = 1200;
+        setTvCastError(null);
+        ws.send(
+          JSON.stringify({
+            type: 'controller:join',
+            roomId: tvCastRoomId,
+            deviceName: localDevice.name,
+          })
+        );
+        if (pingTimer) window.clearInterval(pingTimer);
+        pingTimer = window.setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'ping' }));
+          }
+        }, 25_000);
+      };
+
+      ws.onmessage = (event) => {
+        let msg: TvServerMessage | null = null;
+        try {
+          msg = JSON.parse(String(event.data)) as TvServerMessage;
+        } catch {
+          return;
+        }
+        if (!msg) return;
+
+        if (msg.type === 'error') {
+          setTvCastStatus('error');
+          setTvCastError(msg.message);
+          if (msg.code === 'ROOM_NOT_FOUND') {
+            tvManualDisconnectRef.current = true;
+            try {
+              window.sessionStorage.removeItem(TV_CAST_ROOM_STORAGE_KEY);
+            } catch {
+              // ignore
+            }
+          }
+          showToast(msg.message, 4500);
+          return;
+        }
+
+        if (msg.type === 'room:progress') {
+          if (playerRef.current.activeDeviceId !== TV_CAST_DEVICE_ID) return;
+          const elapsed = msg.isPlaying
+            ? Math.max(0, Math.floor((Date.now() - msg.positionUpdatedAtMs) / 1000))
+            : 0;
+          const livePos = Math.min(
+            msg.durationSec || 14400,
+            Math.max(0, Math.floor(msg.positionSec + elapsed))
+          );
+          setPlayer((prev) =>
+            prev.activeDeviceId === TV_CAST_DEVICE_ID
+              ? {
+                  ...prev,
+                  currentTimeSec: livePos,
+                  durationSec: msg.durationSec > 0 ? msg.durationSec : prev.durationSec,
+                  isPlaying: msg.isPlaying,
+                }
+              : prev
+          );
+          return;
+        }
+
+        if (msg.type === 'room:state') {
+          const st = msg.state;
+          setTvCastStatus('connected');
+          setTvCastError(null);
+          setTvRoomState(st);
+
+          if (tvPendingCommandsRef.current.length > 0) {
+            const queued = [...tvPendingCommandsRef.current];
+            tvPendingCommandsRef.current = [];
+            for (const cmd of queued) {
+              ws.send(
+                JSON.stringify({
+                  type: 'playback:command',
+                  commandId: makeTvCommandId('flush'),
+                  command: cmd,
+                })
+              );
+            }
+          }
+
+          if (!tvInitialJoinSyncedRef.current) {
+            tvInitialJoinSyncedRef.current = true;
+            const localCurr = playerRef.current;
+            if (!st.currentSongId && localCurr.currentSongId) {
+              // Push current local song/queue right onto the newly paired TV
+              youtubePlayer.pause();
+              previewPlayer.pause();
+              audioEngine.pauseBackgroundSession();
+              const nextState: PlayerState = {
+                ...localCurr,
+                activeDeviceId: TV_CAST_DEVICE_ID,
+                activeDeviceName: st.tvDeviceName || 'TV na rede',
+                activeDeviceType: 'tv',
+              };
+              setPlayer(nextState);
+              pushQueueToTv(nextState);
+              showToast(`Conectado à ${st.tvDeviceName || 'TV'} (${st.roomId})!`);
+              return;
+            }
+            if (!st.currentSongId) {
+              showToast(`Conectado à ${st.tvDeviceName || 'TV'} (${st.roomId})! Escolha uma música ou playlist.`);
+            } else {
+              showToast(`Conectado à ${st.tvDeviceName || 'TV'} (${st.roomId})!`);
+            }
+          }
+
+          // Hydrate external songs from TV snapshots
+          const snaps = Object.values(st.songSnapshots || {});
+          if (snaps.length > 0) {
+            setExternalSongs((prev) => {
+              let changed = false;
+              const next = { ...prev };
+              for (const sn of snaps) {
+                const existing = next[sn.id];
+                if (!existing) {
+                  next[sn.id] = snapshotToTvSong(sn);
+                  changed = true;
+                } else if (
+                  (!existing.youtubeId && sn.youtubeId) ||
+                  ((!existing.sections || existing.sections.length === 0) && sn.sections?.length)
+                ) {
+                  next[sn.id] = {
+                    ...existing,
+                    youtubeId: sn.youtubeId || existing.youtubeId,
+                    youtubeFallbackIds: sn.youtubeFallbackIds || existing.youtubeFallbackIds,
+                    sections: existing.sections?.length ? existing.sections : sn.sections || [],
+                    lyricsSynced: Boolean(existing.lyricsSynced || sn.lyricsSynced),
+                  };
+                  changed = true;
+                }
+              }
+              return changed ? next : prev;
+            });
+          }
+
+          // Mirror TV state to local controller UI if TV owns playback (or on initial join with active TV song)
+          if (
+            playerRef.current.activeDeviceId === TV_CAST_DEVICE_ID ||
+            (!playerRef.current.currentSongId && st.currentSongId)
+          ) {
+            tvIsRemoteUpdateRef.current = true;
+            youtubePlayer.pause();
+            previewPlayer.pause();
+            audioEngine.pauseBackgroundSession();
+
+            const elapsed = st.isPlaying
+              ? Math.max(0, Math.floor((Date.now() - st.positionUpdatedAtMs) / 1000))
+              : 0;
+            const livePos = st.durationSec > 0
+              ? Math.min(st.durationSec, Math.max(0, Math.floor(st.positionSec + elapsed)))
+              : Math.max(0, Math.floor(st.positionSec + elapsed));
+            const inst = VALID_INSTRUMENTS.has(st.activeInstrument as InstrumentType)
+              ? (st.activeInstrument as InstrumentType)
+              : playerRef.current.activeInstrument;
+
+            setPlayer((prev) => ({
+              ...prev,
+              currentSongId: st.currentSongId,
+              queueSongIds: st.queueSongIds,
+              queueIndex: st.queueIndex,
+              queueLabel: st.queueLabel || prev.queueLabel,
+              isPlaying: st.isPlaying,
+              currentTimeSec: livePos,
+              durationSec: st.durationSec || prev.durationSec,
+              volume: st.volume,
+              muted: st.muted,
+              shuffle: st.shuffle,
+              repeat: st.repeat,
+              activeInstrument: inst,
+              transposeSteps: st.transposeSteps,
+              playbackMode: 'youtube',
+              activeDeviceId: TV_CAST_DEVICE_ID,
+              activeDeviceName: st.tvDeviceName || 'TV na rede',
+              activeDeviceType: 'tv',
+            }));
+
+            if (st.currentSongId) {
+              syncPresentationSongRoute(st.currentSongId, inst);
+            }
+            window.setTimeout(() => {
+              tvIsRemoteUpdateRef.current = false;
+            }, 0);
+          }
+        }
+      };
+
+      ws.onclose = () => {
+        if (pingTimer) {
+          window.clearInterval(pingTimer);
+          pingTimer = null;
+        }
+        if (tvWsRef.current === ws) {
+          tvWsRef.current = null;
+        }
+        if (cancelled || tvManualDisconnectRef.current) return;
+        setTvCastStatus('connecting');
+        reconnectTimer = window.setTimeout(connect, retryDelay);
+        retryDelay = Math.min(5000, Math.round(retryDelay * 1.5));
+      };
+    };
+
+    connect();
+
+    return () => {
+      cancelled = true;
+      if (pingTimer) window.clearInterval(pingTimer);
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      if (tvWsRef.current) {
+        tvWsRef.current.close();
+        tvWsRef.current = null;
+      }
+    };
+  }, [tvCastRoomId, route.page, localDevice.name, pushQueueToTv, showToast, syncPresentationSongRoute]);
+
+  const connectToTvRoom = useCallback((rawCode: string) => {
+    const clean = rawCode
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
+      .slice(0, 8);
+    if (clean.length < 4) {
+      setTvCastError('Digite o código exibido na tela da TV.');
+      return;
+    }
+    tvManualDisconnectRef.current = false;
+    setTvCastError(null);
+    setTvCastStatus('connecting');
+    setTvCastRoomId(clean);
+  }, []);
+
+  const disconnectTvRoom = useCallback(() => {
+    tvManualDisconnectRef.current = true;
+    try {
+      window.sessionStorage.removeItem(TV_CAST_ROOM_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    if (tvWsRef.current) {
+      tvWsRef.current.close();
+      tvWsRef.current = null;
+    }
+    setTvCastRoomId(null);
+    setTvRoomState(null);
+    setTvCastStatus('disconnected');
+    setTvCastError(null);
+    if (playerRef.current.activeDeviceId === TV_CAST_DEVICE_ID) {
+      setPlayer((prev) => ({
+        ...prev,
+        isPlaying: false,
+        activeDeviceId: localDevice.id,
+        activeDeviceName: localDevice.name,
+        activeDeviceType: localDevice.type,
+      }));
+    }
+    showToast('Desconectado da TV.');
+  }, [localDevice, showToast]);
+
+  const toggleTvLyrics = useCallback(() => {
+    if (!tvCastRoomIdRef.current) return;
+    sendTvCommand({ action: 'toggle_lyrics' });
+  }, [sendTvCommand]);
+
+  const openTvReceiverView = useCallback(() => {
+    navigate({ page: 'tv' });
+  }, [navigate]);
+
+  const isCastingToTv = Boolean(
+    tvCastRoomId &&
+      tvCastStatus === 'connected' &&
+      player.activeDeviceId === TV_CAST_DEVICE_ID
+  );
+
   const stopAndClosePlayer = useCallback(() => {
     if (seekSyncTimerRef.current) {
       window.clearTimeout(seekSyncTimerRef.current);
       seekSyncTimerRef.current = null;
+    }
+    const wasTvActive = playerRef.current.activeDeviceId === TV_CAST_DEVICE_ID;
+    if (wasTvActive && tvCastRoomIdRef.current) {
+      sendTvCommand({ action: 'stop' });
     }
     youtubePlayer.stop();
     previewPlayer.stop();
@@ -3670,13 +4122,16 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       durationSec: 0,
       loopStartSec: null,
       loopEndSec: null,
-      activeDeviceId: localDevice.id,
-      activeDeviceName: localDevice.name,
-      activeDeviceType: localDevice.type,
+      activeDeviceId: wasTvActive && tvCastRoomIdRef.current ? TV_CAST_DEVICE_ID : localDevice.id,
+      activeDeviceName:
+        wasTvActive && tvCastRoomIdRef.current
+          ? tvRoomStateRef.current?.tvDeviceName || 'TV na rede'
+          : localDevice.name,
+      activeDeviceType: wasTvActive && tvCastRoomIdRef.current ? 'tv' : localDevice.type,
     };
     setPlayer(nextState);
     syncPlaybackToCloud(nextState, { targetDevice: localDevice });
-  }, [localDevice, syncPlaybackToCloud]);
+  }, [localDevice, syncPlaybackToCloud, sendTvCommand]);
 
   const startTrackAudio = useCallback(
     (
@@ -4218,6 +4673,38 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const inst = options?.instrument || playerRef.current.activeInstrument || local.preferences.defaultInstrument;
       const transpose = options?.transpose ?? 0;
 
+      // If casting to a paired TV on the same Wi-Fi / network, send full queue & playback directly to TV
+      if (tvCastRoomIdRef.current && playerRef.current.activeDeviceId === TV_CAST_DEVICE_ID) {
+        youtubePlayer.stop();
+        previewPlayer.stop();
+        audioEngine.stopBackgroundSession();
+
+        const tvName = tvRoomStateRef.current?.tvDeviceName || 'TV na rede';
+        const nextState: PlayerState = {
+          ...playerRef.current,
+          currentSongId: songId,
+          queueSongIds: queue,
+          queueIndex: idx,
+          queueLabel: options?.queueLabel || song.album || 'Playlist na TV',
+          isPlaying: true,
+          currentTimeSec: 0,
+          durationSec: song.durationSec || 240,
+          activeInstrument: inst,
+          transposeSteps: transpose,
+          playbackMode: 'youtube',
+          loopStartSec: null,
+          loopEndSec: null,
+          activeDeviceId: TV_CAST_DEVICE_ID,
+          activeDeviceName: tvName,
+          activeDeviceType: 'tv',
+        };
+        setPlayer(nextState);
+        pushQueueToTv(nextState, 0, song);
+        syncPresentationSongRoute(songId, inst);
+        recordListeningProgress(songId, 1, song.durationSec || 240, 'TV na rede');
+        return;
+      }
+
       const started = startTrackAudio(song, playerRef.current.volume, playerRef.current.muted, 0);
       if (!started.ok) {
         if (started.mode === 'preview') {
@@ -4267,6 +4754,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       localDevice,
       syncPlaybackToCloud,
       syncPresentationSongRoute,
+      pushQueueToTv,
       showToast,
     ]
   );
@@ -4285,24 +4773,35 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const pausePlayback = useCallback(() => {
     const prev = playerRef.current;
+    const isTvActive = prev.activeDeviceId === TV_CAST_DEVICE_ID && Boolean(tvCastRoomIdRef.current);
     const isRemoteActive = Boolean(prev.activeDeviceId && prev.activeDeviceId !== localDevice.id);
     if (!isRemoteActive) {
       youtubePlayer.pause();
       previewPlayer.pause();
       audioEngine.pauseBackgroundSession();
     }
+    if (isTvActive) {
+      sendTvCommand({ action: 'pause' });
+    }
     if (prev.isPlaying) {
       const nextState: PlayerState = { ...prev, isPlaying: false };
       setPlayer(nextState);
       syncPlaybackToCloud(nextState);
     }
-  }, [localDevice.id, syncPlaybackToCloud]);
+  }, [localDevice.id, syncPlaybackToCloud, sendTvCommand]);
 
   const togglePlayPause = useCallback(() => {
     const prev = playerRef.current;
     if (!prev.currentSongId) return;
+    const isTvActive = prev.activeDeviceId === TV_CAST_DEVICE_ID && Boolean(tvCastRoomIdRef.current);
     const isRemoteActive = Boolean(prev.activeDeviceId && prev.activeDeviceId !== localDevice.id);
     const nextPlaying = !prev.isPlaying;
+
+    if (isTvActive) {
+      sendTvCommand({ action: nextPlaying ? 'play' : 'pause' });
+      setPlayer((p) => ({ ...p, isPlaying: nextPlaying }));
+      return;
+    }
 
     if (isRemoteActive) {
       const nextState: PlayerState = { ...prev, isPlaying: nextPlaying };
@@ -4406,11 +4905,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setPlayer(nextState);
       syncPlaybackToCloud(nextState, { targetDevice: localDevice });
     }
-  }, [getSongById, startTrackAudio, localDevice, syncPlaybackToCloud, showToast]);
+  }, [getSongById, startTrackAudio, localDevice, syncPlaybackToCloud, sendTvCommand, showToast]);
 
   const seekTo = useCallback(
     (sec: number) => {
       const prev = playerRef.current;
+      const isTvActive = prev.activeDeviceId === TV_CAST_DEVICE_ID && Boolean(tvCastRoomIdRef.current);
       const isRemoteActive = Boolean(prev.activeDeviceId && prev.activeDeviceId !== localDevice.id);
       const clamped = Math.max(0, Math.min(sec, prev.durationSec || sec));
       if (!isRemoteActive) {
@@ -4422,13 +4922,17 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       const nextState: PlayerState = { ...prev, currentTimeSec: clamped };
       setPlayer(nextState);
+      if (isTvActive) {
+        sendTvCommand({ action: 'seek', positionSec: clamped });
+        return;
+      }
       if (seekSyncTimerRef.current) window.clearTimeout(seekSyncTimerRef.current);
       seekSyncTimerRef.current = window.setTimeout(() => {
         seekSyncTimerRef.current = null;
         syncPlaybackToCloud({ ...playerRef.current, currentTimeSec: clamped });
       }, 350);
     },
-    [localDevice.id, syncPlaybackToCloud]
+    [localDevice.id, syncPlaybackToCloud, sendTvCommand]
   );
 
   const nextTrack = useCallback(() => {
@@ -4438,6 +4942,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     const prev = playerRef.current;
     if (prev.queueSongIds.length === 0) return;
+    const isTvActive = prev.activeDeviceId === TV_CAST_DEVICE_ID && Boolean(tvCastRoomIdRef.current);
+    if (isTvActive) {
+      sendTvCommand({ action: 'next' });
+      return;
+    }
     const isRemoteActive = Boolean(prev.activeDeviceId && prev.activeDeviceId !== localDevice.id);
     let nextIdx = prev.queueIndex + 1;
     if (prev.shuffle && prev.queueSongIds.length > 1) {
@@ -4521,7 +5030,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (started.mode === 'preview') {
       showToast('Reproduzindo prévia (30s). Faça login para ouvir a música completa.', 4500);
     }
-  }, [getSongById, startTrackAudio, localDevice, syncPlaybackToCloud, syncPresentationSongRoute, showToast]);
+  }, [getSongById, startTrackAudio, localDevice, syncPlaybackToCloud, syncPresentationSongRoute, sendTvCommand, showToast]);
 
   advanceNextTrackRef.current = nextTrack;
 
@@ -4531,6 +5040,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       seekSyncTimerRef.current = null;
     }
     const prev = playerRef.current;
+    const isTvActive = prev.activeDeviceId === TV_CAST_DEVICE_ID && Boolean(tvCastRoomIdRef.current);
+    if (isTvActive) {
+      sendTvCommand({ action: 'prev' });
+      return;
+    }
     const isRemoteActive = Boolean(prev.activeDeviceId && prev.activeDeviceId !== localDevice.id);
     if (prev.currentTimeSec > 4) {
       if (!isRemoteActive) {
@@ -4612,24 +5126,63 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (started.mode === 'preview') {
       showToast('Reproduzindo prévia (30s). Faça login para ouvir a música completa.', 4500);
     }
-  }, [getSongById, startTrackAudio, localDevice, syncPlaybackToCloud, syncPresentationSongRoute, showToast]);
+  }, [getSongById, startTrackAudio, localDevice, syncPlaybackToCloud, syncPresentationSongRoute, sendTvCommand, showToast]);
 
   const switchPlaybackDevice = useCallback(
     (targetDeviceId?: string) => {
       const prev = playerRef.current;
-      if (!prev.currentSongId) {
-        showToast('Escolha uma música para alternar o dispositivo.');
-        return;
-      }
       if (seekSyncTimerRef.current) {
         window.clearTimeout(seekSyncTimerRef.current);
         seekSyncTimerRef.current = null;
       }
+
       const currentlyLocal = !prev.activeDeviceId || prev.activeDeviceId === localDevice.id;
       const livePos =
         currentlyLocal && youtubePlayer.isActive()
           ? Math.floor(youtubePlayer.getCurrentTime())
           : prev.currentTimeSec;
+
+      if (targetDeviceId === TV_CAST_DEVICE_ID) {
+        if (!tvCastRoomIdRef.current) {
+          showToast('Conecte-se a uma TV primeiro pelo código ou QR Code.');
+          return;
+        }
+        youtubePlayer.pause();
+        previewPlayer.pause();
+        audioEngine.pauseBackgroundSession();
+        const tvName = tvRoomStateRef.current?.tvDeviceName || 'TV na rede';
+        const nextState: PlayerState = {
+          ...prev,
+          currentTimeSec: livePos,
+          isPlaying: prev.currentSongId ? true : false,
+          activeDeviceId: TV_CAST_DEVICE_ID,
+          activeDeviceName: tvName,
+          activeDeviceType: 'tv',
+        };
+        setPlayer(nextState);
+        if (nextState.currentSongId) {
+          pushQueueToTv(nextState, livePos);
+          showToast(`Vídeo enviado para ${tvName}.`);
+        } else {
+          showToast(`${tvName} selecionada. Escolha uma música ou playlist.`);
+        }
+        return;
+      }
+
+      if (!prev.currentSongId) {
+        if (prev.activeDeviceId === TV_CAST_DEVICE_ID) {
+          setPlayer((p) => ({
+            ...p,
+            activeDeviceId: localDevice.id,
+            activeDeviceName: localDevice.name,
+            activeDeviceType: localDevice.type,
+          }));
+          showToast(`Reprodução alterada para ${localDevice.name}.`);
+        } else {
+          showToast('Escolha uma música para alternar o dispositivo.');
+        }
+        return;
+      }
 
       const resolvedTarget: PlaybackDeviceEntry | undefined =
         !targetDeviceId || targetDeviceId === localDevice.id
@@ -4639,6 +5192,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!resolvedTarget) {
         showToast('Dispositivo não encontrado na conta.');
         return;
+      }
+
+      if (prev.activeDeviceId === TV_CAST_DEVICE_ID && tvCastRoomIdRef.current) {
+        sendTvCommand({ action: 'pause' });
       }
 
       if (resolvedTarget.id === localDevice.id) {
@@ -4684,19 +5241,33 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast(`Reprodução enviada para ${resolvedTarget.name}.`);
       }
     },
-    [localDevice, getSongById, startTrackAudio, syncPlaybackToCloud, showToast]
+    [localDevice, getSongById, startTrackAudio, syncPlaybackToCloud, pushQueueToTv, sendTvCommand, showToast]
   );
 
-  const setVolume = useCallback((vol: number) => {
-    setPlayer((prev) => {
-      audioEngine.setVolume(vol, prev.muted);
-      youtubePlayer.setVolume(vol, prev.muted);
-      previewPlayer.setVolume(vol, prev.muted);
-      return { ...prev, volume: vol };
-    });
-  }, []);
+  const setVolume = useCallback(
+    (vol: number) => {
+      if (playerRef.current.activeDeviceId === TV_CAST_DEVICE_ID && tvCastRoomIdRef.current) {
+        sendTvCommand({ action: 'set_volume', volume: vol });
+        setPlayer((prev) => ({ ...prev, volume: vol, muted: vol > 0 ? false : prev.muted }));
+        return;
+      }
+      setPlayer((prev) => {
+        audioEngine.setVolume(vol, prev.muted);
+        youtubePlayer.setVolume(vol, prev.muted);
+        previewPlayer.setVolume(vol, prev.muted);
+        return { ...prev, volume: vol };
+      });
+    },
+    [sendTvCommand]
+  );
 
   const toggleMute = useCallback(() => {
+    const nextMuted = !playerRef.current.muted;
+    if (playerRef.current.activeDeviceId === TV_CAST_DEVICE_ID && tvCastRoomIdRef.current) {
+      sendTvCommand({ action: 'set_mute', muted: nextMuted });
+      setPlayer((prev) => ({ ...prev, muted: nextMuted }));
+      return;
+    }
     setPlayer((prev) => {
       const muted = !prev.muted;
       audioEngine.setVolume(prev.volume, muted);
@@ -4704,39 +5275,53 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       previewPlayer.setVolume(prev.volume, muted);
       return { ...prev, muted };
     });
-  }, []);
+  }, [sendTvCommand]);
 
   const toggleShuffle = useCallback(() => {
-    setPlayer((prev) => ({ ...prev, shuffle: !prev.shuffle }));
-  }, []);
+    const nextShuffle = !playerRef.current.shuffle;
+    if (playerRef.current.activeDeviceId === TV_CAST_DEVICE_ID && tvCastRoomIdRef.current) {
+      sendTvCommand({ action: 'toggle_shuffle', shuffle: nextShuffle });
+    }
+    setPlayer((prev) => ({ ...prev, shuffle: nextShuffle }));
+  }, [sendTvCommand]);
 
   const cycleRepeat = useCallback(() => {
-    setPlayer((prev) => {
-      const next: PlayerState['repeat'] = prev.repeat === 'off' ? 'all' : prev.repeat === 'all' ? 'one' : 'off';
-      return { ...prev, repeat: next };
-    });
-  }, []);
+    const curr = playerRef.current.repeat;
+    const next: PlayerState['repeat'] = curr === 'off' ? 'all' : curr === 'all' ? 'one' : 'off';
+    if (playerRef.current.activeDeviceId === TV_CAST_DEVICE_ID && tvCastRoomIdRef.current) {
+      sendTvCommand({ action: 'cycle_repeat', repeat: next });
+    }
+    setPlayer((prev) => ({ ...prev, repeat: next }));
+  }, [sendTvCommand]);
 
   const setPlayerInstrument = useCallback(
     (inst: InstrumentType) => {
       const nextState: PlayerState = { ...playerRef.current, activeInstrument: inst };
       setPlayer(nextState);
+      if (nextState.activeDeviceId === TV_CAST_DEVICE_ID && tvCastRoomIdRef.current) {
+        sendTvCommand({ action: 'set_instrument', instrument: inst });
+        return;
+      }
       if (nextState.currentSongId) {
         syncPlaybackToCloud(nextState);
       }
     },
-    [syncPlaybackToCloud]
+    [syncPlaybackToCloud, sendTvCommand]
   );
 
   const setPlayerTranspose = useCallback(
     (steps: number) => {
       const nextState: PlayerState = { ...playerRef.current, transposeSteps: steps };
       setPlayer(nextState);
+      if (nextState.activeDeviceId === TV_CAST_DEVICE_ID && tvCastRoomIdRef.current) {
+        sendTvCommand({ action: 'set_transpose', steps });
+        return;
+      }
       if (nextState.currentSongId) {
         syncPlaybackToCloud(nextState);
       }
     },
-    [syncPlaybackToCloud]
+    [syncPlaybackToCloud, sendTvCommand]
   );
 
   const setLoopRange = useCallback((startSec: number | null, endSec: number | null) => {
@@ -5159,6 +5744,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     localDevice,
     syncDevices,
     switchPlaybackDevice,
+    tvCastStatus,
+    tvCastRoomId,
+    tvCastError,
+    tvRoomState,
+    isCastingToTv,
+    connectToTvRoom,
+    disconnectTvRoom,
+    toggleTvLyrics,
+    openTvReceiverView,
     playSong,
     playPlaylist,
     togglePlayPause,

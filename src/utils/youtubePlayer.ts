@@ -61,6 +61,7 @@ class StudioYoutubePlayer {
   private apiPromise: Promise<YTGlobal> | null = null;
   private isReady = false;
   private activeVideoId: string | null = null;
+  private activeSlotId = 'studio-yt-player-slot';
   private callbacks: YoutubeControllerCallbacks = {};
   private pendingVolume = 75;
   private pendingMuted = false;
@@ -105,7 +106,8 @@ class StudioYoutubePlayer {
     volume: number,
     muted: boolean,
     callbacks: YoutubeControllerCallbacks,
-    startSec = 0
+    startSec = 0,
+    slotId = 'studio-yt-player-slot'
   ): Promise<boolean> {
     this.pauseInline();
     this.callbacks = callbacks;
@@ -115,8 +117,18 @@ class StudioYoutubePlayer {
 
     try {
       const YT = await this.loadApi();
-      const host = document.getElementById('studio-yt-player-slot');
+      const host = document.getElementById(slotId);
       if (!host) return false;
+
+      if (this.player && this.activeSlotId !== slotId) {
+        try {
+          this.player.destroy();
+        } catch {
+          // ignore
+        }
+        this.player = null;
+        this.isReady = false;
+      }
 
       if (this.player && this.isReady) {
         if (this.activeVideoId !== videoId) {
@@ -146,8 +158,9 @@ class StudioYoutubePlayer {
         this.player = null;
       }
 
+      this.activeSlotId = slotId;
       this.activeVideoId = videoId;
-      this.player = new YT.Player('studio-yt-player-slot', {
+      this.player = new YT.Player(slotId, {
         width: '100%',
         height: '100%',
         videoId,

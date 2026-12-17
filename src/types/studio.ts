@@ -43,7 +43,8 @@ export type AppRoute =
   | { page: 'library'; tab?: 'playlists' | 'favorites' | 'history' }
   | { page: 'profile' }
   | { page: 'settings' }
-  | { page: 'about' };
+  | { page: 'about' }
+  | { page: 'tv'; room?: string };
 
 export interface SongLine {
   chords?: string;
@@ -316,7 +317,7 @@ export interface ModerationReport {
   createdAt: string;
 }
 
-export type PlaybackDeviceType = 'mobile' | 'desktop';
+export type PlaybackDeviceType = 'mobile' | 'desktop' | 'tv';
 
 export interface PlaybackDeviceEntry {
   id: string;
