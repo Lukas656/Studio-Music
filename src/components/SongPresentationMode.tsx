@@ -181,15 +181,15 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
   chordShapeSemitones,
   simplified,
   onToggleSimplified,
-  lyricsOnly,
-  onToggleLyricsOnly,
-  showMelodyNotes,
-  onToggleMelodyNotes,
+  lyricsOnly: _initialLyricsOnly,
+  onToggleLyricsOnly: _parentToggleLyricsOnly,
+  showMelodyNotes: _initialShowMelodyNotes,
+  onToggleMelodyNotes: _parentToggleMelodyNotes,
   melodyStaffData,
   staffRate,
   onChangeStaffRate,
-  splitColumns,
-  onToggleSplitColumns,
+  splitColumns: _initialSplitColumns,
+  onToggleSplitColumns: _parentToggleSplitColumns,
   autoScroll,
   onToggleAutoScroll,
   scrollSpeed,
@@ -241,8 +241,14 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
     showToast,
   } = useStudio();
 
-  const [showControls, setShowControls] = useState(true);
+  const [showControls, setShowControls] = useState(false);
   const [showChordsStrip, setShowChordsStrip] = useState(false);
+  const [lyricsOnly, setLyricsOnly] = useState(true);
+  const [showMelodyNotes, setShowMelodyNotes] = useState(false);
+  const [splitColumns, setSplitColumns] = useState(false);
+  const onToggleLyricsOnly = () => setLyricsOnly((v) => !v);
+  const onToggleMelodyNotes = () => setShowMelodyNotes((v) => !v);
+  const onToggleSplitColumns = () => setSplitColumns((v) => !v);
   const [stageScale, setStageScale] = useState<StageTextScale>('lg');
   const [focusedLineKey, setFocusedLineKey] = useState<string | null>(null);
   const [openMenu, setOpenMenu] = useState<'key' | 'capo' | 'pad' | 'sync' | null>(null);

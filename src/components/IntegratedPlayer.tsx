@@ -7,6 +7,7 @@ import {
   Maximize2,
   Minus,
   Monitor,
+  MoreVertical,
   Pause,
   Play,
   Plus,
@@ -70,11 +71,13 @@ export const IntegratedPlayer: React.FC = () => {
 
   const [queueOpen, setQueueOpen] = useState(false);
   const [deviceMenuOpen, setDeviceMenuOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [videoDismissedWhilePaused, setVideoDismissedWhilePaused] = useState(false);
   const [isDraggingVideo, setIsDraggingVideo] = useState(false);
   const [isResizingVideo, setIsResizingVideo] = useState(false);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const deviceMenuRef = useRef<HTMLDivElement | null>(null);
+  const mobileMoreRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<{
     active: boolean;
     startClientX: number;
@@ -281,6 +284,21 @@ export const IntegratedPlayer: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleOutside);
   }, [deviceMenuOpen]);
 
+  useEffect(() => {
+    if (!mobileMoreOpen) return;
+    const handleOutside = (ev: MouseEvent) => {
+      if (
+        mobileMoreRef.current &&
+        ev.target instanceof Node &&
+        !mobileMoreRef.current.contains(ev.target)
+      ) {
+        setMobileMoreOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [mobileMoreOpen]);
+
   const handleVideoHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const frame = frameRef.current;
@@ -337,7 +355,9 @@ export const IntegratedPlayer: React.FC = () => {
   const activeDeviceName = player.activeDeviceName || localDevice.name;
   const activeDeviceType = player.activeDeviceType || localDevice.type;
   const activeDeviceIsMobile = activeDeviceType === 'mobile';
-  const overlayBottomClass = isRemotePlaying ? 'bottom-28' : 'bottom-24';
+  const overlayBottomClass = isRemotePlaying
+    ? 'bottom-[7.75rem] sm:bottom-28'
+    : 'bottom-[5.75rem] sm:bottom-24';
 
   const defaultVideoWidth =
     typeof window !== 'undefined' && window.innerWidth < 640 ? 260 : 356;
@@ -681,7 +701,7 @@ export const IntegratedPlayer: React.FC = () => {
 
       {/* Remote Playback Indicator Strip when playing on another device */}
       {isRemotePlaying && (
-        <div className="no-print fixed bottom-20 inset-x-0 z-30 h-8 bg-violet-600 text-white px-3 sm:px-6 flex items-center justify-between gap-3 text-xs shadow-sm">
+        <div className="no-print fixed bottom-[5.25rem] sm:bottom-20 inset-x-0 z-30 h-8 bg-violet-600 text-white px-3 sm:px-6 flex items-center justify-between gap-3 text-xs shadow-sm">
           <div className="flex items-center gap-2 min-w-0">
             {activeDeviceIsMobile ? (
               <Smartphone className="w-3.5 h-3.5 shrink-0" />
@@ -713,36 +733,208 @@ export const IntegratedPlayer: React.FC = () => {
         </div>
       )}
 
+      {/* Mobile Grouped Options Popover */}
+      {mobileMoreOpen && currentSong && (
+        <div
+          ref={mobileMoreRef}
+          className={`no-print sm:hidden fixed ${overlayBottomClass} right-3 z-40 w-[min(17.5rem,calc(100vw-1.5rem))] rounded-2xl border border-zinc-200 dark:border-[#2C253D] bg-white dark:bg-[#161321] shadow-2xl overflow-hidden`}
+        >
+          <div className="flex items-center justify-between px-4 py-2.5 border-b border-zinc-200 dark:border-[#2A2438]">
+            <span className="font-display font-semibold text-xs uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+              Opções do player
+            </span>
+            <button
+              type="button"
+              onClick={() => setMobileMoreOpen(false)}
+              className="p-1 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-white cursor-pointer"
+              aria-label={t.modals.close}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="p-2 space-y-1">
+            {/* Shuffle & Repeat row */}
+            <div className="grid grid-cols-2 gap-1.5 pb-1.5 mb-1 border-b border-zinc-100 dark:border-[#231E30]">
+              <button
+                type="button"
+                onClick={toggleShuffle}
+                className={`min-h-10 px-3 rounded-xl flex items-center justify-center gap-2 text-xs font-medium transition-colors cursor-pointer ${
+                  player.shuffle
+                    ? 'bg-violet-500/15 text-violet-600 dark:text-violet-300'
+                    : 'text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/5'
+                }`}
+              >
+                <Shuffle className="w-4 h-4" />
+                <span>{t.player.shuffle}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={cycleRepeat}
+                className={`min-h-10 px-3 rounded-xl flex items-center justify-center gap-2 text-xs font-medium transition-colors cursor-pointer ${
+                  player.repeat !== 'off'
+                    ? 'bg-violet-500/15 text-violet-600 dark:text-violet-300'
+                    : 'text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/5'
+                }`}
+              >
+                {player.repeat === 'one' ? (
+                  <Repeat1 className="w-4 h-4" />
+                ) : (
+                  <Repeat className="w-4 h-4" />
+                )}
+                <span>
+                  {player.repeat === 'one'
+                    ? 'Repetir 1'
+                    : player.repeat === 'all'
+                    ? 'Repetir'
+                    : 'Repetir off'}
+                </span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                setQueueOpen(false);
+                setDeviceMenuOpen(true);
+              }}
+              className="w-full min-h-11 px-3 rounded-xl flex items-center gap-3 text-left text-sm text-zinc-800 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-white/5 cursor-pointer"
+            >
+              {activeDeviceIsMobile ? (
+                <Smartphone className="w-4 h-4 text-violet-500 shrink-0" />
+              ) : (
+                <Monitor className="w-4 h-4 text-violet-500 shrink-0" />
+              )}
+              <span className="truncate flex-1">
+                {isRemotePlaying ? `Tocando em ${activeDeviceName}` : 'Dispositivos e controle'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                if (isPreviewMode) {
+                  showToast('Faça login para assistir ao vídeo e ouvir a música completa.', 4200);
+                  return;
+                }
+                if (!showVisibleYoutubeFrame) {
+                  setVideoDismissedWhilePaused(false);
+                  if (!player.isPlaying) togglePlayPause();
+                  return;
+                }
+                const nextW =
+                  resolvedVideoWidth < 310
+                    ? clampVideoWidth(356)
+                    : resolvedVideoWidth < 460
+                    ? clampVideoWidth(520)
+                    : clampVideoWidth(240);
+                setCustomVideoWidth(nextW);
+                if (miniVideoPos) {
+                  setMiniVideoPos((prev) =>
+                    prev
+                      ? clampMiniVideoPos(prev.x, prev.y, nextW, Math.round((nextW * 9) / 16) + 30)
+                      : prev
+                  );
+                }
+              }}
+              className="w-full min-h-11 px-3 rounded-xl flex items-center gap-3 text-left text-sm text-zinc-800 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-white/5 cursor-pointer"
+            >
+              <Video
+                className={`w-4 h-4 shrink-0 ${
+                  showVisibleYoutubeFrame && !isPreviewMode ? 'text-violet-500' : 'text-zinc-500'
+                }`}
+              />
+              <span className="truncate flex-1">
+                {showVisibleYoutubeFrame && !isPreviewMode
+                  ? 'Alternar tamanho do vídeo'
+                  : 'Mostrar vídeo do YouTube'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                setDeviceMenuOpen(false);
+                setQueueOpen(true);
+              }}
+              className="w-full min-h-11 px-3 rounded-xl flex items-center gap-3 text-left text-sm text-zinc-800 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-white/5 cursor-pointer"
+            >
+              <ListMusic className="w-4 h-4 text-violet-500 shrink-0" />
+              <span className="truncate flex-1">{t.player.queue}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                setDeviceMenuOpen(false);
+                setQueueOpen(false);
+                openPresentationMode(currentSong.id, player.activeInstrument);
+              }}
+              className="w-full min-h-11 px-3 rounded-xl flex items-center gap-3 text-left text-sm text-zinc-800 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-white/5 cursor-pointer"
+            >
+              <Maximize2 className="w-4 h-4 text-violet-500 shrink-0" />
+              <span className="truncate flex-1">Modo Apresentação</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                navigate({
+                  page: 'song',
+                  songId: currentSong.id,
+                  instrument: player.activeInstrument,
+                });
+              }}
+              className="w-full min-h-11 px-3 rounded-xl flex items-center gap-3 text-left text-sm text-zinc-800 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-white/5 cursor-pointer"
+            >
+              <ExternalLink className="w-4 h-4 text-violet-500 shrink-0" />
+              <span className="truncate flex-1">{t.player.openSong}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Persistent Bottom Integrated Player Bar (hidden while Full-Page Presentation handles the bottom bar) */}
       <footer
-        className={`no-print fixed bottom-0 inset-x-0 z-30 h-20 border-t border-zinc-200 dark:border-[#252035] bg-white/95 dark:bg-[#100E17]/95 backdrop-blur-md px-2.5 sm:px-6 items-center justify-between gap-2 sm:gap-3 ${
+        className={`no-print fixed bottom-0 inset-x-0 z-30 h-[5.25rem] sm:h-20 border-t border-zinc-200 dark:border-[#252035] bg-white/95 dark:bg-[#100E17]/95 backdrop-blur-md px-3 sm:px-6 flex-col justify-center gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-3 ${
           presentationMode ? 'hidden' : 'flex'
         }`}
       >
-        {/* Track Info */}
-        <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0 sm:flex-none sm:w-64 lg:w-72">
-          {currentSong ? (
-            <>
-              <button
-                type="button"
-                onClick={() =>
-                  navigate({
-                    page: 'song',
-                    songId: currentSong.id,
-                    instrument: player.activeInstrument,
-                  })
-                }
-                className="shrink-0 cursor-pointer group relative"
-                title={t.player.openSong}
-              >
-                <SafeArtwork
-                  src={currentSong.coverImage}
-                  alt={currentSong.title}
-                  accentColor={currentSong.coverAccent}
-                  className="w-10 h-10 sm:w-12 sm:h-12"
-                />
-              </button>
-              <div className="flex-1 min-w-0">
+        {/* Mobile-only top progress bar with time labels */}
+        <div className="sm:hidden w-full flex items-center gap-2">
+          <span className="text-[10px] font-mono-chord text-zinc-500 dark:text-zinc-400 w-8 text-right shrink-0">
+            {formatDuration(player.currentTimeSec)}
+          </span>
+          <input
+            type="range"
+            min={0}
+            max={player.durationSec || 100}
+            value={player.currentTimeSec}
+            onChange={(e) => seekTo(Number(e.target.value))}
+            disabled={!currentSong}
+            aria-label="Progresso da música"
+            className="w-full h-1.5 accent-violet-600 bg-zinc-200 dark:bg-zinc-800 rounded-lg cursor-pointer"
+            style={{
+              backgroundImage: `linear-gradient(to right, #7C3AED ${progressPct}%, transparent ${progressPct}%)`,
+            }}
+          />
+          <span className="text-[10px] font-mono-chord text-zinc-500 dark:text-zinc-400 w-8 shrink-0">
+            {formatDuration(player.durationSec)}
+          </span>
+        </div>
+
+        {/* Main row on mobile / full bar on desktop */}
+        <div className="w-full flex items-center justify-between gap-2 sm:gap-3">
+          {/* Track Info */}
+          <div className="flex items-center gap-2.5 sm:gap-3 flex-1 min-w-0 sm:flex-none sm:w-64 lg:w-72">
+            {currentSong ? (
+              <>
                 <button
                   type="button"
                   onClick={() =>
@@ -752,275 +944,321 @@ export const IntegratedPlayer: React.FC = () => {
                       instrument: player.activeInstrument,
                     })
                   }
-                  className="w-full text-xs sm:text-sm font-display font-semibold text-zinc-900 dark:text-white hover:text-violet-600 dark:hover:text-violet-400 truncate block text-left cursor-pointer"
+                  className="shrink-0 cursor-pointer group relative"
+                  title={t.player.openSong}
                 >
-                  {currentSong.title}
+                  <SafeArtwork
+                    src={currentSong.coverImage}
+                    alt={currentSong.title}
+                    accentColor={currentSong.coverAccent}
+                    className="w-10 h-10 sm:w-12 sm:h-12"
+                  />
                 </button>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
-                  {currentSong.artistName} ·{' '}
-                  {isPreviewMode ? 'Prévia (30s)' : 'YouTube · Vídeo Completo'} ·{' '}
-                  <span className="font-mono-chord text-violet-600 dark:text-violet-400 font-semibold">
-                    {activeKey}
-                  </span>
-                  {isPreviewMode && (
-                    <button
-                      type="button"
-                      onClick={() => setAuthModalOpen(true)}
-                      className="ml-2 text-[11px] font-semibold text-violet-600 dark:text-violet-400 hover:underline cursor-pointer"
-                    >
-                      Entrar
-                    </button>
-                  )}
-                </p>
-              </div>
-            </>
-          ) : null}
-        </div>
+                <div className="flex-1 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigate({
+                        page: 'song',
+                        songId: currentSong.id,
+                        instrument: player.activeInstrument,
+                      })
+                    }
+                    className="w-full text-xs sm:text-sm font-display font-semibold text-zinc-900 dark:text-white hover:text-violet-600 dark:hover:text-violet-400 truncate block text-left cursor-pointer"
+                  >
+                    {currentSong.title}
+                  </button>
+                  <p className="text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                    {currentSong.artistName}
+                    <span className="hidden sm:inline">
+                      {' '}· {isPreviewMode ? 'Prévia (30s)' : 'YouTube · Vídeo Completo'} ·{' '}
+                    </span>
+                    <span className="sm:hidden"> · </span>
+                    <span className="font-mono-chord text-violet-600 dark:text-violet-400 font-semibold">
+                      {activeKey}
+                    </span>
+                    {isPreviewMode && (
+                      <button
+                        type="button"
+                        onClick={() => setAuthModalOpen(true)}
+                        className="ml-2 text-[11px] font-semibold text-violet-600 dark:text-violet-400 hover:underline cursor-pointer"
+                      >
+                        Entrar
+                      </button>
+                    )}
+                  </p>
+                </div>
+              </>
+            ) : null}
+          </div>
 
-        {/* Center Controls + Scrub */}
-        <div className="flex-1 min-w-0 max-w-xl flex flex-col items-center justify-center gap-1">
-          <div className="flex items-center gap-2 sm:gap-4">
+          {/* Center Controls + Scrub (scrub visible sm+ only) */}
+          <div className="shrink-0 sm:flex-1 sm:min-w-0 sm:max-w-xl flex flex-col items-center justify-center gap-1">
+            <div className="flex items-center gap-0.5 sm:gap-4">
+              <button
+                type="button"
+                onClick={toggleShuffle}
+                className={`hidden sm:inline-flex p-1.5 rounded-lg transition-colors cursor-pointer ${
+                  player.shuffle
+                    ? 'text-violet-600 dark:text-violet-400 bg-violet-500/10'
+                    : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
+                }`}
+                title={t.player.shuffle}
+              >
+                <Shuffle className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={prevTrack}
+                disabled={!currentSong}
+                className="p-1.5 rounded-lg text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-40 cursor-pointer"
+                title={t.player.previous}
+                aria-label={t.player.previous}
+              >
+                <SkipBack className="w-4 h-4 sm:w-5 sm:h-5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={togglePlayPause}
+                disabled={!currentSong}
+                className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-violet-600 hover:bg-violet-500 text-white flex items-center justify-center transition-colors disabled:opacity-40 cursor-pointer shrink-0"
+                title={player.isPlaying ? t.player.pause : t.player.play}
+                aria-label={player.isPlaying ? t.player.pause : t.player.play}
+              >
+                {player.isPlaying ? (
+                  <Pause className="w-4 h-4 sm:w-5 sm:h-5" />
+                ) : (
+                  <Play className="w-4 h-4 sm:w-5 sm:h-5 ml-0.5" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={nextTrack}
+                disabled={!currentSong}
+                className="p-1.5 rounded-lg text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-40 cursor-pointer"
+                title={t.player.next}
+                aria-label={t.player.next}
+              >
+                <SkipForward className="w-4 h-4 sm:w-5 sm:h-5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={cycleRepeat}
+                className={`hidden sm:inline-flex p-1.5 rounded-lg transition-colors cursor-pointer ${
+                  player.repeat !== 'off'
+                    ? 'text-violet-600 dark:text-violet-400 bg-violet-500/10'
+                    : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
+                }`}
+                title={
+                  player.repeat === 'one'
+                    ? t.player.repeatOne
+                    : player.repeat === 'all'
+                    ? t.player.repeatAll
+                    : t.player.repeatOff
+                }
+              >
+                {player.repeat === 'one' ? <Repeat1 className="w-4 h-4" /> : <Repeat className="w-4 h-4" />}
+              </button>
+            </div>
+
+            <div className="hidden sm:flex w-full items-center gap-2">
+              <span className="text-[11px] font-mono-chord text-zinc-500 dark:text-zinc-400 w-9 text-right">
+                {formatDuration(player.currentTimeSec)}
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={player.durationSec || 100}
+                value={player.currentTimeSec}
+                onChange={(e) => seekTo(Number(e.target.value))}
+                disabled={!currentSong}
+                aria-label="Progresso da música"
+                className="w-full h-1.5 accent-violet-600 bg-zinc-200 dark:bg-zinc-800 rounded-lg cursor-pointer"
+                style={{
+                  backgroundImage: `linear-gradient(to right, #7C3AED ${progressPct}%, transparent ${progressPct}%)`,
+                }}
+              />
+              <span className="text-[11px] font-mono-chord text-zinc-500 dark:text-zinc-400 w-9">
+                {formatDuration(player.durationSec)}
+              </span>
+            </div>
+          </div>
+
+          {/* Right Controls: Mobile groups secondary actions into More menu; Desktop shows full bar */}
+          <div className="flex items-center justify-end gap-0.5 sm:gap-1.5 shrink-0 sm:w-72">
             <button
               type="button"
-              onClick={toggleShuffle}
-              className={`hidden sm:inline-flex p-1.5 rounded-lg transition-colors cursor-pointer ${
-                player.shuffle
-                  ? 'text-violet-600 dark:text-violet-400 bg-violet-500/10'
-                  : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
-              }`}
-              title={t.player.shuffle}
+              onClick={() =>
+                navigate({
+                  page: 'song',
+                  songId: currentSong.id,
+                  instrument: player.activeInstrument,
+                })
+              }
+              className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-zinc-200 dark:border-[#2E2740] text-zinc-700 dark:text-zinc-200 hover:border-violet-500 cursor-pointer"
             >
-              <Shuffle className="w-4 h-4" />
+              <ExternalLink className="w-3.5 h-3.5" />
+              {t.player.openSong}
             </button>
 
-            <button
-              type="button"
-              onClick={prevTrack}
-              disabled={!currentSong}
-              className="p-1.5 rounded-lg text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-40 cursor-pointer"
-              title={t.player.previous}
-            >
-              <SkipBack className="w-4 h-4 sm:w-5 sm:h-5" />
-            </button>
+            <div className="hidden lg:flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={toggleMute}
+                className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+              >
+                {player.muted || player.volume === 0 ? (
+                  <VolumeX className="w-4 h-4" />
+                ) : (
+                  <Volume2 className="w-4 h-4" />
+                )}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={player.muted ? 0 : player.volume}
+                onChange={(e) => setVolume(Number(e.target.value))}
+                aria-label="Volume"
+                className="w-16 h-1.5 accent-violet-600 cursor-pointer"
+              />
+            </div>
 
             <button
               type="button"
-              onClick={togglePlayPause}
-              disabled={!currentSong}
-              className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-violet-600 hover:bg-violet-500 text-white flex items-center justify-center transition-colors disabled:opacity-40 cursor-pointer"
-              title={player.isPlaying ? t.player.pause : t.player.play}
-            >
-              {player.isPlaying ? (
-                <Pause className="w-4 h-4 sm:w-5 sm:h-5" />
-              ) : (
-                <Play className="w-4 h-4 sm:w-5 sm:h-5 ml-0.5" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={nextTrack}
-              disabled={!currentSong}
-              className="p-1.5 rounded-lg text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-40 cursor-pointer"
-              title={t.player.next}
-            >
-              <SkipForward className="w-4 h-4 sm:w-5 sm:h-5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={cycleRepeat}
-              className={`hidden sm:inline-flex p-1.5 rounded-lg transition-colors cursor-pointer ${
-                player.repeat !== 'off'
-                  ? 'text-violet-600 dark:text-violet-400 bg-violet-500/10'
-                  : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
+              onClick={() => {
+                setQueueOpen(false);
+                setDeviceMenuOpen((v) => !v);
+              }}
+              className={`hidden sm:inline-flex p-2 rounded-lg transition-colors cursor-pointer relative ${
+                deviceMenuOpen || isRemotePlaying
+                  ? 'bg-violet-600 text-white'
+                  : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10'
               }`}
               title={
-                player.repeat === 'one'
-                  ? t.player.repeatOne
-                  : player.repeat === 'all'
-                  ? t.player.repeatAll
-                  : t.player.repeatOff
+                isRemotePlaying
+                  ? `Tocando em ${activeDeviceName} (clique para alternar)`
+                  : 'Controle pelo celular ou alternar dispositivo'
               }
+              aria-label="Controle pelo celular ou alternar dispositivo"
             >
-              {player.repeat === 'one' ? <Repeat1 className="w-4 h-4" /> : <Repeat className="w-4 h-4" />}
-            </button>
-          </div>
-
-          <div className="w-full flex items-center gap-2">
-            <span className="text-[11px] font-mono-chord text-zinc-500 dark:text-zinc-400 w-9 text-right">
-              {formatDuration(player.currentTimeSec)}
-            </span>
-            <input
-              type="range"
-              min={0}
-              max={player.durationSec || 100}
-              value={player.currentTimeSec}
-              onChange={(e) => seekTo(Number(e.target.value))}
-              disabled={!currentSong}
-              aria-label="Progresso da música"
-              className="w-full h-1.5 accent-violet-600 bg-zinc-200 dark:bg-zinc-800 rounded-lg cursor-pointer"
-              style={{
-                backgroundImage: `linear-gradient(to right, #7C3AED ${progressPct}%, transparent ${progressPct}%)`,
-              }}
-            />
-            <span className="text-[11px] font-mono-chord text-zinc-500 dark:text-zinc-400 w-9">
-              {formatDuration(player.durationSec)}
-            </span>
-          </div>
-        </div>
-
-        {/* Right Controls: Open Song, Volume, Devices, Mini-Video, Queue & Close */}
-        <div className="flex items-center justify-end gap-0.5 sm:gap-1.5 shrink-0 sm:w-72">
-          <button
-            type="button"
-            onClick={() =>
-              navigate({
-                page: 'song',
-                songId: currentSong.id,
-                instrument: player.activeInstrument,
-              })
-            }
-            className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-zinc-200 dark:border-[#2E2740] text-zinc-700 dark:text-zinc-200 hover:border-violet-500 cursor-pointer"
-          >
-            <ExternalLink className="w-3.5 h-3.5" />
-            {t.player.openSong}
-          </button>
-
-          <div className="hidden lg:flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={toggleMute}
-              className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
-            >
-              {player.muted || player.volume === 0 ? (
-                <VolumeX className="w-4 h-4" />
+              {activeDeviceIsMobile ? (
+                <Smartphone className="w-4 h-4" />
               ) : (
-                <Volume2 className="w-4 h-4" />
+                <Monitor className="w-4 h-4" />
               )}
             </button>
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.05}
-              value={player.muted ? 0 : player.volume}
-              onChange={(e) => setVolume(Number(e.target.value))}
-              aria-label="Volume"
-              className="w-16 h-1.5 accent-violet-600 cursor-pointer"
-            />
-          </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setQueueOpen(false);
-              setDeviceMenuOpen((v) => !v);
-            }}
-            className={`p-2 rounded-lg transition-colors cursor-pointer relative ${
-              deviceMenuOpen || isRemotePlaying
-                ? 'bg-violet-600 text-white'
-                : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10'
-            }`}
-            title={
-              isRemotePlaying
-                ? `Tocando em ${activeDeviceName} (clique para alternar)`
-                : 'Controle pelo celular ou alternar dispositivo'
-            }
-            aria-label="Controle pelo celular ou alternar dispositivo"
-          >
-            {activeDeviceIsMobile ? (
-              <Smartphone className="w-4 h-4" />
-            ) : (
-              <Monitor className="w-4 h-4" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (isPreviewMode) {
-                showToast('Faça login para assistir ao vídeo e ouvir a música completa.', 4200);
-                return;
-              }
-              if (!showVisibleYoutubeFrame) {
-                setVideoDismissedWhilePaused(false);
-                if (!player.isPlaying) {
-                  togglePlayPause();
+            <button
+              type="button"
+              onClick={() => {
+                if (isPreviewMode) {
+                  showToast('Faça login para assistir ao vídeo e ouvir a música completa.', 4200);
+                  return;
                 }
-                return;
+                if (!showVisibleYoutubeFrame) {
+                  setVideoDismissedWhilePaused(false);
+                  if (!player.isPlaying) {
+                    togglePlayPause();
+                  }
+                  return;
+                }
+                const nextW =
+                  resolvedVideoWidth < 310
+                    ? clampVideoWidth(356)
+                    : resolvedVideoWidth < 460
+                    ? clampVideoWidth(520)
+                    : clampVideoWidth(240);
+                setCustomVideoWidth(nextW);
+                if (miniVideoPos) {
+                  setMiniVideoPos((prev) =>
+                    prev
+                      ? clampMiniVideoPos(prev.x, prev.y, nextW, Math.round((nextW * 9) / 16) + 30)
+                      : prev
+                  );
+                }
+              }}
+              className={`hidden sm:inline-flex p-2 rounded-lg transition-colors cursor-pointer ${
+                showVisibleYoutubeFrame && !isPreviewMode
+                  ? 'bg-violet-600 text-white'
+                  : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10'
+              }`}
+              title={
+                isPreviewMode
+                  ? 'Faça login para assistir ao vídeo completo'
+                  : !showVisibleYoutubeFrame
+                  ? 'Abrir vídeo do YouTube e reproduzir'
+                  : 'Alternar tamanho do vídeo (ou arraste os cantos da janela)'
               }
-              const nextW =
-                resolvedVideoWidth < 310
-                  ? clampVideoWidth(356)
-                  : resolvedVideoWidth < 460
-                  ? clampVideoWidth(520)
-                  : clampVideoWidth(240);
-              setCustomVideoWidth(nextW);
-              if (miniVideoPos) {
-                setMiniVideoPos((prev) =>
-                  prev
-                    ? clampMiniVideoPos(prev.x, prev.y, nextW, Math.round((nextW * 9) / 16) + 30)
-                    : prev
-                );
-              }
-            }}
-            className={`p-2 rounded-lg transition-colors cursor-pointer ${
-              showVisibleYoutubeFrame && !isPreviewMode
-                ? 'bg-violet-600 text-white'
-                : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10'
-            }`}
-            title={
-              isPreviewMode
-                ? 'Faça login para assistir ao vídeo completo'
-                : !showVisibleYoutubeFrame
-                ? 'Abrir vídeo do YouTube e reproduzir'
-                : 'Alternar tamanho do vídeo (ou arraste os cantos da janela)'
-            }
-            aria-label="Controle de tamanho e exibição do vídeo do YouTube"
-          >
-            <Video className="w-4 h-4" />
-          </button>
+              aria-label="Controle de tamanho e exibição do vídeo do YouTube"
+            >
+              <Video className="w-4 h-4" />
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setDeviceMenuOpen(false);
-              setQueueOpen((v) => !v);
-            }}
-            className={`p-2 rounded-lg transition-colors cursor-pointer ${
-              queueOpen
-                ? 'bg-violet-600 text-white'
-                : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10'
-            }`}
-            title={t.player.queue}
-          >
-            <ListMusic className="w-4 h-4" />
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDeviceMenuOpen(false);
+                setQueueOpen((v) => !v);
+              }}
+              className={`hidden sm:inline-flex p-2 rounded-lg transition-colors cursor-pointer ${
+                queueOpen
+                  ? 'bg-violet-600 text-white'
+                  : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10'
+              }`}
+              title={t.player.queue}
+            >
+              <ListMusic className="w-4 h-4" />
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setDeviceMenuOpen(false);
-              setQueueOpen(false);
-              openPresentationMode(currentSong.id, player.activeInstrument);
-            }}
-            className="p-2 rounded-lg text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10 hover:text-violet-600 dark:hover:text-violet-400 transition-colors cursor-pointer"
-            title="Modo Apresentação (Letra em foco)"
-            aria-label="Modo Apresentação"
-          >
-            <Maximize2 className="w-4 h-4" />
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDeviceMenuOpen(false);
+                setQueueOpen(false);
+                openPresentationMode(currentSong.id, player.activeInstrument);
+              }}
+              className="hidden sm:inline-flex p-2 rounded-lg text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10 hover:text-violet-600 dark:hover:text-violet-400 transition-colors cursor-pointer"
+              title="Modo Apresentação (Letra em foco)"
+              aria-label="Modo Apresentação"
+            >
+              <Maximize2 className="w-4 h-4" />
+            </button>
 
-          <button
-            type="button"
-            onClick={stopAndClosePlayer}
-            className="p-2 rounded-lg text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 transition-colors cursor-pointer"
-            title={t.modals.close}
-            aria-label={t.modals.close}
-          >
-            <X className="w-4 h-4" />
-          </button>
+            {/* Mobile-only grouped options trigger */}
+            <button
+              type="button"
+              onClick={() => {
+                setDeviceMenuOpen(false);
+                setQueueOpen(false);
+                setMobileMoreOpen((v) => !v);
+              }}
+              className={`sm:hidden p-1.5 rounded-lg transition-colors cursor-pointer ${
+                mobileMoreOpen || deviceMenuOpen || queueOpen
+                  ? 'bg-violet-600 text-white'
+                  : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10'
+              }`}
+              title="Mais opções"
+              aria-label="Mais opções do player"
+            >
+              <MoreVertical className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={stopAndClosePlayer}
+              className="p-1.5 sm:p-2 rounded-lg text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 transition-colors cursor-pointer"
+              title={t.modals.close}
+              aria-label={t.modals.close}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </footer>
     </>
