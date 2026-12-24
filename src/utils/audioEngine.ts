@@ -97,14 +97,50 @@ interface ActivePadVoice {
   gain: GainNode;
   filter: BiquadFilterNode;
   oscillators: OscillatorNode[];
+  panners: StereoPannerNode[];
   lfo: OscillatorNode;
   cleanupTimer: number | null;
+}
+
+/**
+ * Generates a smooth stereo hall/ambient impulse response for lush worship pads.
+ */
+function createAmbientReverbImpulse(
+  ctx: AudioContext,
+  durationSec = 2.6,
+  decay = 2.8
+): AudioBuffer {
+  const sampleRate = ctx.sampleRate;
+  const length = Math.max(1, Math.floor(sampleRate * durationSec));
+  const impulse = ctx.createBuffer(2, length, sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const channelData = impulse.getChannelData(ch);
+    let lp = 0;
+    for (let i = 0; i < length; i++) {
+      const t = i / length;
+      // Soft fade-in over first ~20ms to avoid pre-delay slap
+      const fadeIn = Math.min(1, i / (sampleRate * 0.022));
+      const envelope = fadeIn * Math.pow(1 - t, decay);
+      const white = Math.random() * 2 - 1;
+      // Gentle low-pass damping so tail stays silky and warm
+      lp = lp * 0.72 + white * 0.28;
+      channelData[i] = lp * envelope;
+    }
+  }
+  return impulse;
 }
 
 class StudioAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private guitarBus: GainNode | null = null;
+  private padBus: GainNode | null = null;
+  private padLowShelf: BiquadFilterNode | null = null;
+  private padMudCut: BiquadFilterNode | null = null;
+  private padVocalDip: BiquadFilterNode | null = null;
+  private padAirShelf: BiquadFilterNode | null = null;
+  private padDryGain: GainNode | null = null;
+  private padWetGain: GainNode | null = null;
   private padMasterGain: GainNode | null = null;
   private activePadVoice: ActivePadVoice | null = null;
   private padState: { playing: boolean; key: string; volume: number; texture: PadTexture } = {
@@ -164,44 +200,137 @@ class StudioAudioEngine {
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
 
-      this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = 0.7;
-      this.masterGain.connect(this.ctx.destination);
+      // Master soft-knee compressor/limiter so PAD + guitar + melody never clip
+      const compressor = this.ctx.createDynamicsCompressor();
+      compressor.threshold.value = -14;
+      compressor.knee.value = 18;
+      compressor.ratio.value = 3.2;
+      compressor.attack.value = 0.015;
+      compressor.release.value = 0.24;
 
-      // Acoustic guitar wooden soundbox EQ bus
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = 0.78;
+      this.masterGain.connect(compressor);
+      compressor.connect(this.ctx.destination);
+
+      // Acoustic guitar wooden soundbox EQ bus (clean sub rumble + boxiness + warm silk top)
+      const guitarHpf = this.ctx.createBiquadFilter();
+      guitarHpf.type = 'highpass';
+      guitarHpf.frequency.value = 78;
+      guitarHpf.Q.value = 0.7;
+
       const bodyPeak = this.ctx.createBiquadFilter();
       bodyPeak.type = 'peaking';
-      bodyPeak.frequency.value = 118;
-      bodyPeak.Q.value = 1.3;
-      bodyPeak.gain.value = 4.2;
+      bodyPeak.frequency.value = 122;
+      bodyPeak.Q.value = 1.2;
+      bodyPeak.gain.value = 3.0;
 
       const midDip = this.ctx.createBiquadFilter();
       midDip.type = 'peaking';
-      midDip.frequency.value = 460;
-      midDip.Q.value = 1.0;
-      midDip.gain.value = -2.4;
+      midDip.frequency.value = 335;
+      midDip.Q.value = 1.15;
+      midDip.gain.value = -3.4;
+
+      const presencePeak = this.ctx.createBiquadFilter();
+      presencePeak.type = 'peaking';
+      presencePeak.frequency.value = 2150;
+      presencePeak.Q.value = 0.9;
+      presencePeak.gain.value = 1.4;
 
       const warmRolloff = this.ctx.createBiquadFilter();
       warmRolloff.type = 'lowpass';
-      warmRolloff.frequency.value = 3600;
-      warmRolloff.Q.value = 0.7;
+      warmRolloff.frequency.value = 4600;
+      warmRolloff.Q.value = 0.65;
 
       this.guitarBus = this.ctx.createGain();
       this.guitarBus.gain.value = 0.85;
 
-      this.guitarBus.connect(bodyPeak);
+      this.guitarBus.connect(guitarHpf);
+      guitarHpf.connect(bodyPeak);
       bodyPeak.connect(midDip);
-      midDip.connect(warmRolloff);
+      midDip.connect(presencePeak);
+      presencePeak.connect(warmRolloff);
       warmRolloff.connect(this.masterGain);
 
+      // Dedicated PAD Mastering EQ & Ambience Bus
+      this.padBus = this.ctx.createGain();
+      this.padBus.gain.value = 1.0;
+
+      // Remove sub-rumble that muddies phone/laptop speakers and clashes with bass
+      const padHpf = this.ctx.createBiquadFilter();
+      padHpf.type = 'highpass';
+      padHpf.frequency.value = 62;
+      padHpf.Q.value = 0.7;
+
+      this.padLowShelf = this.ctx.createBiquadFilter();
+      this.padLowShelf.type = 'lowshelf';
+      this.padLowShelf.frequency.value = 135;
+
+      // Carve low-mid mud (290Hz) so vocals and acoustic guitar stay crisp in front
+      this.padMudCut = this.ctx.createBiquadFilter();
+      this.padMudCut.type = 'peaking';
+      this.padMudCut.frequency.value = 290;
+      this.padMudCut.Q.value = 1.1;
+      this.padMudCut.gain.value = -4.5;
+
+      // Slight dip around 1.65kHz so the pad wraps behind the lead voice without masking
+      this.padVocalDip = this.ctx.createBiquadFilter();
+      this.padVocalDip.type = 'peaking';
+      this.padVocalDip.frequency.value = 1650;
+      this.padVocalDip.Q.value = 0.9;
+      this.padVocalDip.gain.value = -1.8;
+
+      this.padAirShelf = this.ctx.createBiquadFilter();
+      this.padAirShelf.type = 'highshelf';
+      this.padAirShelf.frequency.value = 4200;
+
+      // Parallel Dry / Algorithmic Stereo Reverb blend
+      this.padDryGain = this.ctx.createGain();
+      this.padWetGain = this.ctx.createGain();
+      const reverb = this.ctx.createConvolver();
+      reverb.buffer = createAmbientReverbImpulse(this.ctx, 2.5, 2.7);
+
       this.padMasterGain = this.ctx.createGain();
-      this.padMasterGain.gain.value = this.padState.volume * 0.44;
+      this.padMasterGain.gain.value = this.padState.volume * 0.48;
+
+      this.padBus.connect(padHpf);
+      padHpf.connect(this.padLowShelf);
+      this.padLowShelf.connect(this.padMudCut);
+      this.padMudCut.connect(this.padVocalDip);
+      this.padVocalDip.connect(this.padAirShelf);
+
+      this.padAirShelf.connect(this.padDryGain);
+      this.padAirShelf.connect(reverb);
+      reverb.connect(this.padWetGain);
+
+      this.padDryGain.connect(this.padMasterGain);
+      this.padWetGain.connect(this.padMasterGain);
       this.padMasterGain.connect(this.masterGain);
+
+      this.applyPadTextureEq(this.padState.texture);
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
     }
     return this.ctx;
+  }
+
+  private applyPadTextureEq(texture: PadTexture) {
+    if (!this.ctx || !this.padLowShelf || !this.padAirShelf || !this.padDryGain || !this.padWetGain) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const preset =
+      texture === 'worship'
+        ? { lowDb: -1.0, airDb: 2.6, dry: 0.68, wet: 0.42 }
+        : texture === 'deep'
+        ? { lowDb: 2.4, airDb: -2.5, dry: 0.78, wet: 0.28 }
+        : { lowDb: 0.9, airDb: 0.6, dry: 0.74, wet: 0.34 };
+
+    this.padLowShelf.gain.setTargetAtTime(preset.lowDb, now, 0.12);
+    this.padAirShelf.gain.setTargetAtTime(preset.airDb, now, 0.12);
+    this.padDryGain.gain.setTargetAtTime(preset.dry, now, 0.12);
+    this.padWetGain.gain.setTargetAtTime(preset.wet, now, 0.12);
   }
 
   private triggerGuitarString(
@@ -378,6 +507,7 @@ class StudioAudioEngine {
       try {
         voice.lfo.stop();
         voice.lfo.disconnect();
+        voice.panners.forEach((p) => p.disconnect());
         voice.filter.disconnect();
         voice.gain.disconnect();
       } catch {
@@ -388,7 +518,9 @@ class StudioAudioEngine {
 
   private spawnPadVoice(key: string, texture: PadTexture) {
     const ctx = this.ensureContext();
-    if (!ctx || !this.padMasterGain) return;
+    if (!ctx || !this.padBus) return;
+
+    this.applyPadTextureEq(texture);
 
     const rootMatch = key.trim().match(/^([A-G][#b]?)/);
     const semi = noteToSemitone(rootMatch?.[1] || 'C');
@@ -398,48 +530,56 @@ class StudioAudioEngine {
     const voiceGain = ctx.createGain();
     const now = ctx.currentTime;
     voiceGain.gain.setValueAtTime(0.0001, now);
-    voiceGain.gain.exponentialRampToValueAtTime(1.0, now + 0.95);
+    voiceGain.gain.exponentialRampToValueAtTime(1.0, now + 1.05);
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    const baseCutoff = texture === 'worship' ? 1320 : texture === 'deep' ? 520 : 820;
+    const baseCutoff = texture === 'worship' ? 1480 : texture === 'deep' ? 540 : 900;
     filter.frequency.setValueAtTime(baseCutoff, now);
-    filter.Q.setValueAtTime(0.65, now);
+    filter.Q.setValueAtTime(0.55, now);
 
-    // Subtle slow filter breathing (0.14 Hz) for living ambient motion
+    // Subtle slow filter breathing (0.12 Hz) for living ambient motion
     const lfo = ctx.createOscillator();
     const lfoGain = ctx.createGain();
     lfo.type = 'sine';
-    lfo.frequency.setValueAtTime(0.14, now);
-    lfoGain.gain.setValueAtTime(texture === 'worship' ? 260 : 150, now);
+    lfo.frequency.setValueAtTime(0.12, now);
+    lfoGain.gain.setValueAtTime(texture === 'worship' ? 240 : 135, now);
     lfo.connect(lfoGain);
     lfoGain.connect(filter.frequency);
     lfo.start(now);
 
     voiceGain.connect(filter);
-    filter.connect(this.padMasterGain);
+    filter.connect(this.padBus);
 
-    // Open fifth + octave harmonic layers (no 3rd so pad fits major, minor, sus & slash chords)
-    const layers: Array<{ midi: number; detune: number; type: OscillatorType; gain: number }> = [
-      // Sub octave foundation
-      { midi: coreMidi - 12, detune: 0, type: 'sine', gain: texture === 'deep' ? 0.44 : 0.32 },
-      // Warm detuned root pair
-      { midi: coreMidi, detune: -6, type: texture === 'deep' ? 'triangle' : 'sawtooth', gain: 0.22 },
-      { midi: coreMidi, detune: 6, type: 'triangle', gain: 0.24 },
-      // Perfect 5th chorus
-      { midi: coreMidi + 7, detune: -4, type: 'triangle', gain: texture === 'deep' ? 0.14 : 0.19 },
-      { midi: coreMidi + 7, detune: 5, type: 'sine', gain: 0.16 },
-      // Warm octave
-      { midi: coreMidi + 12, detune: 3, type: 'sine', gain: texture === 'deep' ? 0.06 : 0.14 },
+    // Open fifth + octave stereo harmonic layers (no 3rd so pad fits major, minor, sus & slash chords)
+    const layers: Array<{
+      midi: number;
+      detune: number;
+      type: OscillatorType;
+      gain: number;
+      pan: number;
+    }> = [
+      // Centered sub octave foundation (tight and non-boomy)
+      { midi: coreMidi - 12, detune: 0, type: 'sine', gain: texture === 'deep' ? 0.36 : 0.25, pan: 0 },
+      // Wide detuned root pair
+      { midi: coreMidi, detune: -7, type: texture === 'deep' ? 'triangle' : 'sawtooth', gain: 0.16, pan: -0.45 },
+      { midi: coreMidi, detune: 7, type: 'triangle', gain: 0.2, pan: 0.45 },
+      // Wide perfect 5th chorus
+      { midi: coreMidi + 7, detune: -5, type: 'triangle', gain: texture === 'deep' ? 0.13 : 0.16, pan: -0.58 },
+      { midi: coreMidi + 7, detune: 6, type: 'sine', gain: 0.15, pan: 0.58 },
+      // Balanced octave pair
+      { midi: coreMidi + 12, detune: -3, type: 'sine', gain: texture === 'deep' ? 0.05 : 0.1, pan: -0.25 },
+      { midi: coreMidi + 12, detune: 4, type: 'sine', gain: texture === 'deep' ? 0.05 : 0.1, pan: 0.25 },
     ];
 
     if (texture === 'worship') {
-      // Gentle upper shimmer (5th + octave)
-      layers.push({ midi: coreMidi + 19, detune: -5, type: 'sine', gain: 0.055 });
-      layers.push({ midi: coreMidi + 14, detune: 4, type: 'sine', gain: 0.035 });
+      // Airy stereo shimmer (5th + octave and 9th)
+      layers.push({ midi: coreMidi + 19, detune: -6, type: 'sine', gain: 0.05, pan: -0.68 });
+      layers.push({ midi: coreMidi + 14, detune: 5, type: 'sine', gain: 0.035, pan: 0.68 });
     }
 
     const oscillators: OscillatorNode[] = [];
+    const panners: StereoPannerNode[] = [];
     for (const layer of layers) {
       const osc = ctx.createOscillator();
       const lGain = ctx.createGain();
@@ -448,7 +588,17 @@ class StudioAudioEngine {
       osc.detune.setValueAtTime(layer.detune, now);
       lGain.gain.setValueAtTime(layer.gain, now);
       osc.connect(lGain);
-      lGain.connect(voiceGain);
+
+      if (typeof ctx.createStereoPanner === 'function') {
+        const panner = ctx.createStereoPanner();
+        panner.pan.setValueAtTime(layer.pan, now);
+        lGain.connect(panner);
+        panner.connect(voiceGain);
+        panners.push(panner);
+      } else {
+        lGain.connect(voiceGain);
+      }
+
       osc.start(now);
       oscillators.push(osc);
     }
@@ -458,12 +608,13 @@ class StudioAudioEngine {
       gain: voiceGain,
       filter,
       oscillators,
+      panners,
       lfo,
       cleanupTimer: null,
     };
 
     if (previous) {
-      this.disposePadVoice(previous, 0.9);
+      this.disposePadVoice(previous, 0.95);
     }
   }
 
@@ -480,7 +631,7 @@ class StudioAudioEngine {
     const ctx = this.ensureContext();
     if (ctx && this.padMasterGain) {
       this.padMasterGain.gain.setTargetAtTime(
-        Math.max(0.0001, this.padState.volume * 0.44),
+        Math.max(0.0001, this.padState.volume * 0.48),
         ctx.currentTime,
         0.06
       );
@@ -500,6 +651,7 @@ class StudioAudioEngine {
   public setPadTexture(texture: PadTexture) {
     if (this.padState.texture === texture) return;
     this.padState.texture = texture;
+    this.applyPadTextureEq(texture);
     if (this.padState.playing) {
       this.spawnPadVoice(this.padState.key, texture);
     }
@@ -510,7 +662,7 @@ class StudioAudioEngine {
     this.padState.volume = clamped;
     if (this.ctx && this.padMasterGain) {
       this.padMasterGain.gain.setTargetAtTime(
-        Math.max(0.0001, clamped * 0.44),
+        Math.max(0.0001, clamped * 0.48),
         this.ctx.currentTime,
         0.05
       );

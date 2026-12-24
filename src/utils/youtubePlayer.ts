@@ -117,7 +117,14 @@ class StudioYoutubePlayer {
 
     try {
       const YT = await this.loadApi();
-      const host = document.getElementById(slotId);
+      let host = document.getElementById(slotId);
+      if (!host) {
+        for (let attempt = 0; attempt < 15; attempt++) {
+          await new Promise((resolve) => window.setTimeout(resolve, 100));
+          host = document.getElementById(slotId);
+          if (host) break;
+        }
+      }
       if (!host) return false;
 
       if (this.player && this.activeSlotId !== slotId) {

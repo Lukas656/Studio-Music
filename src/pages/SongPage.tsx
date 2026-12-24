@@ -16,6 +16,7 @@ import {
   Loader2,
   Maximize2,
   Mic,
+  MicOff,
   Music,
   Pause,
   Play,
@@ -56,7 +57,12 @@ import { SongPresentationMode } from '../components/SongPresentationMode';
 import { StaffRenderer, TablatureBlock } from '../components/StaffAndTab';
 import { SafeArtwork } from '../components/Artwork';
 import { youtubePlayer } from '../utils/youtubePlayer';
-import { buildTimedLyricsTimeline, findActiveSyncedLineIndex } from '../utils/lyricsSync';
+import { buildTimedLyricsTimeline, findActiveSyncedLineState } from '../utils/lyricsSync';
+import {
+  createLyricsVoiceListener,
+  LyricsVoiceListenerController,
+  VoiceListenerStatus,
+} from '../utils/lyricsListener';
 import { PlayingBars } from '../components/PlayingIndicator';
 
 const CHORD_TOKEN_REGEX =
@@ -141,6 +147,16 @@ export const SongPage: React.FC<{
     isVisitor,
     setAuthModalOpen,
     showToast,
+    padPlaying,
+    padKey,
+    padCustomKey,
+    padTexture,
+    padVolume,
+    togglePad,
+    setPadKey,
+    resetPadKey,
+    setPadTexture,
+    setPadVolume,
   } = useStudio();
 
   const song = getSongById(songId);
@@ -165,13 +181,17 @@ export const SongPage: React.FC<{
   const [staffRate, setStaffRate] = useState(1);
   const [openControlMenu, setOpenControlMenu] = useState<'key' | 'capo' | null>(null);
   const [padPanelOpen, setPadPanelOpen] = useState(false);
-  const [padPlaying, setPadPlaying] = useState(false);
-  const [padCustomKey, setPadCustomKey] = useState<string | null>(null);
-  const [padTexture, setPadTexture] = useState<PadTexture>('warm');
-  const [padVolume, setPadVolume] = useState(0.55);
   const [audioSync, setAudioSync] = useState(true);
   const [syncOffsetSec, setSyncOffsetSec] = useState(0);
   const [liveAudioTimeSec, setLiveAudioTimeSec] = useState(0);
+  const [voiceSyncActive, setVoiceSyncActive] = useState(false);
+  const [voiceStatus, setVoiceStatus] = useState<VoiceListenerStatus>('idle');
+  const [voiceSnippet, setVoiceSnippet] = useState('');
+  const [voiceLang, setVoiceLang] = useState<'pt-BR' | 'en-US' | 'es-ES'>('pt-BR');
+  const [voiceLockedLineIndex, setVoiceLockedLineIndex] = useState<number | null>(null);
+  const voiceListenerRef = useRef<LyricsVoiceListenerController | null>(null);
+  const liveAudioTimeRef = useRef(0);
+  liveAudioTimeRef.current = liveAudioTimeSec;
   const lyricsRef = useRef<HTMLDivElement | null>(null);
   const pageLineRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const inlineYtContainerRef = useRef<HTMLDivElement | null>(null);
@@ -193,12 +213,11 @@ export const SongPage: React.FC<{
     setInlineEmbedBlocked(false);
     setMetronomeOn(false);
     setCountInBeat(null);
-    setPadPlaying(false);
-    setPadCustomKey(null);
     setSyncOffsetSec(0);
     setLiveAudioTimeSec(0);
+    setVoiceLockedLineIndex(null);
+    setVoiceSnippet('');
     pageLineRefs.current = {};
-    audioEngine.stopPad();
     if (countInTimerRef.current) window.clearInterval(countInTimerRef.current);
     void ensureSongDetails(songId);
   }, [songId, ensureSongDetails]);
@@ -316,7 +335,10 @@ export const SongPage: React.FC<{
   useEffect(() => {
     return () => {
       if (countInTimerRef.current) window.clearInterval(countInTimerRef.current);
-      audioEngine.stopPad();
+      if (voiceListenerRef.current) {
+        voiceListenerRef.current.stop();
+        voiceListenerRef.current = null;
+      }
     };
   }, []);
 
@@ -396,7 +418,7 @@ export const SongPage: React.FC<{
 
   const displayedKey = song ? formatDisplayKey(song.originalKey, soundingSemitones) : 'C';
   const defaultSongRoot = extractKeyRoot(displayedKey);
-  const effectivePadRoot = extractKeyRoot(padCustomKey ?? displayedKey);
+  const effectivePadRoot = extractKeyRoot(padCustomKey ?? (padPlaying ? padKey : displayedKey));
   const isSongInPlayer = Boolean(song && player.currentSongId === song.id);
   const canUseTimelineSync = Boolean(
     song && hasOfficialLyrics && isSongInPlayer && player.playbackMode !== 'preview'
@@ -451,34 +473,120 @@ export const SongPage: React.FC<{
 
   const effectiveSyncTimeSec = Math.max(0, liveAudioTimeSec + syncOffsetSec);
   const isAudioSyncActiveNow = Boolean(
-    canUseTimelineSync && audioSync && (player.isPlaying || liveAudioTimeSec > 0)
+    voiceSyncActive || (canUseTimelineSync && audioSync && (player.isPlaying || liveAudioTimeSec > 0))
   );
+  const syncLineState = useMemo(() => {
+    if (!canUseTimelineSync || !audioSync || syncTimeline.lines.length === 0) {
+      return {
+        activeLineIndex: -1,
+        isIntro: false,
+        introRemainingSec: 0,
+        isInPause: false,
+        pauseRemainingSec: 0,
+        pauseNextLineIndex: -1,
+        isOutro: false,
+      };
+    }
+    return findActiveSyncedLineState(syncTimeline, effectiveSyncTimeSec);
+  }, [canUseTimelineSync, audioSync, syncTimeline, effectiveSyncTimeSec]);
+
   const activeSyncedLineIndex = useMemo(() => {
+    if (voiceSyncActive && voiceLockedLineIndex !== null && voiceLockedLineIndex < syncTimeline.lines.length) {
+      return voiceLockedLineIndex;
+    }
     if (!isAudioSyncActiveNow || syncTimeline.lines.length === 0) return -1;
-    return findActiveSyncedLineIndex(syncTimeline, effectiveSyncTimeSec);
-  }, [isAudioSyncActiveNow, syncTimeline, effectiveSyncTimeSec]);
+    return syncLineState.activeLineIndex;
+  }, [voiceSyncActive, voiceLockedLineIndex, isAudioSyncActiveNow, syncTimeline.lines.length, syncLineState.activeLineIndex]);
+
   const activeSyncedLineKey =
     activeSyncedLineIndex >= 0 ? syncTimeline.lines[activeSyncedLineIndex]?.key ?? null : null;
   const introWaitSec =
-    isAudioSyncActiveNow && player.isPlaying && activeSyncedLineIndex === -1
-      ? Math.max(0, Math.ceil(syncTimeline.firstVocalTimeSec - effectiveSyncTimeSec))
+    !voiceSyncActive && isAudioSyncActiveNow && player.isPlaying && syncLineState.isIntro
+      ? syncLineState.introRemainingSec
       : 0;
+  const isInPause =
+    !voiceSyncActive && isAudioSyncActiveNow && player.isPlaying && syncLineState.isInPause;
+  const pauseRemainingSec = isInPause ? syncLineState.pauseRemainingSec : 0;
 
   useEffect(() => {
-    if (presentationMode || !isAudioSyncActiveNow || !player.isPlaying || !activeSyncedLineKey) {
+    if (voiceListenerRef.current) {
+      voiceListenerRef.current.updateContext(syncTimeline.lines, activeSyncedLineIndex);
+    }
+  }, [syncTimeline.lines, activeSyncedLineIndex]);
+
+  useEffect(() => {
+    if (!voiceSyncActive) {
+      if (voiceListenerRef.current) {
+        voiceListenerRef.current.stop();
+        voiceListenerRef.current = null;
+      }
+      setVoiceLockedLineIndex(null);
+      setVoiceSnippet('');
+      return;
+    }
+    const listener = createLyricsVoiceListener({
+      onStatusChange: (status, msg) => {
+        setVoiceStatus(status);
+        if ((status === 'error' || status === 'unsupported') && msg) {
+          setVoiceSyncActive(false);
+          showToast(msg, 5500);
+        }
+      },
+      onTranscript: (snippet) => {
+        setVoiceSnippet(snippet);
+      },
+      onMatch: (match) => {
+        setVoiceLockedLineIndex(match.lineIndex);
+        const matchedLine = syncTimeline.lines[match.lineIndex];
+        if (matchedLine && liveAudioTimeRef.current > 0) {
+          const calibrated = Math.round((matchedLine.resolvedTimeSec - liveAudioTimeRef.current) * 10) / 10;
+          setSyncOffsetSec(calibrated);
+        }
+      },
+    });
+    listener.updateContext(syncTimeline.lines, activeSyncedLineIndex);
+    voiceListenerRef.current = listener;
+    const started = listener.start(voiceLang);
+    if (started) {
+      showToast(
+        'Ouvinte de canto ativo: usando o microfone para comparar a voz com a letra em tempo real.',
+        4500
+      );
+    }
+    return () => {
+      listener.stop();
+      if (voiceListenerRef.current === listener) {
+        voiceListenerRef.current = null;
+      }
+    };
+    // Re-start only when voiceSyncActive or language changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voiceSyncActive, voiceLang]);
+
+  useEffect(() => {
+    if (presentationMode || !isAudioSyncActiveNow || !activeSyncedLineKey) {
+      return;
+    }
+    if (!voiceSyncActive && !player.isPlaying) {
       return;
     }
     const el = pageLineRefs.current[activeSyncedLineKey];
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
-  }, [presentationMode, isAudioSyncActiveNow, player.isPlaying, activeSyncedLineKey]);
+  }, [presentationMode, isAudioSyncActiveNow, voiceSyncActive, player.isPlaying, activeSyncedLineKey]);
 
   useEffect(() => {
-    if (padPlaying && song) {
-      audioEngine.setPadKey(effectivePadRoot);
+    if (
+      padPlaying &&
+      song &&
+      isSongInPlayer &&
+      padCustomKey === null &&
+      extractKeyRoot(padKey) !== defaultSongRoot
+    ) {
+      resetPadKey(defaultSongRoot);
     }
-  }, [padPlaying, song, effectivePadRoot]);
+  }, [padPlaying, song, isSongInPlayer, padCustomKey, padKey, defaultSongRoot, resetPadKey]);
 
   if (!song) {
     return (
@@ -501,25 +609,15 @@ export const SongPage: React.FC<{
   const showUnavailableLyricsState = !isFetchingDetails && !hasOfficialLyrics;
 
   const handleTogglePad = () => {
-    if (padPlaying) {
-      audioEngine.stopPad();
-      setPadPlaying(false);
-    } else {
-      audioEngine.startPad(effectivePadRoot, { volume: padVolume, texture: padTexture });
-      setPadPlaying(true);
+    const wasPlaying = padPlaying;
+    togglePad(defaultSongRoot);
+    if (!wasPlaying) {
       setPadPanelOpen(true);
     }
   };
 
   const handleSelectPadKey = (rootNote: string) => {
-    const nextCustom = rootNote === defaultSongRoot ? null : rootNote;
-    setPadCustomKey(nextCustom);
-    if (!padPlaying) {
-      audioEngine.startPad(rootNote, { volume: padVolume, texture: padTexture });
-      setPadPlaying(true);
-    } else {
-      audioEngine.setPadKey(rootNote);
-    }
+    setPadKey(rootNote, defaultSongRoot);
   };
 
   const handleToggleSimplified = () => {
@@ -1115,12 +1213,40 @@ export const SongPage: React.FC<{
               <span>
                 {isAudioSyncActiveNow && player.isPlaying && introWaitSec > 0
                   ? `Intro · ${introWaitSec}s`
+                  : isInPause && pauseRemainingSec > 0
+                  ? `Pausa · ${pauseRemainingSec}s`
                   : audioSync
                   ? syncTimeline.isExactSynced
                     ? 'Sincronia Exata'
                     : 'Sinc. com Áudio'
                   : 'Sinc. Áudio'}
               </span>
+            </button>
+
+            {/* Live Microphone Voice-to-Lyrics Listener */}
+            <button
+              type="button"
+              onClick={() => {
+                setVoiceSyncActive((v) => {
+                  const next = !v;
+                  if (next) setAutoScroll(false);
+                  return next;
+                });
+              }}
+              aria-pressed={voiceSyncActive}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                voiceSyncActive
+                  ? 'border-emerald-500/60 bg-emerald-600 text-white'
+                  : 'border-zinc-200 dark:border-[#2A2438] text-zinc-600 dark:text-zinc-300 hover:border-violet-500'
+              }`}
+              title="Usa o microfone para ouvir o canto (ou o som ambiente) e alinhar a letra em tempo real, mesmo após pausas ou repetições"
+            >
+              {voiceSyncActive ? (
+                <Mic className="w-3.5 h-3.5" />
+              ) : (
+                <MicOff className="w-3.5 h-3.5" />
+              )}
+              <span>{voiceSyncActive ? 'Ouvindo' : 'Ouvir canto'}</span>
             </button>
 
             <div className="flex items-center gap-1.5 rounded-xl border border-zinc-200 dark:border-[#2A2438] px-2.5 py-1.5">
@@ -1375,8 +1501,7 @@ export const SongPage: React.FC<{
                       <button
                         type="button"
                         onClick={() => {
-                          setPadCustomKey(null);
-                          if (padPlaying) audioEngine.setPadKey(defaultSongRoot);
+                          resetPadKey(defaultSongRoot);
                         }}
                         className="ml-1.5 text-violet-600 dark:text-violet-400 hover:underline font-medium cursor-pointer"
                       >
@@ -1401,7 +1526,6 @@ export const SongPage: React.FC<{
                         type="button"
                         onClick={() => {
                           setPadTexture(tex.id);
-                          audioEngine.setPadTexture(tex.id);
                         }}
                         className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                           padTexture === tex.id
@@ -1425,7 +1549,6 @@ export const SongPage: React.FC<{
                       onChange={(e) => {
                         const nextVol = Number(e.target.value) / 100;
                         setPadVolume(nextVol);
-                        audioEngine.setPadVolume(nextVol);
                       }}
                       aria-label="Volume do PAD"
                       className="w-24 accent-violet-600 cursor-pointer"
@@ -1665,12 +1788,46 @@ export const SongPage: React.FC<{
                 </div>
               </div>
             ) : (
-              <div
-                className={
-                  splitColumns ? 'grid grid-cols-1 md:grid-cols-2 gap-8' : 'space-y-6'
-                }
-              >
-                {song.sections.map((section) => (
+              <div className="space-y-4">
+                {voiceSyncActive && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-800 dark:text-emerald-200">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Mic className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">
+                        {voiceSnippet
+                          ? `Ouvindo: “${voiceSnippet}”`
+                          : 'Aguardando voz pelo microfone para alinhar a letra...'}
+                      </span>
+                    </div>
+                    <select
+                      value={voiceLang}
+                      onChange={(e) => setVoiceLang(e.target.value as 'pt-BR' | 'en-US' | 'es-ES')}
+                      aria-label="Idioma do reconhecimento de voz"
+                      className="rounded-lg bg-white/80 dark:bg-[#171324] border border-emerald-500/30 px-2 py-1 text-[11px] font-semibold text-zinc-800 dark:text-zinc-100 focus:outline-none"
+                    >
+                      <option value="pt-BR">PT-BR</option>
+                      <option value="en-US">EN</option>
+                      <option value="es-ES">ES</option>
+                    </select>
+                  </div>
+                )}
+
+                {isInPause && pauseRemainingSec > 0 && (
+                  <div className="flex items-center gap-2 rounded-xl border border-violet-500/30 bg-violet-500/10 px-3.5 py-2 text-xs text-violet-800 dark:text-violet-200">
+                    <Radio className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      Pausa instrumental · próxima linha em{' '}
+                      <strong className="font-mono-chord tabular-nums">{pauseRemainingSec}s</strong>
+                    </span>
+                  </div>
+                )}
+
+                <div
+                  className={
+                    splitColumns ? 'grid grid-cols-1 md:grid-cols-2 gap-8' : 'space-y-6'
+                  }
+                >
+                  {song.sections.map((section) => (
                   <div key={section.id} className="space-y-2.5 break-inside-avoid">
                     <h3 className="font-display font-bold text-sm uppercase tracking-wider text-violet-600 dark:text-violet-400">
                       {section.label}
@@ -1737,6 +1894,7 @@ export const SongPage: React.FC<{
                     </div>
                   </div>
                 ))}
+                </div>
               </div>
             )}
           </section>
@@ -1943,6 +2101,20 @@ export const SongPage: React.FC<{
           liveAudioTimeSec={liveAudioTimeSec}
           activeSyncedLineIndex={activeSyncedLineIndex}
           introWaitSec={introWaitSec}
+          isInPause={isInPause}
+          pauseRemainingSec={pauseRemainingSec}
+          voiceSyncActive={voiceSyncActive}
+          voiceStatus={voiceStatus}
+          voiceSnippet={voiceSnippet}
+          voiceLang={voiceLang}
+          onToggleVoiceSync={() => {
+            setVoiceSyncActive((v) => {
+              const next = !v;
+              if (next) setAutoScroll(false);
+              return next;
+            });
+          }}
+          onChangeVoiceLang={setVoiceLang}
           metronomeOn={metronomeOn}
           metronomeBeat={metronomeBeat}
           onToggleMetronome={handleToggleMetronome}
@@ -1957,16 +2129,13 @@ export const SongPage: React.FC<{
           onTogglePad={handleTogglePad}
           onSelectPadKey={handleSelectPadKey}
           onResetPadKey={() => {
-            setPadCustomKey(null);
-            if (padPlaying) audioEngine.setPadKey(defaultSongRoot);
+            resetPadKey(defaultSongRoot);
           }}
           onChangePadTexture={(tex) => {
             setPadTexture(tex);
-            audioEngine.setPadTexture(tex);
           }}
           onChangePadVolume={(vol) => {
             setPadVolume(vol);
-            audioEngine.setPadVolume(vol);
           }}
           uniqueChords={uniqueChords}
           hasOfficialLyrics={hasOfficialLyrics}

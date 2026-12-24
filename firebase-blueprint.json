@@ -179,6 +179,10 @@
         "primarySessionDeviceId": { "type": "string", "maxLength": 128 },
         "sessionUpdatedAtMs": { "type": "number" },
         "revokedDevices": { "type": "object" },
+        "padPlaying": { "type": "boolean" },
+        "padKey": { "type": "string", "maxLength": 16 },
+        "padTexture": { "type": "string", "enum": ["warm", "worship", "deep"] },
+        "padVolume": { "type": "number" },
         "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": [

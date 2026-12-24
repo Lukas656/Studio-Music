@@ -19,7 +19,10 @@ import {
   SkipBack,
   SkipForward,
   Smartphone,
+  Square,
   Trash2,
+  Volume2,
+  Waves,
   X,
 } from 'lucide-react';
 import { useStudio } from '../context/StudioContext';
@@ -27,7 +30,13 @@ import { SafeArtwork } from '../components/Artwork';
 import { formatDuration } from '../components/IntegratedPlayer';
 import { Artist, Playlist, Song } from '../types/studio';
 import { matchesFlexibleSearch, searchRealMusic } from '../services/musicApi';
-import { transposeChord } from '../utils/chords';
+import { PadTexture } from '../utils/audioEngine';
+import {
+  CHROMATIC_KEY_OPTIONS,
+  extractKeyRoot,
+  noteToSemitone,
+  transposeChord,
+} from '../utils/chords';
 
 export const RemoteControlPage: React.FC = () => {
   const {
@@ -61,6 +70,16 @@ export const RemoteControlPage: React.FC = () => {
     prevTrack,
     toggleShuffle,
     cycleRepeat,
+    padPlaying,
+    padKey,
+    padCustomKey,
+    padTexture,
+    padVolume,
+    togglePad,
+    setPadKey,
+    resetPadKey,
+    setPadTexture,
+    setPadVolume,
   } = useStudio();
 
   const isSignedInWithGoogle = Boolean(user && !isVisitor && user.provider === 'google');
@@ -264,6 +283,8 @@ export const RemoteControlPage: React.FC = () => {
   const activeKey = currentSong
     ? transposeChord(currentSong.originalKey, player.transposeSteps)
     : '';
+  const defaultPadRoot = activeKey ? extractKeyRoot(activeKey) : extractKeyRoot(padKey || 'C');
+  const effectivePadRoot = extractKeyRoot(padCustomKey ?? (padPlaying ? padKey : defaultPadRoot));
   const isSelectedPlaylistActive =
     Boolean(selectedPlaylist) && player.queueLabel === selectedPlaylist?.title;
 
@@ -383,7 +404,12 @@ export const RemoteControlPage: React.FC = () => {
                   <button
                     key={dev.id}
                     type="button"
-                    onClick={() => setSelectedDeviceId(dev.id)}
+                    onClick={() => {
+                      setSelectedDeviceId(dev.id);
+                      if (dev.id !== activeDeviceId) {
+                        switchPlaybackDevice(dev.id);
+                      }
+                    }}
                     className={`min-h-14 flex items-center gap-3 px-3.5 py-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
                       isSelected
                         ? 'border-violet-500 bg-violet-500/10 text-zinc-900 dark:text-white'
@@ -424,7 +450,12 @@ export const RemoteControlPage: React.FC = () => {
                   <button
                     key={dev.id}
                     type="button"
-                    onClick={() => setSelectedDeviceId(dev.id)}
+                    onClick={() => {
+                      setSelectedDeviceId(dev.id);
+                      if (dev.id !== activeDeviceId) {
+                        switchPlaybackDevice(dev.id);
+                      }
+                    }}
                     className={`min-h-14 flex items-center gap-3 px-3.5 py-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
                       isSelected
                         ? 'border-violet-500 bg-violet-500/10 text-zinc-900 dark:text-white'
@@ -680,6 +711,128 @@ export const RemoteControlPage: React.FC = () => {
                   </p>
                 </div>
               )}
+
+              {/* Remote Continuous PAD Card */}
+              <div className="pt-4 border-t border-zinc-200 dark:border-[#2A2438] space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5">
+                      <Waves className="w-4 h-4 text-emerald-500 shrink-0" />
+                      <span>PAD Contínuo</span>
+                    </div>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                      {padPlaying
+                        ? `Tocando em ${effectivePadRoot} · ${isTargetingRemote ? targetDevice.name : 'neste aparelho'}`
+                        : `Saída: ${isTargetingRemote ? targetDevice.name : 'neste aparelho'}`}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => togglePad(defaultPadRoot, targetDevice.id)}
+                    aria-pressed={padPlaying}
+                    className={`min-h-11 px-4 py-2 rounded-xl text-xs font-semibold text-white inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors ${
+                      padPlaying
+                        ? 'bg-emerald-600 hover:bg-emerald-500'
+                        : 'bg-violet-600 hover:bg-violet-500'
+                    }`}
+                  >
+                    {padPlaying ? (
+                      <>
+                        <Square className="w-3.5 h-3.5 fill-current" />
+                        <span>Parar ({effectivePadRoot})</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>Ligar ({effectivePadRoot})</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {/* Texture buttons */}
+                <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-zinc-100 dark:bg-[#100D1A] border border-zinc-200 dark:border-[#2A2438]">
+                  {(
+                    [
+                      { id: 'warm', label: 'Quente' },
+                      { id: 'worship', label: 'Worship' },
+                      { id: 'deep', label: 'Profundo' },
+                    ] as Array<{ id: PadTexture; label: string }>
+                  ).map((tex) => (
+                    <button
+                      key={tex.id}
+                      type="button"
+                      onClick={() => setPadTexture(tex.id, targetDevice.id)}
+                      className={`min-h-10 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                        padTexture === tex.id
+                          ? 'bg-white dark:bg-[#231D34] text-violet-600 dark:text-violet-300 shadow-xs'
+                          : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {tex.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Volume slider */}
+                <div className="flex items-center gap-2.5">
+                  <Volume2 className="w-4 h-4 text-zinc-400 shrink-0" />
+                  <input
+                    type="range"
+                    min={10}
+                    max={100}
+                    value={Math.round(padVolume * 100)}
+                    onChange={(e) => setPadVolume(Number(e.target.value) / 100, targetDevice.id)}
+                    aria-label="Volume do PAD"
+                    className="flex-1 h-2 accent-violet-600 cursor-pointer"
+                  />
+                  <span className="text-xs font-mono-chord text-zinc-500 dark:text-zinc-400 w-9 text-right">
+                    {Math.round(padVolume * 100)}%
+                  </span>
+                </div>
+
+                {/* 12-note key grid */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-500 dark:text-zinc-400">
+                    <span>Tom do PAD</span>
+                    {currentSong && padCustomKey !== null && (
+                      <button
+                        type="button"
+                        onClick={() => resetPadKey(defaultPadRoot, targetDevice.id)}
+                        className="font-medium text-violet-600 dark:text-violet-400 hover:underline cursor-pointer"
+                      >
+                        Usar tom da música ({defaultPadRoot})
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-6 gap-1.5">
+                    {CHROMATIC_KEY_OPTIONS.map((opt) => {
+                      const isActive = noteToSemitone(effectivePadRoot) === opt.semitone;
+                      const isSongKey =
+                        Boolean(currentSong) && noteToSemitone(defaultPadRoot) === opt.semitone;
+                      return (
+                        <button
+                          key={opt.major}
+                          type="button"
+                          onClick={() => setPadKey(opt.major, defaultPadRoot, targetDevice.id)}
+                          aria-pressed={isActive}
+                          className={`min-h-11 rounded-xl font-mono-chord text-xs font-bold transition-colors cursor-pointer ${
+                            isActive
+                              ? padPlaying
+                                ? 'bg-emerald-600 text-white shadow-sm'
+                                : 'bg-violet-600 text-white shadow-sm'
+                              : isSongKey
+                              ? 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/40 hover:bg-violet-500/25'
+                              : 'bg-zinc-100 dark:bg-[#1D182B] text-zinc-700 dark:text-zinc-200 hover:bg-violet-500/15 hover:text-violet-600 dark:hover:text-violet-300'
+                          }`}
+                        >
+                          {opt.major}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
             </section>
 
             {/* Column 2: Playlist Creator & Organizer */}

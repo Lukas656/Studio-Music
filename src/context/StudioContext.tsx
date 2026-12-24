@@ -51,7 +51,7 @@ import {
   INITIAL_SONGS,
 } from '../data/catalogData';
 import { TRANSLATIONS, TranslationDictionary } from '../i18n/translations';
-import { audioEngine } from '../utils/audioEngine';
+import { audioEngine, PadTexture } from '../utils/audioEngine';
 import {
   auth,
   createGoogleProvider,
@@ -727,6 +727,16 @@ interface StudioContextValue {
   setPlayerInstrument: (inst: InstrumentType) => void;
   setPlayerTranspose: (steps: number) => void;
   setLoopRange: (startSec: number | null, endSec: number | null) => void;
+  padPlaying: boolean;
+  padKey: string;
+  padCustomKey: string | null;
+  padTexture: PadTexture;
+  padVolume: number;
+  togglePad: (defaultRoot?: string, targetDeviceId?: string) => void;
+  setPadKey: (rootNote: string, defaultRoot?: string, targetDeviceId?: string) => void;
+  resetPadKey: (defaultRoot: string, targetDeviceId?: string) => void;
+  setPadTexture: (texture: PadTexture, targetDeviceId?: string) => void;
+  setPadVolume: (volume: number, targetDeviceId?: string) => void;
 }
 
 const StudioContext = createContext<StudioContextValue | null>(null);
@@ -860,6 +870,38 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const playerRef = useRef<PlayerState>(player);
   playerRef.current = player;
+  const [padPlaying, setPadPlaying] = useState(false);
+  const [padKey, setPadKeyState] = useState('C');
+  const [padCustomKey, setPadCustomKey] = useState<string | null>(null);
+  const [padTexture, setPadTextureState] = useState<PadTexture>('warm');
+  const [padVolume, setPadVolumeState] = useState(0.55);
+  const padStateRef = useRef<{
+    playing: boolean;
+    key: string;
+    customKey: string | null;
+    texture: PadTexture;
+    volume: number;
+  }>({
+    playing: false,
+    key: 'C',
+    customKey: null,
+    texture: 'warm',
+    volume: 0.55,
+  });
+  const lastYtSyncSongRef = useRef<string>('');
+  const lastDurationSyncSongRef = useRef<string>('');
+  const padVolumeSyncTimerRef = useRef<number | null>(null);
+  const syncPlaybackToCloudRef = useRef<
+    (
+      nextState: PlayerState,
+      override?: {
+        targetDevice?: PlaybackDeviceEntry;
+        commandId?: string;
+        songOverride?: Song;
+        padOverride?: { playing: boolean; key: string; texture: PadTexture; volume: number };
+      }
+    ) => void
+  >(() => {});
   const ytFallbackRef = useRef<{ songId: string; candidates: string[]; index: number }>({
     songId: '',
     candidates: [],
@@ -3814,7 +3856,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const syncPlaybackToCloud = useCallback(
     (
       nextState: PlayerState,
-      override?: { targetDevice?: PlaybackDeviceEntry; commandId?: string }
+      override?: {
+        targetDevice?: PlaybackDeviceEntry;
+        commandId?: string;
+        songOverride?: Song;
+        padOverride?: { playing: boolean; key: string; texture: PadTexture; volume: number };
+      }
     ) => {
       if (nextState.activeDeviceId === TV_CAST_DEVICE_ID || override?.targetDevice?.id === TV_CAST_DEVICE_ID) {
         return;
@@ -3898,7 +3945,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (nextState.currentSongId) {
         const safeSongId = nextState.currentSongId.slice(0, 128);
         payload.songId = safeSongId;
-        const currentSongObj = getSongByIdRef.current(nextState.currentSongId);
+        const currentSongObj =
+          override?.songOverride && override.songOverride.id === nextState.currentSongId
+            ? override.songOverride
+            : getSongByIdRef.current(nextState.currentSongId);
         if (currentSongObj) {
           payload.songSnapshot = buildCompactSongSnapshot(currentSongObj);
         }
@@ -3953,12 +4003,27 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         payload.positionUpdatedAtMs = nowMs;
       }
 
+      const padPayload = override?.padOverride || {
+        playing: padStateRef.current.playing,
+        key: padStateRef.current.key,
+        texture: padStateRef.current.texture,
+        volume: padStateRef.current.volume,
+      };
+      payload.padPlaying = Boolean(padPayload.playing);
+      payload.padKey = String(padPayload.key || 'C').slice(0, 16);
+      payload.padTexture =
+        padPayload.texture === 'worship' || padPayload.texture === 'deep'
+          ? padPayload.texture
+          : 'warm';
+      payload.padVolume = Math.max(0, Math.min(1, Number(padPayload.volume) || 0.55));
+
       void setDoc(doc(db, 'playbackSync', uid), payload, { merge: true }).catch((err) =>
         handleFirestoreError(err, OperationType.WRITE, `playbackSync/${uid}`)
       );
     },
     [localDevice]
   );
+  syncPlaybackToCloudRef.current = syncPlaybackToCloud;
 
   const sendTvCommand = useCallback((command: TvCastCommandPayload) => {
     if (tvIsRemoteUpdateRef.current) return;
@@ -4374,6 +4439,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           : localDevice.name,
       activeDeviceType: wasTvActive && tvCastRoomIdRef.current ? 'tv' : localDevice.type,
     };
+    playerRef.current = nextState;
     setPlayer(nextState);
     syncPlaybackToCloud(nextState, { targetDevice: localDevice });
   }, [localDevice, syncPlaybackToCloud, sendTvCommand]);
@@ -4528,7 +4594,20 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             {
               onDuration: (dur) => {
                 if (playerRef.current.currentSongId === song.id && dur > 0) {
-                  setPlayer((prev) => ({ ...prev, durationSec: dur }));
+                  const rounded = Math.round(dur);
+                  const prevDur = Math.round(playerRef.current.durationSec || 0);
+                  const nextP: PlayerState = { ...playerRef.current, durationSec: rounded };
+                  playerRef.current = nextP;
+                  setPlayer((prev) => ({ ...prev, durationSec: rounded }));
+                  if (
+                    Math.abs(rounded - prevDur) > 2 &&
+                    lastDurationSyncSongRef.current !== song.id &&
+                    (!playerRef.current.activeDeviceId ||
+                      playerRef.current.activeDeviceId === localDevice.id)
+                  ) {
+                    lastDurationSyncSongRef.current = song.id;
+                    syncPlaybackToCloudRef.current(nextP, { targetDevice: localDevice });
+                  }
                 }
               },
               onEnded: () => {
@@ -4594,6 +4673,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
           if (resolvedCandidates.length > 0) {
             launchYoutubeCandidates(resolvedCandidates, startSec);
+            const nextP: PlayerState = {
+              ...playerRef.current,
+              playbackMode: 'youtube',
+              durationSec: target.durationSec || playerRef.current.durationSec,
+              currentTimeSec: startSec > 0 ? startSec : playerRef.current.currentTimeSec,
+            };
+            playerRef.current = nextP;
             setPlayer((prev) =>
               prev.currentSongId === song.id
                 ? {
@@ -4604,6 +4690,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   }
                 : prev
             );
+            if (lastYtSyncSongRef.current !== song.id) {
+              lastYtSyncSongRef.current = song.id;
+              syncPlaybackToCloudRef.current(nextP, {
+                targetDevice: localDevice,
+                songOverride: target,
+              });
+            }
           } else {
             triggerUnavailable(target);
           }
@@ -4851,6 +4944,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           primarySessionDeviceId?: string;
           sessionUpdatedAtMs?: number;
           revokedDevices?: Record<string, number>;
+          padPlaying?: boolean;
+          padKey?: string;
+          padTexture?: PadTexture;
+          padVolume?: number;
         };
 
         const remoteSessionMode: SessionMode = data.sessionMode === 'single' ? 'single' : 'multi';
@@ -4997,14 +5094,71 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           });
         }
 
+        const isRemoteTarget = data.activeDeviceId !== localDevice.id;
+        if (
+          typeof data.padPlaying === 'boolean' ||
+          typeof data.padKey === 'string' ||
+          data.padTexture === 'warm' ||
+          data.padTexture === 'worship' ||
+          data.padTexture === 'deep' ||
+          typeof data.padVolume === 'number'
+        ) {
+          const nextPadPlaying =
+            typeof data.padPlaying === 'boolean' ? data.padPlaying : padStateRef.current.playing;
+          const nextPadKey =
+            typeof data.padKey === 'string' && data.padKey.trim().length > 0
+              ? data.padKey.trim().slice(0, 16)
+              : padStateRef.current.key;
+          const nextPadTexture: PadTexture =
+            data.padTexture === 'worship' || data.padTexture === 'deep' || data.padTexture === 'warm'
+              ? data.padTexture
+              : padStateRef.current.texture;
+          const nextPadVolume =
+            typeof data.padVolume === 'number' && Number.isFinite(data.padVolume)
+              ? Math.max(0, Math.min(1, data.padVolume))
+              : padStateRef.current.volume;
+
+          const prevPad = padStateRef.current;
+          padStateRef.current = {
+            playing: nextPadPlaying,
+            key: nextPadKey,
+            customKey: prevPad.customKey,
+            texture: nextPadTexture,
+            volume: nextPadVolume,
+          };
+          setPadPlaying(nextPadPlaying);
+          setPadKeyState(nextPadKey);
+          setPadTextureState(nextPadTexture);
+          setPadVolumeState(nextPadVolume);
+
+          if (isRemoteTarget) {
+            // Keep this device silent while acting as remote controller or observer
+            audioEngine.stopPad();
+          } else if (nextPadPlaying) {
+            const shouldStartOrRestart =
+              !prevPad.playing ||
+              prevPad.key !== nextPadKey ||
+              prevPad.texture !== nextPadTexture;
+            audioEngine.setPadVolume(nextPadVolume);
+            if (shouldStartOrRestart) {
+              audioEngine.startPad(nextPadKey, {
+                volume: nextPadVolume,
+                texture: nextPadTexture,
+              });
+            }
+          } else {
+            audioEngine.stopPad();
+          }
+        }
+
         const remoteSongId = data.songId || '';
         const prevPlayer = playerRef.current;
 
         if (!remoteSongId) {
           youtubePlayer.stop();
           audioEngine.stopBackgroundSession();
-          setPlayer((prev) => ({
-            ...prev,
+          const clearedPlayer: PlayerState = {
+            ...prevPlayer,
             currentSongId: null,
             queueSongIds: [],
             queueIndex: 0,
@@ -5017,7 +5171,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             activeDeviceId: data.activeDeviceId || localDevice.id,
             activeDeviceName: data.activeDeviceName || localDevice.name,
             activeDeviceType: data.activeDeviceType || localDevice.type,
-          }));
+          };
+          playerRef.current = clearedPlayer;
+          setPlayer(clearedPlayer);
           return;
         }
 
@@ -5043,53 +5199,70 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const transposeSteps =
           typeof data.transposeSteps === 'number' ? data.transposeSteps : prevPlayer.transposeSteps;
 
-        if (data.activeDeviceId !== localDevice.id) {
+        if (isRemoteTarget) {
           // Another device owns audio output: pause local YouTube and mirror remote player state
           youtubePlayer.pause();
           audioEngine.pauseBackgroundSession();
-          setPlayer((prev) => ({
-            ...prev,
+          audioEngine.stopPad();
+          const remoteMirrored: PlayerState = {
+            ...prevPlayer,
             currentSongId: remoteSongId,
             queueSongIds: queueIds,
             queueIndex,
-            queueLabel: data.queueLabel || prev.queueLabel || 'Reprodução',
+            queueLabel: data.queueLabel || prevPlayer.queueLabel || 'Reprodução',
             isPlaying: Boolean(data.isPlaying),
             currentTimeSec: livePos,
-            durationSec: durationSec || prev.durationSec,
+            durationSec: durationSec || prevPlayer.durationSec,
             activeInstrument: inst,
             transposeSteps,
             playbackMode: 'youtube',
             activeDeviceId: data.activeDeviceId,
             activeDeviceName: data.activeDeviceName || 'Outro dispositivo',
             activeDeviceType: data.activeDeviceType || 'desktop',
-          }));
+          };
+          playerRef.current = remoteMirrored;
+          setPlayer(remoteMirrored);
           syncPresentationSongRoute(remoteSongId, inst);
           return;
         }
 
         // Playback is assigned to THIS device (transferred here or controlled remotely)
-        const targetSong =
+        const rawTargetSong =
           getSongByIdRef.current(remoteSongId) ||
           (data.songSnapshot ? snapshotToSong(data.songSnapshot) : undefined);
+        const targetSong =
+          rawTargetSong && data.songSnapshot
+            ? {
+                ...rawTargetSong,
+                youtubeId: rawTargetSong.youtubeId || data.songSnapshot.youtubeId,
+                youtubeFallbackIds:
+                  rawTargetSong.youtubeFallbackIds && rawTargetSong.youtubeFallbackIds.length > 0
+                    ? rawTargetSong.youtubeFallbackIds
+                    : data.songSnapshot.youtubeFallbackIds,
+                durationSec: rawTargetSong.durationSec || data.songSnapshot.durationSec,
+              }
+            : rawTargetSong;
         const wasRemoteBefore =
           Boolean(prevPlayer.activeDeviceId) && prevPlayer.activeDeviceId !== localDevice.id;
 
-        setPlayer((prev) => ({
-          ...prev,
+        const nextLocalPlayer: PlayerState = {
+          ...prevPlayer,
           currentSongId: remoteSongId,
           queueSongIds: queueIds,
           queueIndex,
-          queueLabel: data.queueLabel || prev.queueLabel || 'Reprodução',
+          queueLabel: data.queueLabel || prevPlayer.queueLabel || 'Reprodução',
           isPlaying: Boolean(data.isPlaying),
           currentTimeSec: livePos,
-          durationSec: durationSec || targetSong?.durationSec || prev.durationSec,
+          durationSec: durationSec || targetSong?.durationSec || prevPlayer.durationSec,
           activeInstrument: inst,
           transposeSteps,
           playbackMode: 'youtube',
           activeDeviceId: localDevice.id,
           activeDeviceName: localDevice.name,
           activeDeviceType: localDevice.type,
-        }));
+        };
+        playerRef.current = nextLocalPlayer;
+        setPlayer(nextLocalPlayer);
         syncPresentationSongRoute(remoteSongId, inst);
 
         if (!data.isPlaying) {
@@ -5114,6 +5287,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             audioEngine.stopBackgroundSession();
             youtubePlayer.play();
           } else {
+            lastYtSyncSongRef.current = '';
+            lastDurationSyncSongRef.current = '';
             startTrackAudio(targetSong, prevPlayer.volume, prevPlayer.muted, livePos);
           }
           if (wasRemoteBefore) {
@@ -5173,10 +5348,58 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           activeDeviceName: tvName,
           activeDeviceType: 'tv',
         };
+        playerRef.current = nextState;
         setPlayer(nextState);
         pushQueueToTv(nextState, 0, song);
         syncPresentationSongRoute(songId, inst);
         recordListeningProgress(songId, 1, song.durationSec || 240, 'TV na rede');
+        return;
+      }
+
+      // If another connected device is currently selected as output, keep routing any play action in the app there
+      const activeRemoteId = playerRef.current.activeDeviceId;
+      if (
+        activeRemoteId &&
+        activeRemoteId !== localDevice.id &&
+        activeRemoteId !== TV_CAST_DEVICE_ID
+      ) {
+        const remoteTarget: PlaybackDeviceEntry =
+          syncDevicesMapRef.current[activeRemoteId] || {
+            id: activeRemoteId,
+            name: playerRef.current.activeDeviceName || 'Outro dispositivo',
+            type: playerRef.current.activeDeviceType === 'mobile' ? 'mobile' : 'desktop',
+            lastSeenMs: Date.now(),
+          };
+        youtubePlayer.pause();
+        youtubePlayer.pauseInline();
+        previewPlayer.pause();
+        audioEngine.pauseBackgroundSession();
+        audioEngine.stopPad();
+        const nextState: PlayerState = {
+          ...playerRef.current,
+          currentSongId: songId,
+          queueSongIds: queue,
+          queueIndex: idx,
+          queueLabel: options?.queueLabel || song.album || 'Reprodução',
+          isPlaying: true,
+          currentTimeSec: 0,
+          durationSec: song.durationSec || 240,
+          activeInstrument: inst,
+          transposeSteps: transpose,
+          playbackMode: 'youtube',
+          loopStartSec: null,
+          loopEndSec: null,
+          activeDeviceId: remoteTarget.id,
+          activeDeviceName: remoteTarget.name,
+          activeDeviceType: remoteTarget.type,
+        };
+        lastYtSyncSongRef.current = '';
+        lastDurationSyncSongRef.current = '';
+        playerRef.current = nextState;
+        setPlayer(nextState);
+        syncPlaybackToCloud(nextState, { targetDevice: remoteTarget });
+        syncPresentationSongRoute(songId, inst);
+        showToast(`Tocando "${song.title}" em ${remoteTarget.name}.`);
         return;
       }
 
@@ -5211,6 +5434,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         activeDeviceName: localDevice.name,
         activeDeviceType: localDevice.type,
       };
+      lastYtSyncSongRef.current = '';
+      lastDurationSyncSongRef.current = '';
+      playerRef.current = nextState;
       setPlayer(nextState);
       syncPlaybackToCloud(nextState, { targetDevice: localDevice });
       syncPresentationSongRoute(songId, inst);
@@ -5299,6 +5525,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         activeDeviceName: targetDevice.name,
         activeDeviceType: targetDevice.type,
       };
+      lastYtSyncSongRef.current = '';
+      lastDurationSyncSongRef.current = '';
+      audioEngine.stopPad();
+      playerRef.current = nextState;
       setPlayer(nextState);
       syncPlaybackToCloud(nextState, { targetDevice });
       showToast(`Reproduzindo "${song.title}" em ${targetDevice.name}.`);
@@ -5363,6 +5593,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         activeDeviceName: targetDevice.name,
         activeDeviceType: targetDevice.type,
       };
+      playerRef.current = nextState;
       setPlayer(nextState);
       syncPlaybackToCloud(nextState, { targetDevice });
       showToast(
@@ -5388,6 +5619,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     if (prev.isPlaying) {
       const nextState: PlayerState = { ...prev, isPlaying: false };
+      playerRef.current = nextState;
       setPlayer(nextState);
       syncPlaybackToCloud(nextState);
     }
@@ -5408,6 +5640,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     if (isRemoteActive) {
       const nextState: PlayerState = { ...prev, isPlaying: nextPlaying };
+      playerRef.current = nextState;
       setPlayer(nextState);
       syncPlaybackToCloud(nextState);
       return;
@@ -5429,6 +5662,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             activeDeviceName: localDevice.name,
             activeDeviceType: localDevice.type,
           };
+          playerRef.current = nextState;
           setPlayer(nextState);
           syncPlaybackToCloud(nextState, { targetDevice: localDevice });
           showToast('Reproduzindo prévia (30s). Faça login para ouvir a música completa.', 4500);
@@ -5456,6 +5690,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           activeDeviceName: localDevice.name,
           activeDeviceType: localDevice.type,
         };
+        playerRef.current = nextState;
         setPlayer(nextState);
         syncPlaybackToCloud(nextState, { targetDevice: localDevice });
         showToast('Reproduzindo prévia (30s). Faça login para ouvir a música completa.', 4500);
@@ -5474,6 +5709,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           activeDeviceName: localDevice.name,
           activeDeviceType: localDevice.type,
         };
+        playerRef.current = nextState;
         setPlayer(nextState);
         syncPlaybackToCloud(nextState, { targetDevice: localDevice });
         return;
@@ -5492,6 +5728,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         activeDeviceName: localDevice.name,
         activeDeviceType: localDevice.type,
       };
+      playerRef.current = nextState;
       setPlayer(nextState);
       syncPlaybackToCloud(nextState, { targetDevice: localDevice });
     } else {
@@ -5505,6 +5742,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         activeDeviceName: localDevice.name,
         activeDeviceType: localDevice.type,
       };
+      playerRef.current = nextState;
       setPlayer(nextState);
       syncPlaybackToCloud(nextState, { targetDevice: localDevice });
     }
@@ -5524,6 +5762,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       }
       const nextState: PlayerState = { ...prev, currentTimeSec: clamped };
+      playerRef.current = nextState;
       setPlayer(nextState);
       if (isTvActive) {
         sendTvCommand({ action: 'seek', positionSec: clamped });
@@ -5563,6 +5802,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           audioEngine.stopBackgroundSession();
         }
         const stopped: PlayerState = { ...prev, isPlaying: false, currentTimeSec: 0 };
+        playerRef.current = stopped;
         setPlayer(stopped);
         syncPlaybackToCloud(stopped);
         return;
@@ -5584,6 +5824,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         loopStartSec: null,
         loopEndSec: null,
       };
+      playerRef.current = nextState;
       setPlayer(nextState);
       syncPlaybackToCloud(nextState);
       syncPresentationSongRoute(nextId, prev.activeInstrument);
@@ -5608,6 +5849,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         playbackMode: started.mode,
         isPlaying: false,
       };
+      playerRef.current = failedState;
       setPlayer(failedState);
       syncPlaybackToCloud(failedState, { targetDevice: localDevice });
       syncPresentationSongRoute(nextId, prev.activeInstrument);
@@ -5627,6 +5869,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       activeDeviceName: localDevice.name,
       activeDeviceType: localDevice.type,
     };
+    lastYtSyncSongRef.current = '';
+    lastDurationSyncSongRef.current = '';
+    playerRef.current = nextState;
     setPlayer(nextState);
     syncPlaybackToCloud(nextState, { targetDevice: localDevice });
     syncPresentationSongRoute(nextId, prev.activeInstrument);
@@ -5658,6 +5903,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       }
       const rewound: PlayerState = { ...prev, currentTimeSec: 0 };
+      playerRef.current = rewound;
       setPlayer(rewound);
       syncPlaybackToCloud(rewound);
       return;
@@ -5680,6 +5926,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         loopStartSec: null,
         loopEndSec: null,
       };
+      playerRef.current = nextState;
       setPlayer(nextState);
       syncPlaybackToCloud(nextState);
       syncPresentationSongRoute(prevId, prev.activeInstrument);
@@ -5704,6 +5951,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         playbackMode: started.mode,
         isPlaying: false,
       };
+      playerRef.current = failedState;
       setPlayer(failedState);
       syncPlaybackToCloud(failedState, { targetDevice: localDevice });
       syncPresentationSongRoute(prevId, prev.activeInstrument);
@@ -5723,6 +5971,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       activeDeviceName: localDevice.name,
       activeDeviceType: localDevice.type,
     };
+    lastYtSyncSongRef.current = '';
+    lastDurationSyncSongRef.current = '';
+    playerRef.current = nextState;
     setPlayer(nextState);
     syncPlaybackToCloud(nextState, { targetDevice: localDevice });
     syncPresentationSongRoute(prevId, prev.activeInstrument);
@@ -5753,6 +6004,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         youtubePlayer.pause();
         previewPlayer.pause();
         audioEngine.pauseBackgroundSession();
+        audioEngine.stopPad();
         const tvName = tvRoomStateRef.current?.tvDeviceName || 'TV na rede';
         const nextState: PlayerState = {
           ...prev,
@@ -5762,6 +6014,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           activeDeviceName: tvName,
           activeDeviceType: 'tv',
         };
+        playerRef.current = nextState;
         setPlayer(nextState);
         if (nextState.currentSongId) {
           pushQueueToTv(nextState, livePos);
@@ -5773,17 +6026,31 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       if (!prev.currentSongId) {
-        if (prev.activeDeviceId === TV_CAST_DEVICE_ID) {
-          setPlayer((p) => ({
-            ...p,
-            activeDeviceId: localDevice.id,
-            activeDeviceName: localDevice.name,
-            activeDeviceType: localDevice.type,
-          }));
-          showToast(`Reprodução alterada para ${localDevice.name}.`);
-        } else {
-          showToast('Escolha uma música para alternar o dispositivo.');
+        const resolvedIdleTarget: PlaybackDeviceEntry | undefined =
+          !targetDeviceId || targetDeviceId === localDevice.id
+            ? localDevice
+            : syncDevicesMapRef.current[targetDeviceId];
+        if (!resolvedIdleTarget) {
+          showToast('Dispositivo não encontrado na conta.');
+          return;
         }
+        const nextIdleState: PlayerState = {
+          ...prev,
+          activeDeviceId: resolvedIdleTarget.id,
+          activeDeviceName: resolvedIdleTarget.name,
+          activeDeviceType: resolvedIdleTarget.type,
+        };
+        if (resolvedIdleTarget.id !== localDevice.id) {
+          audioEngine.stopPad();
+        }
+        playerRef.current = nextIdleState;
+        setPlayer(nextIdleState);
+        syncPlaybackToCloud(nextIdleState, { targetDevice: resolvedIdleTarget });
+        showToast(
+          resolvedIdleTarget.id === localDevice.id
+            ? `Saída definida para este dispositivo (${localDevice.name}).`
+            : `Saída definida para ${resolvedIdleTarget.name}. Qualquer música escolhida tocará lá.`
+        );
         return;
       }
 
@@ -5825,12 +6092,20 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           activeDeviceName: localDevice.name,
           activeDeviceType: localDevice.type,
         };
+        if (padStateRef.current.playing) {
+          audioEngine.startPad(padStateRef.current.key, {
+            volume: padStateRef.current.volume,
+            texture: padStateRef.current.texture,
+          });
+        }
+        playerRef.current = nextState;
         setPlayer(nextState);
         syncPlaybackToCloud(nextState, { targetDevice: localDevice });
         showToast(`Tocando agora neste dispositivo (${localDevice.name}).`);
       } else {
         youtubePlayer.pause();
         audioEngine.pauseBackgroundSession();
+        audioEngine.stopPad();
         const nextState: PlayerState = {
           ...prev,
           currentTimeSec: livePos,
@@ -5839,6 +6114,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           activeDeviceName: resolvedTarget.name,
           activeDeviceType: resolvedTarget.type,
         };
+        playerRef.current = nextState;
         setPlayer(nextState);
         syncPlaybackToCloud(nextState, { targetDevice: resolvedTarget });
         showToast(`Reprodução enviada para ${resolvedTarget.name}.`);
@@ -5934,6 +6210,247 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       loopEndSec: endSec,
     }));
   }, []);
+
+  const resolvePadTargetDevice = useCallback(
+    (targetDeviceId?: string): { device: PlaybackDeviceEntry; isRemote: boolean } => {
+      const candidateId = targetDeviceId || playerRef.current.activeDeviceId || localDevice.id;
+      if (candidateId && candidateId !== localDevice.id && candidateId !== TV_CAST_DEVICE_ID) {
+        const remote = syncDevicesMapRef.current[candidateId];
+        if (remote) return { device: remote, isRemote: true };
+        if (playerRef.current.activeDeviceId === candidateId) {
+          return {
+            device: {
+              id: candidateId,
+              name: playerRef.current.activeDeviceName || 'Outro dispositivo',
+              type: playerRef.current.activeDeviceType === 'mobile' ? 'mobile' : 'desktop',
+              lastSeenMs: Date.now(),
+            },
+            isRemote: true,
+          };
+        }
+      }
+      return { device: localDevice, isRemote: false };
+    },
+    [localDevice]
+  );
+
+  const togglePad = useCallback(
+    (defaultRoot?: string, targetDeviceId?: string) => {
+      const prevPad = padStateRef.current;
+      const nextPlaying = !prevPad.playing;
+      const effectiveRoot = (prevPad.customKey || defaultRoot || prevPad.key || 'C').slice(0, 16);
+      const nextPad = {
+        ...prevPad,
+        playing: nextPlaying,
+        key: effectiveRoot,
+      };
+      padStateRef.current = nextPad;
+      setPadPlaying(nextPlaying);
+      setPadKeyState(effectiveRoot);
+
+      const { device, isRemote } = resolvePadTargetDevice(targetDeviceId);
+      if (isRemote) {
+        audioEngine.stopPad();
+        syncPlaybackToCloud(playerRef.current, {
+          targetDevice: device,
+          padOverride: {
+            playing: nextPad.playing,
+            key: nextPad.key,
+            texture: nextPad.texture,
+            volume: nextPad.volume,
+          },
+        });
+        showToast(
+          nextPlaying
+            ? `PAD em ${effectiveRoot} ligado em ${device.name}.`
+            : `PAD desligado em ${device.name}.`
+        );
+      } else {
+        if (nextPlaying) {
+          audioEngine.startPad(effectiveRoot, {
+            volume: nextPad.volume,
+            texture: nextPad.texture,
+          });
+        } else {
+          audioEngine.stopPad();
+        }
+        syncPlaybackToCloud(playerRef.current, {
+          targetDevice: localDevice,
+          padOverride: {
+            playing: nextPad.playing,
+            key: nextPad.key,
+            texture: nextPad.texture,
+            volume: nextPad.volume,
+          },
+        });
+      }
+    },
+    [localDevice, resolvePadTargetDevice, syncPlaybackToCloud, showToast]
+  );
+
+  const setPadKey = useCallback(
+    (rootNote: string, defaultRoot?: string, targetDeviceId?: string) => {
+      const cleanRoot = (rootNote || 'C').trim().slice(0, 16);
+      const prevPad = padStateRef.current;
+      const nextCustom = defaultRoot && cleanRoot === defaultRoot ? null : cleanRoot;
+      const nextPad = {
+        ...prevPad,
+        playing: true,
+        key: cleanRoot,
+        customKey: nextCustom,
+      };
+      padStateRef.current = nextPad;
+      setPadPlaying(true);
+      setPadKeyState(cleanRoot);
+      setPadCustomKey(nextCustom);
+
+      const { device, isRemote } = resolvePadTargetDevice(targetDeviceId);
+      if (isRemote) {
+        audioEngine.stopPad();
+        syncPlaybackToCloud(playerRef.current, {
+          targetDevice: device,
+          padOverride: {
+            playing: true,
+            key: cleanRoot,
+            texture: nextPad.texture,
+            volume: nextPad.volume,
+          },
+        });
+      } else {
+        if (!prevPad.playing) {
+          audioEngine.startPad(cleanRoot, {
+            volume: nextPad.volume,
+            texture: nextPad.texture,
+          });
+        } else {
+          audioEngine.setPadKey(cleanRoot);
+        }
+        syncPlaybackToCloud(playerRef.current, {
+          targetDevice: localDevice,
+          padOverride: {
+            playing: true,
+            key: cleanRoot,
+            texture: nextPad.texture,
+            volume: nextPad.volume,
+          },
+        });
+      }
+    },
+    [localDevice, resolvePadTargetDevice, syncPlaybackToCloud]
+  );
+
+  const resetPadKey = useCallback(
+    (defaultRoot: string, targetDeviceId?: string) => {
+      const cleanRoot = (defaultRoot || 'C').trim().slice(0, 16);
+      const prevPad = padStateRef.current;
+      const nextPad = {
+        ...prevPad,
+        key: cleanRoot,
+        customKey: null,
+      };
+      padStateRef.current = nextPad;
+      setPadKeyState(cleanRoot);
+      setPadCustomKey(null);
+
+      const { device, isRemote } = resolvePadTargetDevice(targetDeviceId);
+      if (isRemote) {
+        audioEngine.stopPad();
+        if (prevPad.playing) {
+          syncPlaybackToCloud(playerRef.current, {
+            targetDevice: device,
+            padOverride: {
+              playing: prevPad.playing,
+              key: cleanRoot,
+              texture: nextPad.texture,
+              volume: nextPad.volume,
+            },
+          });
+        }
+      } else if (prevPad.playing) {
+        audioEngine.setPadKey(cleanRoot);
+        syncPlaybackToCloud(playerRef.current, {
+          targetDevice: localDevice,
+          padOverride: {
+            playing: prevPad.playing,
+            key: cleanRoot,
+            texture: nextPad.texture,
+            volume: nextPad.volume,
+          },
+        });
+      }
+    },
+    [localDevice, resolvePadTargetDevice, syncPlaybackToCloud]
+  );
+
+  const setPadTexture = useCallback(
+    (texture: PadTexture, targetDeviceId?: string) => {
+      const prevPad = padStateRef.current;
+      const nextPad = { ...prevPad, texture };
+      padStateRef.current = nextPad;
+      setPadTextureState(texture);
+
+      const { device, isRemote } = resolvePadTargetDevice(targetDeviceId);
+      if (isRemote) {
+        audioEngine.stopPad();
+        syncPlaybackToCloud(playerRef.current, {
+          targetDevice: device,
+          padOverride: {
+            playing: nextPad.playing,
+            key: nextPad.key,
+            texture,
+            volume: nextPad.volume,
+          },
+        });
+      } else {
+        audioEngine.setPadTexture(texture);
+        syncPlaybackToCloud(playerRef.current, {
+          targetDevice: localDevice,
+          padOverride: {
+            playing: nextPad.playing,
+            key: nextPad.key,
+            texture,
+            volume: nextPad.volume,
+          },
+        });
+      }
+    },
+    [localDevice, resolvePadTargetDevice, syncPlaybackToCloud]
+  );
+
+  const setPadVolume = useCallback(
+    (volume: number, targetDeviceId?: string) => {
+      const clamped = Math.max(0, Math.min(1, Number(volume) || 0));
+      const prevPad = padStateRef.current;
+      const nextPad = { ...prevPad, volume: clamped };
+      padStateRef.current = nextPad;
+      setPadVolumeState(clamped);
+
+      const { device, isRemote } = resolvePadTargetDevice(targetDeviceId);
+      if (!isRemote) {
+        audioEngine.setPadVolume(clamped);
+      } else {
+        audioEngine.stopPad();
+      }
+
+      if (padVolumeSyncTimerRef.current) {
+        window.clearTimeout(padVolumeSyncTimerRef.current);
+      }
+      padVolumeSyncTimerRef.current = window.setTimeout(() => {
+        padVolumeSyncTimerRef.current = null;
+        const latest = padStateRef.current;
+        syncPlaybackToCloud(playerRef.current, {
+          targetDevice: device,
+          padOverride: {
+            playing: latest.playing,
+            key: latest.key,
+            texture: latest.texture,
+            volume: latest.volume,
+          },
+        });
+      }, 220);
+    },
+    [resolvePadTargetDevice, syncPlaybackToCloud]
+  );
 
   // Automatically transition player between 30s guest preview and full playback on sign-in / sign-out
   useEffect(() => {
@@ -6379,6 +6896,16 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setPlayerInstrument,
     setPlayerTranspose,
     setLoopRange,
+    padPlaying,
+    padKey,
+    padCustomKey,
+    padTexture,
+    padVolume,
+    togglePad,
+    setPadKey,
+    resetPadKey,
+    setPadTexture,
+    setPadVolume,
   };
 
   return <StudioContext.Provider value={value}>{children}</StudioContext.Provider>;

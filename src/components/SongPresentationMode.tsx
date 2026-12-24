@@ -7,6 +7,7 @@ import {
   Loader2,
   Maximize2,
   Mic,
+  MicOff,
   Minimize2,
   Music,
   Pause,
@@ -37,6 +38,7 @@ import {
 } from '../utils/chords';
 import { PadTexture } from '../utils/audioEngine';
 import { TimedLyricsTimeline } from '../utils/lyricsSync';
+import { VoiceListenerStatus } from '../utils/lyricsListener';
 import { ChordDiagram, InlineChordToken } from './ChordDiagram';
 import { StaffRenderer } from './StaffAndTab';
 import { SafeArtwork } from './Artwork';
@@ -139,6 +141,14 @@ export interface SongPresentationModeProps {
   liveAudioTimeSec: number;
   activeSyncedLineIndex: number;
   introWaitSec: number;
+  isInPause?: boolean;
+  pauseRemainingSec?: number;
+  voiceSyncActive?: boolean;
+  voiceStatus?: VoiceListenerStatus;
+  voiceSnippet?: string;
+  voiceLang?: 'pt-BR' | 'en-US' | 'es-ES';
+  onToggleVoiceSync?: () => void;
+  onChangeVoiceLang?: (lang: 'pt-BR' | 'en-US' | 'es-ES') => void;
   metronomeOn: boolean;
   metronomeBeat: number;
   onToggleMetronome: () => void;
@@ -202,6 +212,14 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
   liveAudioTimeSec,
   activeSyncedLineIndex,
   introWaitSec,
+  isInPause = false,
+  pauseRemainingSec = 0,
+  voiceSyncActive = false,
+  voiceStatus: _voiceStatus = 'idle',
+  voiceSnippet = '',
+  voiceLang = 'pt-BR',
+  onToggleVoiceSync,
+  onChangeVoiceLang,
   metronomeOn,
   metronomeBeat,
   onToggleMetronome,
@@ -285,7 +303,8 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
   const isPlayingCurrent = isCurrentPlayerSong && player.isPlaying;
   const isPreviewRestricted = isCurrentPlayerSong && player.playbackMode === 'preview';
   const isAudioSyncDriving = Boolean(
-    audioSync && isCurrentPlayerSong && !isPreviewRestricted && (player.isPlaying || liveAudioTimeSec > 0)
+    voiceSyncActive ||
+      (audioSync && isCurrentPlayerSong && !isPreviewRestricted && (player.isPlaying || liveAudioTimeSec > 0))
   );
   const activeSyncedLineKey =
     isAudioSyncDriving && activeSyncedLineIndex >= 0
@@ -369,13 +388,16 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
     return () => window.clearInterval(interval);
   }, [autoScroll, scrollSpeed, isAudioSyncDriving, player.isPlaying]);
 
-  // Audio-synced smooth scroll: stays at top during intro, scrolls on exact vocal entry
+  // Audio-synced smooth scroll: stays at top during intro, holds position during mid-song pauses
   useEffect(() => {
-    if (!isAudioSyncDriving || !player.isPlaying) return;
+    if (!isAudioSyncDriving) return;
+    if (!voiceSyncActive && !player.isPlaying) return;
     const container = stageScrollRef.current;
     if (!container) return;
     if (activeSyncedLineIndex === -1) {
-      container.scrollTo({ top: 0, behavior: 'smooth' });
+      if (introWaitSec > 0 && !isInPause) {
+        container.scrollTo({ top: 0, behavior: 'smooth' });
+      }
       return;
     }
     if (!activeSyncedLineKey) return;
@@ -388,7 +410,7 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
       container.scrollTop + (elRect.top - cRect.top) - container.clientHeight * 0.34
     );
     container.scrollTo({ top: targetTop, behavior: 'smooth' });
-  }, [isAudioSyncDriving, player.isPlaying, activeSyncedLineIndex, activeSyncedLineKey]);
+  }, [isAudioSyncDriving, voiceSyncActive, player.isPlaying, activeSyncedLineIndex, activeSyncedLineKey, introWaitSec, isInPause]);
 
   const handleToggleBrowserFullscreen = async () => {
     try {
@@ -555,11 +577,30 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
             <span>
               {isAudioSyncDriving && player.isPlaying && introWaitSec > 0
                 ? `Intro · ${introWaitSec}s`
+                : isInPause && pauseRemainingSec > 0
+                ? `Pausa · ${pauseRemainingSec}s`
                 : audioSync
                 ? 'Sinc. Áudio'
                 : 'Sincronizar'}
             </span>
           </button>
+
+          {onToggleVoiceSync && (
+            <button
+              type="button"
+              onClick={onToggleVoiceSync}
+              aria-pressed={voiceSyncActive}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                voiceSyncActive
+                  ? 'bg-emerald-600 border-emerald-500 text-white'
+                  : 'border-white/10 text-zinc-300 hover:bg-white/10'
+              }`}
+              title="Usar o microfone para comparar o canto com a letra e manter a sincronia após pausas"
+            >
+              {voiceSyncActive ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">{voiceSyncActive ? 'Ouvindo' : 'Ouvir canto'}</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1032,6 +1073,40 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
                       </button>
                     )}
                   </div>
+
+                  {onToggleVoiceSync && (
+                    <div className="pt-2 border-t border-white/10 space-y-2">
+                      <button
+                        type="button"
+                        onClick={onToggleVoiceSync}
+                        aria-pressed={voiceSyncActive}
+                        className={`w-full h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+                          voiceSyncActive
+                            ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                            : 'bg-white/8 hover:bg-white/15 text-zinc-100'
+                        }`}
+                      >
+                        {voiceSyncActive ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
+                        <span>
+                          {voiceSyncActive ? 'Desativar ouvinte de canto' : 'Ouvir canto pelo microfone'}
+                        </span>
+                      </button>
+                      {onChangeVoiceLang && (
+                        <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                          <span>Idioma da voz</span>
+                          <select
+                            value={voiceLang}
+                            onChange={(e) => onChangeVoiceLang(e.target.value as 'pt-BR' | 'en-US' | 'es-ES')}
+                            className="rounded-md bg-[#24212D] border border-white/15 px-2 py-1 text-[11px] font-semibold text-zinc-100"
+                          >
+                            <option value="pt-BR">Português (BR)</option>
+                            <option value="en-US">English</option>
+                            <option value="es-ES">Español</option>
+                          </select>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1200,6 +1275,38 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
               >
                 Iniciar rolagem agora
               </button>
+            </div>
+          )}
+
+          {hasOfficialLyrics && isInPause && pauseRemainingSec > 0 && (
+            <div className="flex items-center gap-2 rounded-xl border border-violet-400/30 bg-violet-500/12 px-4 py-2.5 text-xs sm:text-sm text-violet-100">
+              <Radio className="w-4 h-4 text-violet-300 shrink-0" />
+              <span>
+                Pausa instrumental · próxima linha em{' '}
+                <strong className="font-mono-chord tabular-nums text-white">{pauseRemainingSec}s</strong>
+              </span>
+            </div>
+          )}
+
+          {hasOfficialLyrics && voiceSyncActive && (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-400/30 bg-emerald-500/12 px-4 py-2 text-xs text-emerald-100">
+              <div className="flex items-center gap-2 min-w-0">
+                <Mic className="w-4 h-4 text-emerald-300 shrink-0" />
+                <span className="truncate">
+                  {voiceSnippet
+                    ? `Ouvindo: “${voiceSnippet}”`
+                    : 'Microfone ativo — aguardando canto para alinhar a letra'}
+                </span>
+              </div>
+              {onToggleVoiceSync && (
+                <button
+                  type="button"
+                  onClick={onToggleVoiceSync}
+                  className="text-xs font-semibold text-emerald-200 hover:text-white underline shrink-0 cursor-pointer"
+                >
+                  Parar
+                </button>
+              )}
             </div>
           )}
 
