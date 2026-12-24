@@ -10,6 +10,7 @@ interface YTPlayerInstance {
   getCurrentTime: () => number;
   getDuration: () => number;
   getPlayerState: () => number;
+  getIframe?: () => HTMLIFrameElement;
   destroy: () => void;
 }
 
@@ -48,6 +49,7 @@ export interface YoutubeControllerCallbacks {
   onEnded?: () => void;
   onError?: (code: number) => void;
   onStateChange?: (state: 'playing' | 'paused' | 'buffering') => void;
+  onAutoplayBlocked?: () => void;
 }
 
 export interface InlineYoutubeCallbacks {
@@ -60,12 +62,19 @@ class StudioYoutubePlayer {
   private player: YTPlayerInstance | null = null;
   private apiPromise: Promise<YTGlobal> | null = null;
   private isReady = false;
+  private isInitializing = false;
+  private initStartedAtMs = 0;
   private activeVideoId: string | null = null;
+  private pendingVideoId: string | null = null;
+  private initialStartSec = 0;
+  private loadSeq = 0;
   private activeSlotId = 'studio-yt-player-slot';
   private callbacks: YoutubeControllerCallbacks = {};
   private pendingVolume = 75;
   private pendingMuted = false;
   private pendingStartSec = 0;
+  private autoplayTimer: number | null = null;
+  private wantPlaying = false;
 
   // Inline SongPage YouTube embed controller for mutual play/pause sync
   private inlinePlayer: YTPlayerInstance | null = null;
@@ -101,6 +110,66 @@ class StudioYoutubePlayer {
     return this.apiPromise;
   }
 
+  private clearAutoplayTimer() {
+    if (this.autoplayTimer !== null) {
+      window.clearTimeout(this.autoplayTimer);
+      this.autoplayTimer = null;
+    }
+  }
+
+  private isPlayerMountedIn(host?: HTMLElement | null): boolean {
+    if (!this.player) return false;
+    try {
+      const iframe = this.player.getIframe?.();
+      if (!iframe || !iframe.isConnected) return false;
+      if (host && !host.contains(iframe) && host !== iframe) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private destroyMainPlayer() {
+    this.clearAutoplayTimer();
+    if (this.player) {
+      try {
+        this.player.destroy();
+      } catch {
+        // ignore
+      }
+      this.player = null;
+    }
+    this.isReady = false;
+    this.isInitializing = false;
+    this.pendingVideoId = null;
+    this.activeVideoId = null;
+  }
+
+  private scheduleAutoplayCheck(target: YTPlayerInstance, seq: number, retryCount = 0) {
+    this.clearAutoplayTimer();
+    this.autoplayTimer = window.setTimeout(() => {
+      this.autoplayTimer = null;
+      if (seq !== this.loadSeq || target !== this.player || !this.wantPlaying || !this.isReady) {
+        return;
+      }
+      try {
+        const state = target.getPlayerState();
+        // 1 = PLAYING, 3 = BUFFERING
+        if (state === 1 || state === 3) return;
+        if (retryCount === 0) {
+          target.playVideo();
+          this.scheduleAutoplayCheck(target, seq, 1);
+          return;
+        }
+        if (state === -1 || state === 5) {
+          this.callbacks.onAutoplayBlocked?.();
+        }
+      } catch {
+        // ignore
+      }
+    }, retryCount === 0 ? 1000 : 1500);
+  }
+
   public async loadAndPlay(
     videoId: string,
     volume: number,
@@ -110,46 +179,69 @@ class StudioYoutubePlayer {
     slotId = 'studio-yt-player-slot'
   ): Promise<boolean> {
     this.pauseInline();
+    this.clearAutoplayTimer();
+    this.wantPlaying = true;
+    const seq = ++this.loadSeq;
+    const normalizedStart = Math.max(0, Math.floor(startSec));
     this.callbacks = callbacks;
     this.pendingVolume = Math.round(Math.max(0, Math.min(1, volume)) * 100);
     this.pendingMuted = muted;
-    this.pendingStartSec = Math.max(0, Math.floor(startSec));
+    this.pendingStartSec = normalizedStart;
 
     try {
       const YT = await this.loadApi();
+      if (seq !== this.loadSeq) return false;
+
       let host = document.getElementById(slotId);
       if (!host) {
-        for (let attempt = 0; attempt < 15; attempt++) {
+        for (let attempt = 0; attempt < 25; attempt++) {
           await new Promise((resolve) => window.setTimeout(resolve, 100));
+          if (seq !== this.loadSeq) return false;
           host = document.getElementById(slotId);
           if (host) break;
         }
       }
-      if (!host) return false;
+      if (!host || seq !== this.loadSeq) return false;
 
-      if (this.player && this.activeSlotId !== slotId) {
-        try {
-          this.player.destroy();
-        } catch {
-          // ignore
-        }
-        this.player = null;
-        this.isReady = false;
+      // Recreate immediately if the iframe was detached when the player container unmounted
+      if (this.player && (!this.isPlayerMountedIn(host) || this.activeSlotId !== slotId)) {
+        this.destroyMainPlayer();
+      }
+
+      // Already booting a live iframe for this exact video — keep it alive instead of destroying mid-load
+      if (
+        this.player &&
+        !this.isReady &&
+        this.isInitializing &&
+        this.pendingVideoId === videoId &&
+        this.activeSlotId === slotId &&
+        Date.now() - this.initStartedAtMs < 6000
+      ) {
+        this.applyVolume();
+        return true;
       }
 
       if (this.player && this.isReady) {
         if (this.activeVideoId !== videoId) {
           this.activeVideoId = videoId;
-          if (this.pendingStartSec > 0) {
-            this.player.loadVideoById({ videoId, startSeconds: this.pendingStartSec });
+          this.pendingVideoId = null;
+          if (normalizedStart > 0) {
+            this.player.loadVideoById({ videoId, startSeconds: normalizedStart });
           } else {
             this.player.loadVideoById(videoId);
           }
+          this.scheduleAutoplayCheck(this.player, seq, 0);
         } else {
-          if (this.pendingStartSec > 0) {
-            this.player.seekTo(this.pendingStartSec, true);
+          if (
+            normalizedStart > 0 &&
+            Math.abs(this.getCurrentTime() - normalizedStart) > 2.5
+          ) {
+            this.player.seekTo(normalizedStart, true);
           }
-          this.player.playVideo();
+          if (!this.isPlayingOrBuffering()) {
+            this.player.playVideo();
+            this.scheduleAutoplayCheck(this.player, seq, 0);
+          }
         }
         this.pendingStartSec = 0;
         this.applyVolume();
@@ -157,17 +249,23 @@ class StudioYoutubePlayer {
       }
 
       if (this.player && !this.isReady) {
-        try {
-          this.player.destroy();
-        } catch {
-          // ignore
-        }
-        this.player = null;
+        this.destroyMainPlayer();
       }
+
+      // Mount inside a fresh child element so React's #studio-yt-player-slot node stays intact
+      const mountEl = document.createElement('div');
+      mountEl.style.width = '100%';
+      mountEl.style.height = '100%';
+      host.innerHTML = '';
+      host.appendChild(mountEl);
 
       this.activeSlotId = slotId;
       this.activeVideoId = videoId;
-      this.player = new YT.Player(slotId, {
+      this.pendingVideoId = videoId;
+      this.isInitializing = true;
+      this.initStartedAtMs = Date.now();
+      this.initialStartSec = normalizedStart;
+      const createdPlayer = new YT.Player(mountEl, {
         width: '100%',
         height: '100%',
         videoId,
@@ -179,24 +277,35 @@ class StudioYoutubePlayer {
           playsinline: 1,
           enablejsapi: 1,
           origin: window.location.origin,
-          ...(this.pendingStartSec > 0 ? { start: this.pendingStartSec } : {}),
+          ...(normalizedStart > 0 ? { start: normalizedStart } : {}),
         },
         events: {
           onReady: (ev) => {
+            if (ev.target !== this.player) return;
+            this.isInitializing = false;
+            this.pendingVideoId = null;
             this.isReady = true;
             this.applyVolume();
             this.pauseInline();
-            if (this.pendingStartSec > 0) {
+            if (
+              this.pendingStartSec > 0 &&
+              Math.abs(this.pendingStartSec - this.initialStartSec) > 2
+            ) {
               ev.target.seekTo(this.pendingStartSec, true);
-              this.pendingStartSec = 0;
             }
-            ev.target.playVideo();
+            this.pendingStartSec = 0;
+            if (this.wantPlaying) {
+              ev.target.playVideo();
+              this.scheduleAutoplayCheck(ev.target, seq, 0);
+            }
             const dur = ev.target.getDuration();
             if (dur > 0) this.callbacks.onDuration?.(Math.round(dur));
           },
           onStateChange: (ev) => {
+            if (ev.target !== this.player) return;
             // 0 = ENDED, 1 = PLAYING, 2 = PAUSED, 3 = BUFFERING
             if (ev.data === 1) {
+              this.clearAutoplayTimer();
               this.pauseInline();
               const dur = ev.target.getDuration();
               if (dur > 0) this.callbacks.onDuration?.(Math.round(dur));
@@ -204,19 +313,27 @@ class StudioYoutubePlayer {
             } else if (ev.data === 2) {
               this.callbacks.onStateChange?.('paused');
             } else if (ev.data === 3) {
+              this.clearAutoplayTimer();
               this.callbacks.onStateChange?.('buffering');
             } else if (ev.data === 0) {
+              this.clearAutoplayTimer();
               this.callbacks.onEnded?.();
             }
           },
           onError: (ev) => {
+            this.clearAutoplayTimer();
+            this.isInitializing = false;
+            this.pendingVideoId = null;
             this.callbacks.onError?.(ev.data);
           },
         },
       });
+      this.player = createdPlayer;
 
       return true;
     } catch {
+      this.isInitializing = false;
+      this.pendingVideoId = null;
       return false;
     }
   }
@@ -332,9 +449,13 @@ class StudioYoutubePlayer {
 
   public play() {
     this.pauseInline();
-    if (this.player && this.isReady && this.activeVideoId) {
+    this.wantPlaying = true;
+    if (this.player && this.isReady && this.activeVideoId && this.isPlayerMountedIn()) {
       try {
-        this.player.playVideo();
+        if (!this.isPlayingOrBuffering()) {
+          this.player.playVideo();
+          this.scheduleAutoplayCheck(this.player, this.loadSeq, 0);
+        }
       } catch {
         // ignore
       }
@@ -342,7 +463,9 @@ class StudioYoutubePlayer {
   }
 
   public pause() {
-    if (this.player && this.isReady) {
+    this.wantPlaying = false;
+    this.clearAutoplayTimer();
+    if (this.player && this.isReady && this.isPlayerMountedIn()) {
       try {
         this.player.pauseVideo();
       } catch {
@@ -352,7 +475,16 @@ class StudioYoutubePlayer {
   }
 
   public stop() {
+    this.loadSeq += 1;
+    this.wantPlaying = false;
+    this.clearAutoplayTimer();
     this.activeVideoId = null;
+    this.pendingVideoId = null;
+    this.isInitializing = false;
+    if (this.player && !this.isPlayerMountedIn()) {
+      this.destroyMainPlayer();
+      return;
+    }
     if (this.player && this.isReady) {
       try {
         this.player.stopVideo();
@@ -363,7 +495,7 @@ class StudioYoutubePlayer {
   }
 
   public seekTo(sec: number) {
-    if (this.player && this.isReady && this.activeVideoId) {
+    if (this.player && this.isReady && this.activeVideoId && this.isPlayerMountedIn()) {
       try {
         this.player.seekTo(Math.max(0, sec), true);
       } catch {
@@ -379,7 +511,7 @@ class StudioYoutubePlayer {
   }
 
   public getCurrentTime(): number {
-    if (!this.player || !this.isReady || !this.activeVideoId) return 0;
+    if (!this.player || !this.isReady || !this.activeVideoId || !this.isPlayerMountedIn()) return 0;
     try {
       return this.player.getCurrentTime() || 0;
     } catch {
@@ -388,7 +520,7 @@ class StudioYoutubePlayer {
   }
 
   public getDuration(): number {
-    if (!this.player || !this.isReady || !this.activeVideoId) return 0;
+    if (!this.player || !this.isReady || !this.activeVideoId || !this.isPlayerMountedIn()) return 0;
     try {
       return this.player.getDuration() || 0;
     } catch {
@@ -396,8 +528,30 @@ class StudioYoutubePlayer {
     }
   }
 
+  public isPlayingOrBuffering(): boolean {
+    if (!this.player || !this.isReady || !this.activeVideoId || !this.isPlayerMountedIn()) {
+      return false;
+    }
+    try {
+      const state = this.player.getPlayerState();
+      return state === 1 || state === 3;
+    } catch {
+      return false;
+    }
+  }
+
+  public isBusyWithVideo(videoId: string): boolean {
+    if (!videoId || !this.player || this.activeSlotId !== 'studio-yt-player-slot') {
+      return false;
+    }
+    if (!this.isPlayerMountedIn()) return false;
+    return this.activeVideoId === videoId || this.pendingVideoId === videoId;
+  }
+
   public isActive(): boolean {
-    return Boolean(this.activeVideoId && this.player && this.isReady);
+    return Boolean(
+      this.activeVideoId && this.player && this.isReady && this.isPlayerMountedIn()
+    );
   }
 
   public getActiveVideoId(): string | null {

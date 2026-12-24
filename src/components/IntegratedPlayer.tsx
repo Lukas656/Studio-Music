@@ -75,6 +75,12 @@ export const IntegratedPlayer: React.FC = () => {
   const [videoDismissedWhilePaused, setVideoDismissedWhilePaused] = useState(false);
   const [isDraggingVideo, setIsDraggingVideo] = useState(false);
   const [isResizingVideo, setIsResizingVideo] = useState(false);
+  const [dockRect, setDockRect] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const deviceMenuRef = useRef<HTMLDivElement | null>(null);
   const mobileMoreRef = useRef<HTMLDivElement | null>(null);
@@ -248,9 +254,18 @@ export const IntegratedPlayer: React.FC = () => {
   const isYoutubeSession = Boolean(
     player.currentSongId && !isPreviewMode && !isRemotePlaying && player.playbackMode === 'youtube'
   );
-  const showVisibleYoutubeFrame = Boolean(
-    isYoutubeSession && (player.isPlaying || !videoDismissedWhilePaused)
+  const hasRemoteMobileConnected = syncDevices.some(
+    (d) => d.type === 'mobile' && d.id !== localDevice.id
   );
+  const shouldKeepMovableInPresentation =
+    localDevice.type === 'desktop' && hasRemoteMobileConnected;
+  const wantsPresentationDock = Boolean(
+    presentationMode && isYoutubeSession && !shouldKeepMovableInPresentation
+  );
+  const showVisibleYoutubeFrame = Boolean(
+    isYoutubeSession && (player.isPlaying || wantsPresentationDock || !videoDismissedWhilePaused)
+  );
+  const isDockedInPresentation = Boolean(wantsPresentationDock && dockRect);
 
   useEffect(() => {
     if (player.isPlaying && isYoutubeSession) {
@@ -259,7 +274,89 @@ export const IntegratedPlayer: React.FC = () => {
   }, [player.isPlaying, player.currentSongId, isYoutubeSession]);
 
   useEffect(() => {
-    if (!showVisibleYoutubeFrame) return;
+    if (wantsPresentationDock) {
+      setVideoDismissedWhilePaused(false);
+    }
+  }, [wantsPresentationDock]);
+
+  useEffect(() => {
+    if (!wantsPresentationDock) {
+      setDockRect(null);
+      return;
+    }
+
+    let rafId: number | null = null;
+    let resizeObserver: ResizeObserver | null = null;
+    let observedEl: HTMLElement | null = null;
+    let attempts = 0;
+
+    const measure = () => {
+      const el = document.getElementById('presentation-yt-dock');
+      if (!el) {
+        if (attempts < 20) {
+          attempts += 1;
+          rafId = window.requestAnimationFrame(measure);
+        }
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 100 || rect.height < 60) {
+        if (attempts < 20) {
+          attempts += 1;
+          rafId = window.requestAnimationFrame(measure);
+        }
+        return;
+      }
+      const next = {
+        left: Math.round(rect.left),
+        top: Math.round(rect.top),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+      };
+      setDockRect((prev) =>
+        prev &&
+        Math.abs(prev.left - next.left) < 1 &&
+        Math.abs(prev.top - next.top) < 1 &&
+        Math.abs(prev.width - next.width) < 1 &&
+        Math.abs(prev.height - next.height) < 1
+          ? prev
+          : next
+      );
+      if (resizeObserver && observedEl !== el) {
+        resizeObserver.disconnect();
+        observedEl = el;
+        resizeObserver.observe(el);
+        resizeObserver.observe(document.documentElement);
+      }
+    };
+
+    const scheduleMeasure = () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        measure();
+      });
+    };
+
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(scheduleMeasure);
+    }
+    measure();
+    window.addEventListener('resize', scheduleMeasure);
+    window.addEventListener('orientationchange', scheduleMeasure);
+    window.addEventListener('synora-yt-dock-sync', scheduleMeasure);
+
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', scheduleMeasure);
+      window.removeEventListener('orientationchange', scheduleMeasure);
+      window.removeEventListener('synora-yt-dock-sync', scheduleMeasure);
+    };
+  }, [wantsPresentationDock, player.currentSongId]);
+
+  useEffect(() => {
+    if (!showVisibleYoutubeFrame || wantsPresentationDock) return;
     const syncBounds = () => {
       setCustomVideoWidth((prev) => (prev !== null ? clampVideoWidth(prev) : prev));
       setMiniVideoPos((prev) => (prev ? clampMiniVideoPos(prev.x, prev.y) : prev));
@@ -267,7 +364,13 @@ export const IntegratedPlayer: React.FC = () => {
     syncBounds();
     window.addEventListener('resize', syncBounds);
     return () => window.removeEventListener('resize', syncBounds);
-  }, [showVisibleYoutubeFrame, customVideoWidth, clampMiniVideoPos, clampVideoWidth]);
+  }, [
+    showVisibleYoutubeFrame,
+    wantsPresentationDock,
+    customVideoWidth,
+    clampMiniVideoPos,
+    clampVideoWidth,
+  ]);
 
   useEffect(() => {
     if (!deviceMenuOpen) return;
@@ -388,130 +491,153 @@ export const IntegratedPlayer: React.FC = () => {
 
   return (
     <>
-      {/* Persistent YouTube Video Player (visible, draggable & freely resizable on screen) */}
+      {/* Persistent YouTube Video Player (docked cleanly under Presentation Mode header, or movable/resizable floating window) */}
       <div
         ref={frameRef}
-        style={{
-          ...(hasCustomVideoPos && miniVideoPos
-            ? { left: miniVideoPos.x, top: miniVideoPos.y }
-            : {}),
-          width: resolvedVideoWidth,
-        }}
-        className={`no-print fixed rounded-2xl border border-zinc-200 dark:border-[#2C253D] bg-black overflow-hidden shadow-2xl transition-opacity duration-200 ${
-          presentationMode ? 'z-[60]' : 'z-40'
-        } ${hasCustomVideoPos ? '' : `${overlayBottomClass} right-4 sm:right-6`} ${
-          showVisibleYoutubeFrame && currentSong
+        style={
+          isDockedInPresentation && dockRect
+            ? {
+                left: dockRect.left,
+                top: dockRect.top,
+                width: dockRect.width,
+                height: dockRect.height,
+              }
+            : {
+                ...(hasCustomVideoPos && miniVideoPos
+                  ? { left: miniVideoPos.x, top: miniVideoPos.y }
+                  : {}),
+                width: resolvedVideoWidth,
+              }
+        }
+        className={`no-print fixed bg-black overflow-hidden shadow-2xl transition-opacity duration-200 ${
+          isDockedInPresentation
+            ? 'rounded-xl border border-white/15 z-[55]'
+            : `rounded-2xl border border-zinc-200 dark:border-[#2C253D] ${
+                presentationMode ? 'z-[60]' : 'z-40'
+              } ${hasCustomVideoPos ? '' : `${overlayBottomClass} right-4 sm:right-6`}`
+        } ${
+          showVisibleYoutubeFrame &&
+          currentSong &&
+          (!wantsPresentationDock || isDockedInPresentation)
             ? 'opacity-100 pointer-events-auto'
             : 'opacity-0 pointer-events-none -z-10'
         }`}
       >
-        {/* Edge & Corner Resize Handles */}
-        <div
-          onPointerDown={(e) => handleVideoResizePointerDown('nw', e)}
-          title="Arraste para redimensionar"
-          aria-label="Redimensionar pelo canto superior esquerdo"
-          className="absolute top-0 left-0 w-3.5 h-3.5 z-20 cursor-nwse-resize touch-none"
-        />
-        <div
-          onPointerDown={(e) => handleVideoResizePointerDown('ne', e)}
-          title="Arraste para redimensionar"
-          aria-label="Redimensionar pelo canto superior direito"
-          className="absolute top-0 right-0 w-3.5 h-3.5 z-20 cursor-nesw-resize touch-none"
-        />
-        <div
-          onPointerDown={(e) => handleVideoResizePointerDown('sw', e)}
-          title="Arraste para redimensionar"
-          aria-label="Redimensionar pelo canto inferior esquerdo"
-          className="absolute bottom-0 left-0 w-3.5 h-3.5 z-20 cursor-nesw-resize touch-none"
-        />
-        <div
-          onPointerDown={(e) => handleVideoResizePointerDown('se', e)}
-          title="Arraste para redimensionar"
-          aria-label="Redimensionar pelo canto inferior direito"
-          className="absolute bottom-0 right-0 w-4 h-4 z-20 cursor-nwse-resize touch-none flex items-end justify-end p-0.5"
-        >
-          <span className="w-2 h-2 border-r-2 border-b-2 border-white/50 rounded-br-[2px]" />
-        </div>
-        <div
-          onPointerDown={(e) => handleVideoResizePointerDown('w', e)}
-          title="Arraste para ajustar largura"
-          className="absolute inset-y-4 left-0 w-1.5 z-10 cursor-ew-resize touch-none"
-        />
-        <div
-          onPointerDown={(e) => handleVideoResizePointerDown('e', e)}
-          title="Arraste para ajustar largura"
-          className="absolute inset-y-4 right-0 w-1.5 z-10 cursor-ew-resize touch-none"
-        />
+        {/* Edge & Corner Resize Handles (floating mode only) */}
+        {!isDockedInPresentation && (
+          <>
+            <div
+              onPointerDown={(e) => handleVideoResizePointerDown('nw', e)}
+              title="Arraste para redimensionar"
+              aria-label="Redimensionar pelo canto superior esquerdo"
+              className="absolute top-0 left-0 w-3.5 h-3.5 z-20 cursor-nwse-resize touch-none"
+            />
+            <div
+              onPointerDown={(e) => handleVideoResizePointerDown('ne', e)}
+              title="Arraste para redimensionar"
+              aria-label="Redimensionar pelo canto superior direito"
+              className="absolute top-0 right-0 w-3.5 h-3.5 z-20 cursor-nesw-resize touch-none"
+            />
+            <div
+              onPointerDown={(e) => handleVideoResizePointerDown('sw', e)}
+              title="Arraste para redimensionar"
+              aria-label="Redimensionar pelo canto inferior esquerdo"
+              className="absolute bottom-0 left-0 w-3.5 h-3.5 z-20 cursor-nesw-resize touch-none"
+            />
+            <div
+              onPointerDown={(e) => handleVideoResizePointerDown('se', e)}
+              title="Arraste para redimensionar"
+              aria-label="Redimensionar pelo canto inferior direito"
+              className="absolute bottom-0 right-0 w-4 h-4 z-20 cursor-nwse-resize touch-none flex items-end justify-end p-0.5"
+            >
+              <span className="w-2 h-2 border-r-2 border-b-2 border-white/50 rounded-br-[2px]" />
+            </div>
+            <div
+              onPointerDown={(e) => handleVideoResizePointerDown('w', e)}
+              title="Arraste para ajustar largura"
+              className="absolute inset-y-4 left-0 w-1.5 z-10 cursor-ew-resize touch-none"
+            />
+            <div
+              onPointerDown={(e) => handleVideoResizePointerDown('e', e)}
+              title="Arraste para ajustar largura"
+              className="absolute inset-y-4 right-0 w-1.5 z-10 cursor-ew-resize touch-none"
+            />
 
-        <div
-          onPointerDown={handleVideoHeaderPointerDown}
-          title="Arraste para mover ou use os cantos para redimensionar"
-          className={`flex items-center justify-between gap-2 px-3 py-1.5 bg-zinc-900 text-white text-[11px] select-none touch-none ${
-            isDraggingVideo ? 'cursor-grabbing' : 'cursor-grab'
-          }`}
-        >
-          <div className="flex items-center gap-1.5 min-w-0 flex-1">
-            <GripHorizontal className="w-3.5 h-3.5 text-violet-400 shrink-0" />
-            <span className="truncate font-medium">
-              {currentSong ? `${currentSong.title} — ${currentSong.artistName}` : 'YouTube'}
-            </span>
-          </div>
-          <div
-            className="flex items-center gap-0.5 shrink-0"
-            onPointerDown={(e) => e.stopPropagation()}
-          >
-            {hasCustomSizeOrPos && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMiniVideoPos(null);
-                  setCustomVideoWidth(null);
-                }}
-                className="p-0.5 rounded text-zinc-400 hover:text-white hover:bg-white/10 cursor-pointer"
-                title="Restaurar tamanho e posição padrão"
-                aria-label="Restaurar tamanho e posição padrão"
+            <div
+              onPointerDown={handleVideoHeaderPointerDown}
+              title="Arraste para mover ou use os cantos para redimensionar"
+              className={`flex items-center justify-between gap-2 px-3 py-1.5 bg-zinc-900 text-white text-[11px] select-none touch-none ${
+                isDraggingVideo ? 'cursor-grabbing' : 'cursor-grab'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                <GripHorizontal className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                <span className="truncate font-medium">
+                  {currentSong ? `${currentSong.title} — ${currentSong.artistName}` : 'YouTube'}
+                </span>
+              </div>
+              <div
+                className="flex items-center gap-0.5 shrink-0"
+                onPointerDown={(e) => e.stopPropagation()}
               >
-                <RotateCcw className="w-3 h-3" />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => adjustVideoWidthBy(-60)}
-              disabled={resolvedVideoWidth <= MIN_VIDEO_WIDTH}
-              className="p-0.5 rounded text-zinc-400 hover:text-white hover:bg-white/10 disabled:opacity-35 cursor-pointer"
-              title="Diminuir tamanho do vídeo"
-              aria-label="Diminuir tamanho do vídeo"
-            >
-              <Minus className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              onClick={() => adjustVideoWidthBy(60)}
-              disabled={resolvedVideoWidth >= getViewportMaxVideoWidth()}
-              className="p-0.5 rounded text-zinc-400 hover:text-white hover:bg-white/10 disabled:opacity-35 cursor-pointer"
-              title="Aumentar tamanho do vídeo"
-              aria-label="Aumentar tamanho do vídeo"
-            >
-              <Plus className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              onClick={handleCloseYoutubeFrame}
-              className="p-0.5 rounded hover:bg-white/10 cursor-pointer"
-              title="Pausar e fechar janela do vídeo"
-              aria-label="Pausar e fechar janela do vídeo"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
+                {hasCustomSizeOrPos && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMiniVideoPos(null);
+                      setCustomVideoWidth(null);
+                    }}
+                    className="p-0.5 rounded text-zinc-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                    title="Restaurar tamanho e posição padrão"
+                    aria-label="Restaurar tamanho e posição padrão"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => adjustVideoWidthBy(-60)}
+                  disabled={resolvedVideoWidth <= MIN_VIDEO_WIDTH}
+                  className="p-0.5 rounded text-zinc-400 hover:text-white hover:bg-white/10 disabled:opacity-35 cursor-pointer"
+                  title="Diminuir tamanho do vídeo"
+                  aria-label="Diminuir tamanho do vídeo"
+                >
+                  <Minus className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => adjustVideoWidthBy(60)}
+                  disabled={resolvedVideoWidth >= getViewportMaxVideoWidth()}
+                  className="p-0.5 rounded text-zinc-400 hover:text-white hover:bg-white/10 disabled:opacity-35 cursor-pointer"
+                  title="Aumentar tamanho do vídeo"
+                  aria-label="Aumentar tamanho do vídeo"
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCloseYoutubeFrame}
+                  className="p-0.5 rounded hover:bg-white/10 cursor-pointer"
+                  title="Pausar e fechar janela do vídeo"
+                  aria-label="Pausar e fechar janela do vídeo"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </>
+        )}
         <div
-          className={`relative aspect-video w-full bg-black ${
-            isDraggingVideo || isResizingVideo ? 'pointer-events-none' : ''
+          className={`relative bg-black ${
+            isDockedInPresentation ? 'w-full h-full' : 'aspect-video w-full'
+          } ${
+            !isDockedInPresentation && (isDraggingVideo || isResizingVideo)
+              ? 'pointer-events-none'
+              : ''
           }`}
         >
           <div id="studio-yt-player-slot" className="w-full h-full" />
-          {isResizingVideo && (
+          {!isDockedInPresentation && isResizingVideo && (
             <div className="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/80 text-white font-mono-chord text-[11px] pointer-events-none">
               {resolvedVideoWidth}×{resolvedVideoHeight}
             </div>

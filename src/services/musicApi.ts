@@ -658,3 +658,32 @@ export async function fetchRealAlbumDetails(
     return null;
   }
 }
+
+export interface LyricsSearchCandidate {
+  id: string;
+  trackName: string;
+  artistName: string;
+  albumName?: string;
+  durationSec?: number;
+  lyricsSynced: boolean;
+  previewLines: string[];
+  sections: SongSection[];
+}
+
+export async function searchAlternativeLyrics(
+  query: string,
+  opts?: { title?: string; artist?: string }
+): Promise<LyricsSearchCandidate[]> {
+  try {
+    const params = new URLSearchParams();
+    if (query.trim()) params.set('q', query.trim());
+    if (opts?.title?.trim()) params.set('title', opts.title.trim());
+    if (opts?.artist?.trim()) params.set('artist', opts.artist.trim());
+    const res = await fetch(`/api/music/lyrics-search?${params.toString()}`);
+    if (!res.ok) return [];
+    const data = (await res.json()) as { results?: LyricsSearchCandidate[] };
+    return Array.isArray(data.results) ? data.results : [];
+  } catch {
+    return [];
+  }
+}

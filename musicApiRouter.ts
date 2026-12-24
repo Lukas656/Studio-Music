@@ -1768,6 +1768,115 @@ export function createMusicApiRouter() {
     });
   });
 
+  // 5b. Manual Alternative Lyrics Search (find lyrics from another version, artist, or band)
+  router.get('/music/lyrics-search', async (req: Request, res: Response) => {
+    const rawQuery = String(req.query.q || '').trim().slice(0, 160);
+    const rawTitle = String(req.query.title || '').trim().slice(0, 120);
+    const rawArtist = String(req.query.artist || '').trim().slice(0, 120);
+    const effectiveQuery = rawQuery || [cleanTrackTitle(rawTitle) || rawTitle, rawArtist].filter(Boolean).join(' ').trim();
+
+    if (effectiveQuery.length < 2) {
+      return res.json({ results: [] });
+    }
+
+    const searchItems = await fetchJson<
+      Array<
+        LrcSearchItem & {
+          id?: number | string;
+          albumName?: string;
+          duration?: number;
+        }
+      >
+    >(
+      `https://lrclib.net/api/search?q=${encodeURIComponent(effectiveQuery)}`,
+      6000
+    );
+
+    const results: Array<{
+      id: string;
+      trackName: string;
+      artistName: string;
+      albumName?: string;
+      durationSec?: number;
+      lyricsSynced: boolean;
+      previewLines: string[];
+      sections: ReturnType<typeof parsePlainLyricsToSections>;
+    }> = [];
+    const seen = new Set<string>();
+
+    for (const item of searchItems || []) {
+      const syncedRaw = item.syncedLyrics?.trim() || '';
+      const plainRaw = item.plainLyrics?.trim() || '';
+      if (!syncedRaw && !plainRaw) continue;
+
+      const trackName = (item.trackName || rawTitle || effectiveQuery).trim();
+      const artistName = (item.artistName || 'Artista desconhecido').trim();
+      const dedupeKey = `${trackName.toLowerCase()}|${artistName.toLowerCase()}|${syncedRaw ? 's' : 'p'}|${(plainRaw || syncedRaw).slice(0, 60).toLowerCase()}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+
+      const syncedSections = syncedRaw ? parseSyncedLrcToSections(syncedRaw) : [];
+      const sections =
+        syncedSections.length > 0
+          ? syncedSections
+          : parsePlainLyricsToSections(plainRaw);
+      if (sections.length === 0) continue;
+
+      const previewLines: string[] = [];
+      for (const sec of sections) {
+        for (const ln of sec.lines) {
+          const trimmed = ln.lyrics.trim();
+          if (trimmed) previewLines.push(trimmed);
+          if (previewLines.length >= 3) break;
+        }
+        if (previewLines.length >= 3) break;
+      }
+
+      results.push({
+        id: String(item.id ?? `${trackName}-${artistName}-${results.length}`),
+        trackName,
+        artistName,
+        albumName: item.albumName ? String(item.albumName).trim() : undefined,
+        durationSec:
+          typeof item.duration === 'number' && Number.isFinite(item.duration) && item.duration > 0
+            ? Math.round(item.duration)
+            : undefined,
+        lyricsSynced: syncedSections.length > 0,
+        previewLines,
+        sections,
+      });
+
+      if (results.length >= 12) break;
+    }
+
+    // Fallback to lyrics.ovh when user provides both title and artist and LRCLIB returned nothing
+    if (results.length === 0 && rawTitle && rawArtist) {
+      const ovh = await fetchJson<{ lyrics?: string }>(
+        `https://api.lyrics.ovh/v1/${encodeURIComponent(rawArtist)}/${encodeURIComponent(
+          cleanTrackTitle(rawTitle) || rawTitle
+        )}`,
+        4500
+      );
+      const plain = ovh?.lyrics?.trim() || '';
+      const sections = plain ? parsePlainLyricsToSections(plain) : [];
+      if (sections.length > 0) {
+        const previewLines = sections
+          .flatMap((sec) => sec.lines.map((ln) => ln.lyrics.trim()).filter(Boolean))
+          .slice(0, 3);
+        results.push({
+          id: `ovh-${rawTitle}-${rawArtist}`,
+          trackName: rawTitle,
+          artistName: rawArtist,
+          lyricsSynced: false,
+          previewLines,
+          sections,
+        });
+      }
+    }
+
+    res.json({ results });
+  });
+
   // 6. Direct YouTube verified video search
   router.get('/youtube/search', async (req: Request, res: Response) => {
     const q = String(req.query.q || '').trim();

@@ -21,7 +21,6 @@ import {
   Pause,
   Play,
   Printer,
-  Radio,
   Repeat,
   RotateCcw,
   Send,
@@ -56,8 +55,9 @@ import { ChordDiagram, InlineChordToken } from '../components/ChordDiagram';
 import { SongPresentationMode } from '../components/SongPresentationMode';
 import { StaffRenderer, TablatureBlock } from '../components/StaffAndTab';
 import { SafeArtwork } from '../components/Artwork';
+import { LyricsSearchPanel } from '../components/LyricsSearchPanel';
 import { youtubePlayer } from '../utils/youtubePlayer';
-import { buildTimedLyricsTimeline, findActiveSyncedLineState } from '../utils/lyricsSync';
+import { buildTimedLyricsTimeline } from '../utils/lyricsSync';
 import {
   createLyricsVoiceListener,
   LyricsVoiceListenerController,
@@ -130,6 +130,7 @@ export const SongPage: React.FC<{
     setLoopRange,
     getSongById,
     ensureSongDetails,
+    applyCustomSongLyrics,
     loadingSongDetailsId,
     favoriteSongIds,
     toggleFavorite,
@@ -181,7 +182,6 @@ export const SongPage: React.FC<{
   const [staffRate, setStaffRate] = useState(1);
   const [openControlMenu, setOpenControlMenu] = useState<'key' | 'capo' | null>(null);
   const [padPanelOpen, setPadPanelOpen] = useState(false);
-  const [audioSync, setAudioSync] = useState(true);
   const [syncOffsetSec, setSyncOffsetSec] = useState(0);
   const [liveAudioTimeSec, setLiveAudioTimeSec] = useState(0);
   const [voiceSyncActive, setVoiceSyncActive] = useState(false);
@@ -306,14 +306,12 @@ export const SongPage: React.FC<{
   };
 
   useEffect(() => {
-    const isSyncedScrollActive =
-      Boolean(song && player.currentSongId === song.id && player.isPlaying && player.playbackMode !== 'preview' && audioSync);
-    if (!autoScroll || readingMode || presentationMode || isSyncedScrollActive) return;
+    if (!autoScroll || readingMode || presentationMode || voiceSyncActive) return;
     const interval = window.setInterval(() => {
       window.scrollBy({ top: Math.round(scrollSpeed * 1.6), behavior: 'auto' });
     }, 50);
     return () => window.clearInterval(interval);
-  }, [autoScroll, scrollSpeed, readingMode, presentationMode, song, player.currentSongId, player.isPlaying, player.playbackMode, audioSync]);
+  }, [autoScroll, scrollSpeed, readingMode, presentationMode, voiceSyncActive]);
 
   useEffect(() => {
     if (!metronomeOn || !song) return;
@@ -434,7 +432,7 @@ export const SongPage: React.FC<{
   );
 
   useEffect(() => {
-    if (!isSongInPlayer || !audioSync || player.playbackMode === 'preview') {
+    if (!isSongInPlayer || !voiceSyncActive || player.playbackMode === 'preview') {
       setLiveAudioTimeSec(isSongInPlayer ? player.currentTimeSec : 0);
       return;
     }
@@ -459,11 +457,11 @@ export const SongPage: React.FC<{
     if (!player.isPlaying) return;
     const id = window.setInterval(() => {
       setLiveAudioTimeSec(readPreciseTime());
-    }, 200);
+    }, 250);
     return () => window.clearInterval(id);
   }, [
     isSongInPlayer,
-    audioSync,
+    voiceSyncActive,
     player.isPlaying,
     player.playbackMode,
     player.currentTimeSec,
@@ -471,42 +469,12 @@ export const SongPage: React.FC<{
     song?.youtubeFallbackIds,
   ]);
 
-  const effectiveSyncTimeSec = Math.max(0, liveAudioTimeSec + syncOffsetSec);
-  const isAudioSyncActiveNow = Boolean(
-    voiceSyncActive || (canUseTimelineSync && audioSync && (player.isPlaying || liveAudioTimeSec > 0))
-  );
-  const syncLineState = useMemo(() => {
-    if (!canUseTimelineSync || !audioSync || syncTimeline.lines.length === 0) {
-      return {
-        activeLineIndex: -1,
-        isIntro: false,
-        introRemainingSec: 0,
-        isInPause: false,
-        pauseRemainingSec: 0,
-        pauseNextLineIndex: -1,
-        isOutro: false,
-      };
-    }
-    return findActiveSyncedLineState(syncTimeline, effectiveSyncTimeSec);
-  }, [canUseTimelineSync, audioSync, syncTimeline, effectiveSyncTimeSec]);
-
-  const activeSyncedLineIndex = useMemo(() => {
-    if (voiceSyncActive && voiceLockedLineIndex !== null && voiceLockedLineIndex < syncTimeline.lines.length) {
-      return voiceLockedLineIndex;
-    }
-    if (!isAudioSyncActiveNow || syncTimeline.lines.length === 0) return -1;
-    return syncLineState.activeLineIndex;
-  }, [voiceSyncActive, voiceLockedLineIndex, isAudioSyncActiveNow, syncTimeline.lines.length, syncLineState.activeLineIndex]);
-
+  const activeSyncedLineIndex =
+    voiceSyncActive && voiceLockedLineIndex !== null && voiceLockedLineIndex < syncTimeline.lines.length
+      ? voiceLockedLineIndex
+      : -1;
   const activeSyncedLineKey =
     activeSyncedLineIndex >= 0 ? syncTimeline.lines[activeSyncedLineIndex]?.key ?? null : null;
-  const introWaitSec =
-    !voiceSyncActive && isAudioSyncActiveNow && player.isPlaying && syncLineState.isIntro
-      ? syncLineState.introRemainingSec
-      : 0;
-  const isInPause =
-    !voiceSyncActive && isAudioSyncActiveNow && player.isPlaying && syncLineState.isInPause;
-  const pauseRemainingSec = isInPause ? syncLineState.pauseRemainingSec : 0;
 
   useEffect(() => {
     if (voiceListenerRef.current) {
@@ -564,17 +532,14 @@ export const SongPage: React.FC<{
   }, [voiceSyncActive, voiceLang]);
 
   useEffect(() => {
-    if (presentationMode || !isAudioSyncActiveNow || !activeSyncedLineKey) {
-      return;
-    }
-    if (!voiceSyncActive && !player.isPlaying) {
+    if (presentationMode || !voiceSyncActive || !activeSyncedLineKey) {
       return;
     }
     const el = pageLineRefs.current[activeSyncedLineKey];
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
-  }, [presentationMode, isAudioSyncActiveNow, voiceSyncActive, player.isPlaying, activeSyncedLineKey]);
+  }, [presentationMode, voiceSyncActive, activeSyncedLineKey]);
 
   useEffect(() => {
     if (
@@ -1185,44 +1150,6 @@ export const SongPage: React.FC<{
               </div>
             )}
 
-            {/* Audio-Synced Scroll & Manual Auto-scroll */}
-            <button
-              type="button"
-              onClick={() => {
-                setAudioSync((v) => {
-                  const next = !v;
-                  if (next) setAutoScroll(false);
-                  return next;
-                });
-              }}
-              aria-pressed={audioSync}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                audioSync
-                  ? isAudioSyncActiveNow && player.isPlaying
-                    ? 'border-emerald-500/50 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                    : 'border-violet-500/50 bg-violet-500/10 text-violet-700 dark:text-violet-300'
-                  : 'border-zinc-200 dark:border-[#2A2438] text-zinc-600 dark:text-zinc-300 hover:border-violet-500'
-              }`}
-              title={
-                syncTimeline.isExactSynced
-                  ? 'Sincronia exata com o áudio (aguarda a introdução e acompanha cada verso)'
-                  : 'Sincronia automática estimada pelo tempo da música'
-              }
-            >
-              <Radio className="w-3.5 h-3.5" />
-              <span>
-                {isAudioSyncActiveNow && player.isPlaying && introWaitSec > 0
-                  ? `Intro · ${introWaitSec}s`
-                  : isInPause && pauseRemainingSec > 0
-                  ? `Pausa · ${pauseRemainingSec}s`
-                  : audioSync
-                  ? syncTimeline.isExactSynced
-                    ? 'Sincronia Exata'
-                    : 'Sinc. com Áudio'
-                  : 'Sinc. Áudio'}
-              </span>
-            </button>
-
             {/* Live Microphone Voice-to-Lyrics Listener */}
             <button
               type="button"
@@ -1255,7 +1182,7 @@ export const SongPage: React.FC<{
                 onClick={() => {
                   setAutoScroll((v) => {
                     const next = !v;
-                    if (next) setAudioSync(false);
+                    if (next) setVoiceSyncActive(false);
                     return next;
                   });
                 }}
@@ -1718,7 +1645,7 @@ export const SongPage: React.FC<{
                 <span>Buscando a letra oficial desta música...</span>
               </div>
             ) : showUnavailableLyricsState ? (
-              <div className="py-10 px-4 text-center space-y-4 max-w-md mx-auto">
+              <div className="py-10 px-4 text-center space-y-4 max-w-2xl mx-auto">
                 <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-500 flex items-center justify-center mx-auto">
                   <Music className="w-6 h-6" />
                 </div>
@@ -1786,6 +1713,13 @@ export const SongPage: React.FC<{
                     <span>Solicitar inclusão desta música</span>
                   </button>
                 </div>
+                <div className="pt-2">
+                  <LyricsSearchPanel
+                    songTitle={song.title}
+                    artistName={song.artistName}
+                    onSelectLyrics={(candidate) => applyCustomSongLyrics(song.id, candidate)}
+                  />
+                </div>
               </div>
             ) : (
               <div className="space-y-4">
@@ -1809,16 +1743,6 @@ export const SongPage: React.FC<{
                       <option value="en-US">EN</option>
                       <option value="es-ES">ES</option>
                     </select>
-                  </div>
-                )}
-
-                {isInPause && pauseRemainingSec > 0 && (
-                  <div className="flex items-center gap-2 rounded-xl border border-violet-500/30 bg-violet-500/10 px-3.5 py-2 text-xs text-violet-800 dark:text-violet-200">
-                    <Radio className="w-3.5 h-3.5 shrink-0" />
-                    <span>
-                      Pausa instrumental · próxima linha em{' '}
-                      <strong className="font-mono-chord tabular-nums">{pauseRemainingSec}s</strong>
-                    </span>
                   </div>
                 )}
 
@@ -2081,28 +2005,15 @@ export const SongPage: React.FC<{
           onToggleAutoScroll={() => {
             setAutoScroll((v) => {
               const next = !v;
-              if (next) setAudioSync(false);
+              if (next) setVoiceSyncActive(false);
               return next;
             });
           }}
           scrollSpeed={scrollSpeed}
           onChangeScrollSpeed={setScrollSpeed}
-          audioSync={audioSync}
-          onToggleAudioSync={() => {
-            setAudioSync((v) => {
-              const next = !v;
-              if (next) setAutoScroll(false);
-              return next;
-            });
-          }}
           syncOffsetSec={syncOffsetSec}
-          onChangeSyncOffset={setSyncOffsetSec}
           syncTimeline={syncTimeline}
-          liveAudioTimeSec={liveAudioTimeSec}
           activeSyncedLineIndex={activeSyncedLineIndex}
-          introWaitSec={introWaitSec}
-          isInPause={isInPause}
-          pauseRemainingSec={pauseRemainingSec}
           voiceSyncActive={voiceSyncActive}
           voiceStatus={voiceStatus}
           voiceSnippet={voiceSnippet}
