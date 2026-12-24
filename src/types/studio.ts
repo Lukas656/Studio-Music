@@ -44,6 +44,7 @@ export type AppRoute =
   | { page: 'profile' }
   | { page: 'settings' }
   | { page: 'about' }
+  | { page: 'remote' }
   | { page: 'tv'; room?: string };
 
 export interface SongLine {
@@ -318,6 +319,7 @@ export interface ModerationReport {
 }
 
 export type PlaybackDeviceType = 'mobile' | 'desktop' | 'tv';
+export type SessionMode = 'multi' | 'single';
 
 export interface PlaybackDeviceEntry {
   id: string;

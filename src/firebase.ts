@@ -1,5 +1,13 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  browserSessionPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  indexedDBLocalPersistence,
+  inMemoryPersistence,
+  setPersistence,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
@@ -7,8 +15,42 @@ const app = initializeApp(firebaseConfig);
 
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export function createGoogleProvider(): GoogleAuthProvider {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  return provider;
+}
+
+export const googleProvider = createGoogleProvider();
+
+let persistenceInitPromise: Promise<void> | null = null;
+
+export function ensureAuthPersistence(): Promise<void> {
+  if (typeof window === 'undefined') return Promise.resolve();
+  if (persistenceInitPromise) return persistenceInitPromise;
+
+  persistenceInitPromise = (async () => {
+    const candidates = [
+      indexedDBLocalPersistence,
+      browserLocalPersistence,
+      browserSessionPersistence,
+      inMemoryPersistence,
+    ];
+    for (const persistence of candidates) {
+      try {
+        await setPersistence(auth, persistence);
+        return;
+      } catch {
+        // try next persistence layer for strict/private/iframe browsers
+      }
+    }
+  })();
+
+  return persistenceInitPromise;
+}
+
+void ensureAuthPersistence();
 
 export enum OperationType {
   CREATE = 'create',

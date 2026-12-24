@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, Moon, Sun } from 'lucide-react';
+import { Check, Laptop, LogOut, Moon, ShieldCheck, Smartphone, Sun } from 'lucide-react';
 import { useStudio } from '../context/StudioContext';
 import { FontScale, InstrumentType, Locale } from '../types/studio';
 
@@ -14,7 +14,19 @@ const INSTRUMENTS: InstrumentType[] = [
 ];
 
 export const SettingsPage: React.FC = () => {
-  const { preferences, updatePreferences, t, showToast } = useStudio();
+  const {
+    user,
+    preferences,
+    updatePreferences,
+    t,
+    showToast,
+    localDevice,
+    syncDevices,
+    sessionMode,
+    setAccountSessionMode,
+    disconnectSessionDevice,
+    disconnectOtherSessions,
+  } = useStudio();
 
   return (
     <div className="max-w-3xl space-y-6">
@@ -117,6 +129,87 @@ export const SettingsPage: React.FC = () => {
           </div>
         </div>
       </section>
+
+      {/* Account Sessions & Multi-Browser Control */}
+      {user?.provider === 'google' && (
+        <section className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-violet-500" />
+                <span>Conta e dispositivos conectados</span>
+              </div>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                Escolha entre usar a mesma conta em vários navegadores/computadores ou desconectar sessões anteriores automaticamente.
+              </p>
+            </div>
+            {syncDevices.filter((d) => d.id !== localDevice.id).length > 0 && (
+              <button
+                type="button"
+                onClick={() => void disconnectOtherSessions()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-500/40 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer shrink-0 self-start sm:self-auto"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Desconectar outros</span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void setAccountSessionMode('multi')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold border cursor-pointer ${
+                sessionMode === 'multi'
+                  ? 'bg-violet-600 border-violet-600 text-white'
+                  : 'border-zinc-200 dark:border-[#2E2740] text-zinc-700 dark:text-zinc-300'
+              }`}
+            >
+              Permitir múltiplos dispositivos
+            </button>
+            <button
+              type="button"
+              onClick={() => void setAccountSessionMode('single')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold border cursor-pointer ${
+                sessionMode === 'single'
+                  ? 'bg-violet-600 border-violet-600 text-white'
+                  : 'border-zinc-200 dark:border-[#2E2740] text-zinc-700 dark:text-zinc-300'
+              }`}
+            >
+              Sessão única (desconectar anterior ao entrar)
+            </button>
+          </div>
+
+          <div className="divide-y divide-zinc-100 dark:divide-white/5 pt-1">
+            {syncDevices.map((dev) => {
+              const isLocal = dev.id === localDevice.id;
+              return (
+                <div key={dev.id} className="py-2.5 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {dev.type === 'mobile' ? (
+                      <Smartphone className="w-4 h-4 text-zinc-400 shrink-0" />
+                    ) : (
+                      <Laptop className="w-4 h-4 text-zinc-400 shrink-0" />
+                    )}
+                    <span className="text-xs sm:text-sm font-medium text-zinc-800 dark:text-zinc-200 truncate">
+                      {isLocal ? `Este navegador · ${dev.name}` : dev.name}
+                    </span>
+                  </div>
+                  {!isLocal && (
+                    <button
+                      type="button"
+                      onClick={() => void disconnectSessionDevice(dev.id)}
+                      className="text-xs font-semibold text-rose-500 hover:underline cursor-pointer shrink-0"
+                    >
+                      Desconectar
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Notifications & Accessibility */}
       <section className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 sm:p-6 space-y-5">

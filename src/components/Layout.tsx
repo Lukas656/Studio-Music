@@ -8,24 +8,25 @@ import {
   Home,
   Info,
   Library,
+  ListMusic,
   Loader2,
   LogIn,
   LogOut,
   Menu,
   MessageCircle,
+  Monitor,
   Music,
   PanelLeftClose,
   PanelLeftOpen,
   PenSquare,
   Search,
   Settings,
-  Tv,
-  Unlink,
+  Smartphone,
   User,
   Users,
   X,
 } from 'lucide-react';
-import { TV_CAST_DEVICE_ID, useStudio } from '../context/StudioContext';
+import { useStudio } from '../context/StudioContext';
 import { IntegratedPlayer } from './IntegratedPlayer';
 import { StudioModals } from './Modals';
 import { SafeArtwork } from './Artwork';
@@ -62,16 +63,9 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
     markChatNotificationsRead,
     clearChatNotifications,
     selectStudio,
-    tvCastStatus,
-    tvCastRoomId,
-    tvCastError,
-    tvRoomState,
-    isCastingToTv,
-    connectToTvRoom,
-    disconnectTvRoom,
+    localDevice,
+    syncDevices,
     switchPlaybackDevice,
-    toggleTvLyrics,
-    openTvReceiverView,
   } = useStudio();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -88,9 +82,8 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
   const [quickApiSongs, setQuickApiSongs] = useState<Song[]>([]);
   const [quickApiArtists, setQuickApiArtists] = useState<Artist[]>([]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [tvMenuOpen, setTvMenuOpen] = useState(false);
-  const [tvCodeInput, setTvCodeInput] = useState('');
-  const tvMenuRef = useRef<HTMLDivElement | null>(null);
+  const [remoteMenuOpen, setRemoteMenuOpen] = useState(false);
+  const remoteMenuRef = useRef<HTMLDivElement | null>(null);
   const notifContainerRef = useRef<HTMLDivElement | null>(null);
   const searchContainerRef = useRef<HTMLFormElement | null>(null);
 
@@ -228,15 +221,15 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
   }, [notificationsOpen]);
 
   useEffect(() => {
-    if (!tvMenuOpen) return;
+    if (!remoteMenuOpen) return;
     const handlePointerDown = (e: MouseEvent) => {
-      if (tvMenuRef.current && !tvMenuRef.current.contains(e.target as Node)) {
-        setTvMenuOpen(false);
+      if (remoteMenuRef.current && !remoteMenuRef.current.contains(e.target as Node)) {
+        setRemoteMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handlePointerDown);
     return () => document.removeEventListener('mousedown', handlePointerDown);
-  }, [tvMenuOpen]);
+  }, [remoteMenuOpen]);
 
   const collaborativeStudios = useMemo(
     () =>
@@ -738,46 +731,47 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
-            {/* Transmitir na TV (same Wi-Fi / pairing) */}
-            <div ref={tvMenuRef} className="relative">
+            {/* Controle pelo celular / playlists remotas */}
+            <div ref={remoteMenuRef} className="relative">
               <button
                 type="button"
                 onClick={() => {
                   setNotificationsOpen(false);
-                  setTvMenuOpen((v) => !v);
+                  setRemoteMenuOpen((v) => !v);
                 }}
                 className={`relative inline-flex items-center gap-1.5 p-2 sm:px-2.5 sm:py-2 rounded-xl border transition-colors cursor-pointer ${
-                  isCastingToTv || tvCastStatus === 'connected'
+                  route.page === 'remote' || syncDevices.length > 1
                     ? 'border-violet-500/50 bg-violet-600/15 text-violet-600 dark:text-violet-300'
                     : 'border-zinc-200 dark:border-[#262038] bg-white dark:bg-[#15121F] text-zinc-600 dark:text-zinc-300 hover:border-violet-500'
                 }`}
-                title="Transmitir vídeo na TV e controlar pelo celular/PC"
-                aria-label="Transmitir na TV"
+                title="Controlar playlists e reprodução entre celular e computador"
+                aria-label="Controle pelo celular"
               >
-                <Tv className="w-4 h-4" />
-                <span className="hidden md:inline text-xs font-medium">
-                  {tvCastStatus === 'connected' && tvCastRoomId ? `TV · ${tvCastRoomId}` : 'TV'}
-                </span>
-                {tvCastStatus === 'connected' && (
-                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                {localDevice.type === 'mobile' ? (
+                  <Monitor className="w-4 h-4" />
+                ) : (
+                  <Smartphone className="w-4 h-4" />
                 )}
+                <span className="hidden md:inline text-xs font-medium whitespace-nowrap">
+                  {syncDevices.length > 1 ? `Controle · ${syncDevices.length}` : 'Controle'}
+                </span>
               </button>
 
-              {tvMenuOpen && (
+              {remoteMenuOpen && (
                 <div className="fixed right-3 top-[4.25rem] w-[min(21rem,calc(100vw-1.5rem))] sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:w-80 rounded-2xl border border-zinc-200 dark:border-[#2E2740] bg-white dark:bg-[#161322] shadow-xl p-3.5 z-40 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-start justify-between gap-2">
                     <div>
                       <div className="text-xs font-semibold uppercase tracking-wider text-zinc-900 dark:text-white flex items-center gap-1.5">
-                        <Tv className="w-3.5 h-3.5 text-violet-500" />
-                        <span>Transmitir na TV</span>
+                        <Smartphone className="w-3.5 h-3.5 text-violet-500" />
+                        <span>Controle pelo celular</span>
                       </div>
                       <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                        Controle o vídeo e a playlist na mesma rede Wi-Fi
+                        Organize playlists no celular e reproduza no computador com a mesma conta Google
                       </p>
                     </div>
                     <button
                       type="button"
-                      onClick={() => setTvMenuOpen(false)}
+                      onClick={() => setRemoteMenuOpen(false)}
                       className="p-1 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-white cursor-pointer"
                       aria-label={t.modals.close}
                     >
@@ -785,99 +779,74 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
                     </button>
                   </div>
 
-                  {tvCastStatus === 'connected' && tvCastRoomId ? (
-                    <div className="rounded-xl border border-violet-500/35 bg-violet-500/10 p-3 space-y-2.5 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-zinc-900 dark:text-white truncate">
-                          {tvRoomState?.tvDeviceName || 'TV conectada'}
-                        </span>
-                        <span className="font-mono-chord font-bold text-violet-600 dark:text-violet-300">
-                          {tvCastRoomId}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        {!isCastingToTv && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              switchPlaybackDevice(TV_CAST_DEVICE_ID);
-                              setTvMenuOpen(false);
-                            }}
-                            className="flex-1 px-2.5 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white font-semibold text-[11px] cursor-pointer"
-                          >
-                            Enviar para TV
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={toggleTvLyrics}
-                          className={`flex-1 px-2.5 py-1.5 rounded-lg font-medium text-[11px] cursor-pointer ${
-                            tvRoomState?.showLyricsOnTv
-                              ? 'bg-violet-600 text-white'
-                              : 'bg-white/70 dark:bg-white/10 text-zinc-700 dark:text-zinc-200'
-                          }`}
-                        >
-                          {tvRoomState?.showLyricsOnTv ? 'Letra na TV: On' : 'Letra na TV: Off'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            disconnectTvRoom();
-                            setTvMenuOpen(false);
-                          }}
-                          className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 cursor-pointer"
-                          title="Desconectar da TV"
-                        >
-                          <Unlink className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                  {!user || user.provider !== 'google' ? (
+                    <div className="rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#100D1A] p-3 text-xs text-zinc-600 dark:text-zinc-300 space-y-2">
+                      <p>Entre com sua conta Google no celular e no computador para sincronizar em tempo real.</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRemoteMenuOpen(false);
+                          setAuthModalOpen(true);
+                        }}
+                        className="w-full py-2 px-3 rounded-lg bg-violet-600 hover:bg-violet-500 text-white font-semibold cursor-pointer"
+                      >
+                        Entrar com Google
+                      </button>
                     </div>
                   ) : (
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        if (!tvCodeInput.trim()) return;
-                        connectToTvRoom(tvCodeInput);
-                      }}
-                      className="space-y-2"
-                    >
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          maxLength={8}
-                          value={tvCodeInput}
-                          onChange={(e) => setTvCodeInput(e.target.value.toUpperCase())}
-                          placeholder="Código da TV (6 dígitos)"
-                          className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] bg-zinc-50 dark:bg-[#100D1A] text-xs font-mono-chord tracking-wider focus:outline-none focus:border-violet-500"
-                        />
-                        <button
-                          type="submit"
-                          disabled={tvCastStatus === 'connecting' || tvCodeInput.trim().length < 4}
-                          className="px-3 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
-                        >
-                          {tvCastStatus === 'connecting' ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <span>Conectar</span>
-                          )}
-                        </button>
-                      </div>
-                      {tvCastError && <p className="text-[11px] text-rose-500">{tvCastError}</p>}
-                    </form>
+                    <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                      {syncDevices.map((dev) => {
+                        const isLocal = dev.id === localDevice.id;
+                        const isActive = dev.id === (player.activeDeviceId || localDevice.id);
+                        return (
+                          <button
+                            key={dev.id}
+                            type="button"
+                            onClick={() => {
+                              switchPlaybackDevice(dev.id);
+                              setRemoteMenuOpen(false);
+                            }}
+                            className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                              isActive
+                                ? 'border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-200'
+                                : 'border-zinc-200/70 dark:border-[#2A2438] hover:border-violet-500/40 text-zinc-700 dark:text-zinc-200'
+                            }`}
+                          >
+                            {dev.type === 'mobile' ? (
+                              <Smartphone className="w-4 h-4 shrink-0 text-violet-500" />
+                            ) : (
+                              <Monitor className="w-4 h-4 shrink-0 text-violet-500" />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-semibold truncate">
+                                {isLocal ? `Este aparelho · ${dev.name}` : dev.name}
+                              </div>
+                              <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                                {isActive ? 'Reprodução ativa aqui' : 'Transferir reprodução'}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                      {syncDevices.length === 1 && (
+                        <p className="text-[11px] text-zinc-500 dark:text-zinc-400 px-1 pt-1">
+                          Abra a Synora no outro aparelho com a mesma conta Google para ele aparecer aqui.
+                        </p>
+                      )}
+                    </div>
                   )}
 
                   <div className="pt-2 border-t border-zinc-200 dark:border-[#2A2438]">
                     <button
                       type="button"
                       onClick={() => {
-                        setTvMenuOpen(false);
-                        openTvReceiverView();
+                        setRemoteMenuOpen(false);
+                        navigate({ page: 'remote' });
                       }}
-                      className="w-full py-2 px-3 rounded-xl border border-zinc-200 dark:border-[#2E2740] hover:border-violet-500 text-xs font-semibold text-zinc-700 dark:text-zinc-200 flex items-center justify-center gap-2 cursor-pointer"
+                      className="w-full py-2 px-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
                     >
-                      <Tv className="w-3.5 h-3.5 text-violet-500" />
-                      <span>Abrir tela de Receptor TV aqui</span>
+                      <ListMusic className="w-3.5 h-3.5" />
+                      <span>Abrir controle de playlists</span>
                     </button>
                   </div>
                 </div>

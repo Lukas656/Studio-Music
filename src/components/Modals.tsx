@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Check,
   CheckCircle2,
+  ExternalLink,
   Flag,
   ListPlus,
   LogIn,
@@ -34,6 +35,7 @@ export const StudioModals: React.FC = () => {
     authModalOpen,
     setAuthModalOpen,
     authError,
+    signingIn,
     signInWithGoogle,
     signInWithGoogleRedirect,
     signInCustom,
@@ -205,23 +207,41 @@ export const StudioModals: React.FC = () => {
 
             <button
               type="button"
+              disabled={signingIn}
               onClick={() => void signInWithGoogle()}
-              className="w-full flex items-center justify-center gap-2.5 px-4 py-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-semibold text-sm transition-colors cursor-pointer"
+              className="w-full flex items-center justify-center gap-2.5 px-4 py-3 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-60 text-white font-semibold text-sm transition-colors cursor-pointer"
             >
               <span className="w-5 h-5 rounded-full bg-white text-violet-700 font-bold text-xs flex items-center justify-center">
                 G
               </span>
-              {t.nav.signIn}
+              {signingIn ? 'Conectando com Google...' : t.nav.signIn}
             </button>
 
-            {typeof window !== 'undefined' && window.self === window.top && (
+            <p className="mt-2 text-[11px] text-zinc-500 dark:text-zinc-400 text-center">
+              Conecte sua mesma conta Google em vários computadores e navegadores com sincronização em tempo real.
+            </p>
+
+            {typeof window !== 'undefined' && window.self === window.top ? (
               <button
                 type="button"
+                disabled={signingIn}
                 onClick={() => void signInWithGoogleRedirect()}
-                className="mt-2 w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:border-violet-500 transition-colors cursor-pointer"
+                className="mt-2.5 w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:border-violet-500 disabled:opacity-60 transition-colors cursor-pointer"
               >
                 Popup bloqueado? Entrar com Google por redirecionamento
               </button>
+            ) : (
+              typeof window !== 'undefined' && (
+                <a
+                  href={window.location.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-2.5 w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2E2740] text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:border-violet-500 transition-colors"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Popup bloqueado no preview? Abrir em nova aba</span>
+                </a>
+              )
             )}
 
             <div className="my-5 flex items-center gap-3 text-xs text-zinc-400">
@@ -229,6 +249,9 @@ export const StudioModals: React.FC = () => {
               <span>{t.auth.customSignInTitle}</span>
               <span className="flex-1 h-px bg-zinc-200 dark:bg-white/10" />
             </div>
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400 -mt-3 mb-3">
+              Perfil rápido salvo apenas neste navegador (sem sincronização na nuvem).
+            </p>
 
             <form
               onSubmit={(e) => {

@@ -36,6 +36,7 @@ import {
   PlayerState,
   PlanTier,
   Playlist,
+  SessionMode,
   Song,
   Studio,
   StudioChatNotification,
@@ -51,7 +52,14 @@ import {
 } from '../data/catalogData';
 import { TRANSLATIONS, TranslationDictionary } from '../i18n/translations';
 import { audioEngine } from '../utils/audioEngine';
-import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
+import {
+  auth,
+  createGoogleProvider,
+  db,
+  ensureAuthPersistence,
+  handleFirestoreError,
+  OperationType,
+} from '../firebase';
 import {
   apiSongToSong,
   applyHarmonicChordsToSections,
@@ -85,8 +93,50 @@ const ROUTE_STORAGE_KEY = 'synora_last_route_v1';
 const RECENT_SEARCHES_KEY = 'synora_recent_searches_v1';
 const OFFLINE_STAGE_KEY = 'synora_offline_stage_v1';
 const DEVICE_ID_STORAGE_KEY = 'synora_device_id_v1';
+const AUTH_SESSION_MS_KEY = 'synora_auth_session_ms_v1';
 const TV_CAST_ROOM_STORAGE_KEY = 'synora_tv_cast_room_v1';
 export const TV_CAST_DEVICE_ID = 'tv-cast';
+
+function getStoredAuthSessionMs(): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = Number(window.localStorage.getItem(AUTH_SESSION_MS_KEY) || '0');
+    return Number.isFinite(raw) && raw > 0 ? raw : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function stampAuthSessionMs(ms = Date.now()): number {
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(AUTH_SESSION_MS_KEY, String(ms));
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return ms;
+}
+
+function clearAuthSessionMs(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(AUTH_SESSION_MS_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function detectBrowserLabel(ua: string): string {
+  if (/Edg\//i.test(ua)) return 'Edge';
+  if (/OPR\//i.test(ua) || /Opera/i.test(ua)) return 'Opera';
+  if (/Firefox\//i.test(ua) || /FxiOS/i.test(ua)) return 'Firefox';
+  if (/CriOS/i.test(ua) || (/Chrome\//i.test(ua) && !/Edg\//i.test(ua) && !/OPR\//i.test(ua))) {
+    return 'Chrome';
+  }
+  if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) return 'Safari';
+  return 'Navegador';
+}
 
 function detectLocalDevice(): PlaybackDeviceEntry {
   if (typeof window === 'undefined') {
@@ -102,14 +152,17 @@ function detectLocalDevice(): PlaybackDeviceEntry {
   const ua = navigator.userAgent || '';
   const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua);
   const type: PlaybackDeviceType = isMobile ? 'mobile' : 'desktop';
-  let name = 'Computador';
-  if (/iPhone/i.test(ua)) name = 'iPhone';
-  else if (/iPad/i.test(ua)) name = 'iPad';
-  else if (/Android/i.test(ua)) name = 'Celular Android';
-  else if (isMobile) name = 'Celular';
-  else if (/Macintosh|Mac OS X/i.test(ua)) name = 'Mac';
-  else if (/Windows/i.test(ua)) name = 'Computador Windows';
-  else if (/Linux/i.test(ua)) name = 'Computador Linux';
+  const browser = detectBrowserLabel(ua);
+  let osName = 'Computador';
+  if (/iPhone/i.test(ua)) osName = 'iPhone';
+  else if (/iPad/i.test(ua)) osName = 'iPad';
+  else if (/Android/i.test(ua)) osName = 'Android';
+  else if (isMobile) osName = 'Celular';
+  else if (/Macintosh|Mac OS X/i.test(ua)) osName = 'Mac';
+  else if (/Windows/i.test(ua)) osName = 'Windows';
+  else if (/Linux/i.test(ua)) osName = 'Linux';
+
+  const name = `${osName} · ${browser}`.slice(0, 80);
 
   if (!storedId) {
     const rand = Math.random().toString(36).slice(2, 8);
@@ -223,9 +276,10 @@ function serializeRouteToHash(r: AppRoute): string {
       return '#settings';
     case 'about':
       return '#about';
+    case 'remote':
+      return '#remote';
     case 'tv':
-      if (r.room) params.set('room', r.room);
-      return `#tv${params.toString() ? `?${params.toString()}` : ''}`;
+      return '#remote';
     default:
       return '#home';
   }
@@ -281,10 +335,9 @@ function parseRouteFromHash(hash: string): AppRoute | null {
       return { page: 'settings' };
     case 'about':
       return { page: 'about' };
-    case 'tv': {
-      const room = params.get('room') || undefined;
-      return { page: 'tv', room };
-    }
+    case 'remote':
+    case 'tv':
+      return { page: 'remote' };
     default:
       return null;
   }
@@ -558,6 +611,11 @@ interface StudioContextValue {
   loadingSongDetailsId: string | null;
 
   // Auth & Profile
+  signingIn: boolean;
+  sessionMode: SessionMode;
+  setAccountSessionMode: (mode: SessionMode) => Promise<void>;
+  disconnectSessionDevice: (targetDeviceId: string) => Promise<void>;
+  disconnectOtherSessions: () => Promise<void>;
   signInWithGoogle: () => Promise<void>;
   signInWithGoogleRedirect: () => Promise<void>;
   signInCustom: (name: string, email: string, instrument: InstrumentType) => void;
@@ -649,6 +707,13 @@ interface StudioContextValue {
   openTvReceiverView: () => void;
   playSong: (songId: string, options?: { queueIds?: string[]; queueLabel?: string; instrument?: InstrumentType; transpose?: number }) => void;
   playPlaylist: (playlistId: string) => void;
+  playSongOnDevice: (
+    songId: string,
+    options?: { queueIds?: string[]; queueLabel?: string; instrument?: InstrumentType; transpose?: number },
+    targetDeviceId?: string
+  ) => void;
+  playPlaylistOnDevice: (playlistId: string, targetDeviceId?: string) => void;
+  syncPlaylistQueueToDevice: (playlistId: string, targetDeviceId?: string) => void;
   togglePlayPause: () => void;
   pausePlayback: () => void;
   stopAndClosePlayer: () => void;
@@ -724,6 +789,16 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const planQuotas = useMemo(() => PLAN_QUOTAS.pro, []);
   const offlineStageSongIds = useMemo(() => Object.keys(offlineStageCache), [offlineStageCache]);
 
+  const [signingIn, setSigningIn] = useState(false);
+  const signingInRef = useRef(false);
+  const [sessionMode, setSessionMode] = useState<SessionMode>('multi');
+  const sessionModeRef = useRef<SessionMode>('multi');
+  const authSessionMsRef = useRef<number>(getStoredAuthSessionMs());
+  const defaultInstrumentRef = useRef(local.preferences.defaultInstrument);
+  defaultInstrumentRef.current = local.preferences.defaultInstrument;
+  const localUserOverrideRef = useRef(local.localUserOverride);
+  localUserOverrideRef.current = local.localUserOverride;
+
   const localDevice = useMemo(() => detectLocalDevice(), []);
   const [syncDevices, setSyncDevices] = useState<PlaybackDeviceEntry[]>(() => [localDevice]);
   const syncDevicesMapRef = useRef<Record<string, PlaybackDeviceEntry>>({
@@ -733,6 +808,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const lastProcessedCommandIdRef = useRef<string>('');
   const registeredDeviceSessionRef = useRef<string>('');
   const seekSyncTimerRef = useRef<number | null>(null);
+  const knownCloudPlaylistIdsRef = useRef<Set<string>>(new Set());
 
   const [tvCastRoomId, setTvCastRoomId] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -890,169 +966,203 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // Complete pending Google redirect login if returning from OAuth redirect
   useEffect(() => {
-    getRedirectResult(auth)
-      .then((cred) => {
-        if (cred?.user) {
-          setLocal((prev) => ({ ...prev, localUserOverride: null }));
-          setAuthError(null);
-          setAuthModalOpenState(false);
-          showToast(`Conectado com Google: ${cred.user.displayName || cred.user.email}`);
-        }
-      })
-      .catch((err) => {
-        const fbErr = err as { code?: string; message?: string };
-        const code = fbErr?.code || '';
-        const host = typeof window !== 'undefined' ? window.location.hostname : '';
-        if (code === 'auth/unauthorized-domain') {
-          const msg = `Domínio "${host}" não autorizado no Firebase Authentication. Adicione-o em Firebase Console → Authentication → Settings → Authorized domains.`;
-          setAuthError(msg);
-          setAuthModalOpenState(true);
-          showToast(msg);
-        } else if (code && code !== 'auth/popup-closed-by-user') {
-          const msg = `Falha no retorno do login Google (${code}).`;
-          setAuthError(msg);
-          showToast(msg);
-        }
-      });
+    void ensureAuthPersistence().then(() =>
+      getRedirectResult(auth)
+        .then((cred) => {
+          if (cred?.user) {
+            authSessionMsRef.current = stampAuthSessionMs();
+            setLocal((prev) => ({ ...prev, localUserOverride: null }));
+            setAuthError(null);
+            setAuthModalOpenState(false);
+            showToast(`Conectado com Google: ${cred.user.displayName || cred.user.email}`);
+          }
+        })
+        .catch((err) => {
+          const fbErr = err as { code?: string; message?: string };
+          const code = fbErr?.code || '';
+          const host = typeof window !== 'undefined' ? window.location.hostname : '';
+          if (code === 'auth/unauthorized-domain') {
+            const msg = `Domínio "${host}" não autorizado no Firebase Authentication. Adicione-o em Firebase Console → Authentication → Settings → Authorized domains.`;
+            setAuthError(msg);
+            setAuthModalOpenState(true);
+            showToast(msg);
+          } else if (code && code !== 'auth/popup-closed-by-user') {
+            const msg = `Falha no retorno do login Google (${code}).`;
+            setAuthError(msg);
+            showToast(msg);
+          }
+        })
+    );
   }, [showToast]);
 
   // Firebase Auth listener: automatically pulls Google photoURL, displayName, email and syncs Firestore profile/library
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (fbUser: FirebaseUser | null) => {
-      if (!fbUser) {
-        setGooglePhotoURL(null);
+    let active = true;
+    let unsubAuth: (() => void) | null = null;
+
+    void ensureAuthPersistence().finally(() => {
+      if (!active) return;
+      unsubAuth = onAuthStateChanged(auth, async (fbUser: FirebaseUser | null) => {
+        if (!active) return;
+        if (!fbUser) {
+          knownCloudPlaylistIdsRef.current.clear();
+          setGooglePhotoURL(null);
+          setSessionMode('multi');
+          sessionModeRef.current = 'multi';
+          setUser(localUserOverrideRef.current || null);
+          setAuthReady(true);
+          return;
+        }
+
+        if (!authSessionMsRef.current) {
+          const parsedSignIn = Date.parse(fbUser.metadata?.lastSignInTime || '');
+          authSessionMsRef.current = stampAuthSessionMs(
+            Number.isFinite(parsedSignIn) && parsedSignIn > 0 ? parsedSignIn : Date.now()
+          );
+        }
+
+        setLocal((prev) => (prev.localUserOverride ? { ...prev, localUserOverride: null } : prev));
+        setGooglePhotoURL(fbUser.photoURL || null);
+
+        const initials = (fbUser.displayName || 'MS')
+          .split(/\s+/)
+          .slice(0, 2)
+          .map((w) => w[0]?.toUpperCase() || '')
+          .join('');
+
+        const initialTier: PlanTier = 'pro';
+        let profile: UserProfile = {
+          id: fbUser.uid,
+          name: fbUser.displayName || 'Músico Synora',
+          email: fbUser.email || '',
+          bio: 'Músico conectado via conta Google na Synora.',
+          mainInstrument: defaultInstrumentRef.current,
+          avatarImage: fbUser.photoURL || undefined,
+          initials: initials || 'MS',
+          planTier: initialTier,
+          planLabel: getPlanLabel(initialTier),
+          joinedAt: new Date().toISOString().slice(0, 10),
+          provider: 'google',
+        };
+
+        // Optimistically set authenticated Google profile immediately so slow networks/browsers never block login
+        setUser(profile);
         setAuthReady(true);
-        return;
-      }
 
-      setGooglePhotoURL(fbUser.photoURL || null);
-      const initials = (fbUser.displayName || 'MS')
-        .split(/\s+/)
-        .slice(0, 2)
-        .map((w) => w[0]?.toUpperCase() || '')
-        .join('');
-
-      const initialTier: PlanTier = 'pro';
-      let profile: UserProfile = {
-        id: fbUser.uid,
-        name: fbUser.displayName || 'Músico Synora',
-        email: fbUser.email || '',
-        bio: 'Músico conectado via conta Google na Synora.',
-        mainInstrument: local.preferences.defaultInstrument,
-        avatarImage: fbUser.photoURL || undefined,
-        initials: initials || 'MS',
-        planTier: initialTier,
-        planLabel: getPlanLabel(initialTier),
-        joinedAt: new Date().toISOString().slice(0, 10),
-        provider: 'google',
-      };
-
-      try {
-        const userDocRef = doc(db, 'users', fbUser.uid);
-        const snap = await getDoc(userDocRef);
-        if (snap.exists()) {
-          const data = snap.data() as Record<string, unknown>;
-          const resolvedLabel = getPlanLabel('pro');
-          profile = {
-            ...profile,
-            name: String(data.name || profile.name),
-            bio: String(data.bio || profile.bio),
-            mainInstrument: (data.mainInstrument as InstrumentType) || profile.mainInstrument,
-            // Use custom uploaded photo if user saved one, otherwise always default to Google account photoURL!
-            avatarImage: data.photoURL ? String(data.photoURL) : fbUser.photoURL || undefined,
-            planTier: 'pro',
-            planLabel: resolvedLabel,
-          };
-        } else {
-          await setDoc(userDocRef, {
-            uid: fbUser.uid,
-            name: profile.name,
-            email: profile.email,
-            photoURL: fbUser.photoURL || '',
-            bio: profile.bio,
-            mainInstrument: profile.mainInstrument,
-            planTier: profile.planTier,
-            planLabel: profile.planLabel,
-            joinedAt: profile.joinedAt,
-            provider: 'google',
-            updatedAt: new Date().toISOString(),
-          });
-        }
-
-        // Load persisted playlists, user library, authorial songs & studios where user participates
-        const [plSnap, libSnap, authSongsSnap, ownedStudiosSnap, memberStudiosSnap] = await Promise.all([
-          getDocs(query(collection(db, 'playlists'), where('ownerId', '==', fbUser.uid), limit(50))),
-          getDoc(doc(db, 'userLibrary', fbUser.uid)),
-          getDocs(query(collection(db, 'authorialSongs'), where('authorId', '==', fbUser.uid), limit(50))),
-          getDocs(query(collection(db, 'studios'), where('ownerId', '==', fbUser.uid), limit(20))),
-          getDocs(query(collection(db, 'studios'), where('memberUids', 'array-contains', fbUser.uid), limit(20))),
-        ]);
-
-        if (!plSnap.empty) {
-          const cloudPlaylists = plSnap.docs.map((d) => d.data() as Playlist);
-          setLocal((prev) => ({
-            ...prev,
-            playlists: [
-              ...cloudPlaylists,
-              ...prev.playlists.filter((p) => !cloudPlaylists.some((cp) => cp.id === p.id)),
-            ],
-          }));
-        }
-
-        if (libSnap.exists()) {
-          const libData = libSnap.data() as Record<string, unknown>;
-          setLocal((prev) => ({
-            ...prev,
-            favoriteSongIds: (libData.favoriteSongIds as string[]) || prev.favoriteSongIds,
-            followedArtistIds: (libData.followedArtistIds as string[]) || prev.followedArtistIds,
-          }));
-        }
-
-        if (!authSongsSnap.empty) {
-          const cloudSongs = authSongsSnap.docs.map((d) => d.data() as Song);
-          setAuthorialSongs((prev) => [
-            ...cloudSongs,
-            ...prev.filter((s) => !cloudSongs.some((cs) => cs.id === s.id)),
-          ]);
-        }
-
-        const cloudStudioMap = new Map<string, Studio>();
-        for (const docSnap of [...ownedStudiosSnap.docs, ...memberStudiosSnap.docs]) {
-          const data = docSnap.data() as Studio;
-          cloudStudioMap.set(docSnap.id, { ...data, id: data.id || docSnap.id });
-        }
-        const cloudStudios = Array.from(cloudStudioMap.values()).map((st) => ({
-          ...st,
-          invites: stripResolvedStudioInvites(st, resolvedInviteIdsRef.current),
-        }));
-        if (cloudStudios.length > 0) {
-          setLocal((prev) => {
-            const merged = [...cloudStudios];
-            for (const locSt of prev.studios) {
-              if (!merged.some((cs) => cs.id === locSt.id) && userParticipatesInStudio(locSt, profile)) {
-                merged.push(locSt);
-              }
-            }
-            return {
-              ...prev,
-              studios: merged,
-              activeStudioId:
-                prev.activeStudioId && merged.some((s) => s.id === prev.activeStudioId)
-                  ? prev.activeStudioId
-                  : merged[0]?.id || null,
+        try {
+          const userDocRef = doc(db, 'users', fbUser.uid);
+          const snap = await getDoc(userDocRef);
+          if (!active || auth.currentUser?.uid !== fbUser.uid) return;
+          if (snap.exists()) {
+            const data = snap.data() as Record<string, unknown>;
+            const resolvedLabel = getPlanLabel('pro');
+            profile = {
+              ...profile,
+              name: String(data.name || profile.name),
+              bio: String(data.bio || profile.bio),
+              mainInstrument: (data.mainInstrument as InstrumentType) || profile.mainInstrument,
+              avatarImage: data.photoURL ? String(data.photoURL) : fbUser.photoURL || undefined,
+              planTier: 'pro',
+              planLabel: resolvedLabel,
             };
-          });
-        }
-      } catch (err) {
-        console.warn('Firestore profile load notice:', err);
-      }
+            setUser(profile);
+          } else {
+            await setDoc(userDocRef, {
+              uid: fbUser.uid,
+              name: profile.name,
+              email: profile.email,
+              photoURL: fbUser.photoURL || '',
+              bio: profile.bio,
+              mainInstrument: profile.mainInstrument,
+              planTier: profile.planTier,
+              planLabel: profile.planLabel,
+              joinedAt: profile.joinedAt,
+              provider: 'google',
+              updatedAt: new Date().toISOString(),
+            });
+          }
 
-      setUser(profile);
-      setAuthReady(true);
+          // Load persisted playlists, user library, authorial songs & studios where user participates
+          const [plSnap, libSnap, authSongsSnap, ownedStudiosSnap, memberStudiosSnap] = await Promise.all([
+            getDocs(query(collection(db, 'playlists'), where('ownerId', '==', fbUser.uid), limit(50))),
+            getDoc(doc(db, 'userLibrary', fbUser.uid)),
+            getDocs(query(collection(db, 'authorialSongs'), where('authorId', '==', fbUser.uid), limit(50))),
+            getDocs(query(collection(db, 'studios'), where('ownerId', '==', fbUser.uid), limit(20))),
+            getDocs(query(collection(db, 'studios'), where('memberUids', 'array-contains', fbUser.uid), limit(20))),
+          ]);
+
+          if (!active || auth.currentUser?.uid !== fbUser.uid) return;
+
+          if (!plSnap.empty) {
+            const cloudPlaylists = plSnap.docs.map((d) => {
+              const raw = d.data() as Playlist;
+              return { ...raw, id: raw.id || d.id };
+            });
+            knownCloudPlaylistIdsRef.current = new Set(cloudPlaylists.map((cp) => cp.id));
+            setLocal((prev) => ({
+              ...prev,
+              playlists: [
+                ...cloudPlaylists,
+                ...prev.playlists.filter((p) => !cloudPlaylists.some((cp) => cp.id === p.id)),
+              ],
+            }));
+          }
+
+          if (libSnap.exists()) {
+            const libData = libSnap.data() as Record<string, unknown>;
+            setLocal((prev) => ({
+              ...prev,
+              favoriteSongIds: (libData.favoriteSongIds as string[]) || prev.favoriteSongIds,
+              followedArtistIds: (libData.followedArtistIds as string[]) || prev.followedArtistIds,
+            }));
+          }
+
+          if (!authSongsSnap.empty) {
+            const cloudSongs = authSongsSnap.docs.map((d) => d.data() as Song);
+            setAuthorialSongs((prev) => [
+              ...cloudSongs,
+              ...prev.filter((s) => !cloudSongs.some((cs) => cs.id === s.id)),
+            ]);
+          }
+
+          const cloudStudioMap = new Map<string, Studio>();
+          for (const docSnap of [...ownedStudiosSnap.docs, ...memberStudiosSnap.docs]) {
+            const data = docSnap.data() as Studio;
+            cloudStudioMap.set(docSnap.id, { ...data, id: data.id || docSnap.id });
+          }
+          const cloudStudios = Array.from(cloudStudioMap.values()).map((st) => ({
+            ...st,
+            invites: stripResolvedStudioInvites(st, resolvedInviteIdsRef.current),
+          }));
+          if (cloudStudios.length > 0) {
+            setLocal((prev) => {
+              const merged = [...cloudStudios];
+              for (const locSt of prev.studios) {
+                if (!merged.some((cs) => cs.id === locSt.id) && userParticipatesInStudio(locSt, profile)) {
+                  merged.push(locSt);
+                }
+              }
+              return {
+                ...prev,
+                studios: merged,
+                activeStudioId:
+                  prev.activeStudioId && merged.some((s) => s.id === prev.activeStudioId)
+                    ? prev.activeStudioId
+                    : merged[0]?.id || null,
+              };
+            });
+          }
+        } catch (err) {
+          console.warn('Firestore profile load notice:', err);
+        }
+      });
     });
 
-    return () => unsub();
-  }, [local.preferences.defaultInstrument]);
+    return () => {
+      active = false;
+      if (unsubAuth) unsubAuth();
+    };
+  }, []);
 
   // Clean ?invite=<token> and ?pairTv=<code> from URL bar after capturing into state
   useEffect(() => {
@@ -1241,10 +1351,91 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     );
 
+    // Real-time sync of profile & library across multiple browsers/computers on the same account
+    const unsubUserDoc = onSnapshot(
+      doc(db, 'users', fbUid),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as Record<string, unknown>;
+        setUser((prev) => {
+          if (!prev || prev.id !== fbUid) return prev;
+          return {
+            ...prev,
+            name: String(data.name || prev.name),
+            bio: String(data.bio || prev.bio),
+            mainInstrument: (data.mainInstrument as InstrumentType) || prev.mainInstrument,
+            avatarImage: data.photoURL ? String(data.photoURL) : prev.avatarImage,
+          };
+        });
+      },
+      () => {}
+    );
+
+    const unsubUserLib = onSnapshot(
+      doc(db, 'userLibrary', fbUid),
+      (snap) => {
+        if (!snap.exists()) return;
+        const libData = snap.data() as Record<string, unknown>;
+        setLocal((prev) => ({
+          ...prev,
+          favoriteSongIds: Array.isArray(libData.favoriteSongIds)
+            ? (libData.favoriteSongIds as string[])
+            : prev.favoriteSongIds,
+          followedArtistIds: Array.isArray(libData.followedArtistIds)
+            ? (libData.followedArtistIds as string[])
+            : prev.followedArtistIds,
+        }));
+      },
+      () => {}
+    );
+
+    const ownedPlaylistsQuery = query(
+      collection(db, 'playlists'),
+      where('ownerId', '==', fbUid),
+      limit(50)
+    );
+    const unsubOwnedPlaylists = onSnapshot(
+      ownedPlaylistsQuery,
+      (snapshot) => {
+        const cloudPlaylists = snapshot.docs.map((d) => {
+          const raw = d.data() as Playlist;
+          return {
+            ...raw,
+            id: raw.id || d.id,
+            studioId: raw.studioId ? raw.studioId : undefined,
+            songIds: Array.isArray(raw.songIds) ? raw.songIds : [],
+          };
+        });
+        const nextCloudIds = new Set(cloudPlaylists.map((cp) => cp.id));
+        const prevKnown = knownCloudPlaylistIdsRef.current;
+        const removedCloudIds = new Set<string>();
+        prevKnown.forEach((id) => {
+          if (!nextCloudIds.has(id)) removedCloudIds.add(id);
+        });
+        knownCloudPlaylistIdsRef.current = nextCloudIds;
+
+        setLocal((prev) => {
+          const keptLocal = prev.playlists.filter(
+            (p) => !nextCloudIds.has(p.id) && !removedCloudIds.has(p.id)
+          );
+          const merged = [...cloudPlaylists, ...keptLocal].sort((a, b) =>
+            (b.updatedAt || '').localeCompare(a.updatedAt || '')
+          );
+          return { ...prev, playlists: merged };
+        });
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.GET, 'playlists');
+      }
+    );
+
     return () => {
       unsubStudios();
       unsubIncoming();
       unsubSent();
+      unsubUserDoc();
+      unsubUserLib();
+      unsubOwnedPlaylists();
     };
   }, [authReady, user?.id, user?.email, user?.provider]);
 
@@ -1844,11 +2035,18 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const code = fbErr?.code || '';
     const message = fbErr?.message || '';
     const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    const isLanHost =
+      /^192\.168\./.test(host) ||
+      /^10\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+      host === '127.0.0.1';
 
     if (code === 'auth/unauthorized-domain' || message.includes('unauthorized-domain')) {
       return {
         code: 'auth/unauthorized-domain',
-        friendly: `O domínio "${host}" não está autorizado no Firebase Auth. Adicione "${host}" em Firebase Console → Authentication → Settings → Authorized domains (ou use o acesso rápido abaixo).`,
+        friendly: isLanHost
+          ? `O endereço de rede local "${host}" não é aceito pelo login Google. Para usar sua conta em outro computador ou celular, abra pelo link HTTPS do app (ou adicione "${host}" em Firebase Console → Authentication → Settings → Authorized domains).`
+          : `O domínio "${host}" não está autorizado no Firebase Auth. Adicione "${host}" em Firebase Console → Authentication → Settings → Authorized domains (ou abra o app em uma nova aba).`,
       };
     }
     if (code === 'auth/popup-closed-by-user' || message.includes('popup-closed')) {
@@ -1866,12 +2064,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (
       code === 'auth/popup-blocked' ||
       code === 'auth/operation-not-supported-in-this-environment' ||
+      code === 'auth/web-storage-unsupported' ||
       message.includes('popup-blocked')
     ) {
+      const inIframe = typeof window !== 'undefined' && window.self !== window.top;
       return {
         code: code || 'auth/popup-blocked',
-        friendly:
-          'O navegador bloqueou o popup do Google. Libere popups para este site ou use o login por redirecionamento.',
+        friendly: inIframe
+          ? 'Este navegador bloqueou a janela de login dentro do preview. Clique em "Abrir em nova aba" abaixo para conectar sua conta Google.'
+          : 'O navegador bloqueou o popup do Google. Libere popups para este site ou use o login por redirecionamento abaixo.',
       };
     }
     if (code === 'auth/operation-not-allowed') {
@@ -1893,18 +2094,26 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const signInWithGoogleRedirect = useCallback(async () => {
+    if (signingInRef.current) return;
+    signingInRef.current = true;
+    setSigningIn(true);
     setAuthError(null);
     const inIframe = typeof window !== 'undefined' && window.self !== window.top;
     if (inIframe) {
+      signingInRef.current = false;
+      setSigningIn(false);
       const msg =
-        'O redirecionamento não é suportado dentro de iframe. Abra o app em uma nova aba ou use o login por popup/acesso rápido.';
+        'O redirecionamento não é suportado dentro de iframe. Clique em "Abrir em nova aba" abaixo para conectar sua conta Google.';
       setAuthError(msg);
       showToast(msg);
       return;
     }
     try {
-      await signInWithRedirect(auth, googleProvider);
+      await ensureAuthPersistence();
+      await signInWithRedirect(auth, createGoogleProvider());
     } catch (err) {
+      signingInRef.current = false;
+      setSigningIn(false);
       const { friendly } = formatGoogleAuthError(err);
       setAuthError(friendly);
       showToast(friendly);
@@ -1912,9 +2121,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [formatGoogleAuthError, showToast]);
 
   const signInWithGoogle = useCallback(async () => {
+    if (signingInRef.current) return;
+    signingInRef.current = true;
+    setSigningIn(true);
     setAuthError(null);
     try {
-      const cred = await signInWithPopup(auth, googleProvider);
+      await ensureAuthPersistence();
+      const cred = await signInWithPopup(auth, createGoogleProvider());
+      authSessionMsRef.current = stampAuthSessionMs();
       setLocal((prev) => ({ ...prev, localUserOverride: null }));
       setAuthError(null);
       setAuthModalOpen(false);
@@ -1924,11 +2138,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const isTopWindow = typeof window !== 'undefined' && window.self === window.top;
 
       if (
-        (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') &&
+        (code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment' ||
+          code === 'auth/web-storage-unsupported') &&
         isTopWindow
       ) {
         try {
-          await signInWithRedirect(auth, googleProvider);
+          await signInWithRedirect(auth, createGoogleProvider());
           return;
         } catch (redirectErr) {
           const red = formatGoogleAuthError(redirectErr);
@@ -1943,6 +2159,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setAuthModalOpenState(true);
       }
       showToast(friendly);
+    } finally {
+      signingInRef.current = false;
+      setSigningIn(false);
     }
   }, [formatGoogleAuthError, setAuthModalOpen, showToast]);
 
@@ -1973,12 +2192,32 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         preferences: { ...prev.preferences, defaultInstrument: instrument },
       }));
       setAuthModalOpen(false);
-      showToast(`Conectado como ${cleanName}`);
+      showToast(`Conectado localmente como ${cleanName}`);
     },
     [showToast]
   );
 
   const switchToVisitor = useCallback(async () => {
+    const fbUid = auth.currentUser?.uid;
+    if (fbUid) {
+      try {
+        const nextDevices = { ...syncDevicesMapRef.current };
+        delete nextDevices[localDevice.id];
+        await setDoc(
+          doc(db, 'playbackSync', fbUid),
+          {
+            devices: nextDevices,
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        );
+      } catch {
+        // ignore cleanup errors on signOut
+      }
+    }
+    clearAuthSessionMs();
+    authSessionMsRef.current = 0;
+    registeredDeviceSessionRef.current = '';
     try {
       if (auth.currentUser) {
         await signOut(auth);
@@ -1989,7 +2228,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setUser(null);
     setLocal((prev) => ({ ...prev, localUserOverride: null }));
     showToast('Modo Visitante ativado.');
-  }, [showToast]);
+  }, [localDevice.id, showToast]);
 
   const updateProfile = useCallback(
     async (patch: Partial<UserProfile>) => {
@@ -2105,7 +2344,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         studioId: (pl.studioId || '').slice(0, 128),
         coverImage: pl.coverImage && pl.coverImage.length <= 350000 ? pl.coverImage : '',
         accentColor: (pl.accentColor || '#7C3AED').slice(0, 24),
-        updatedAt: (pl.updatedAt || new Date().toISOString().slice(0, 10)).slice(0, 40),
+        updatedAt: (pl.updatedAt || new Date().toISOString()).slice(0, 40),
       });
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `playlists/${pl.id}`);
@@ -2153,7 +2392,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         studioId,
         coverImage: coverImage?.trim() || undefined,
         accentColor: '#7C3AED',
-        updatedAt: new Date().toISOString().slice(0, 10),
+        updatedAt: new Date().toISOString(),
       };
       setLocal((prev) => ({ ...prev, playlists: [pl, ...prev.playlists] }));
       void savePlaylistCloud(pl);
@@ -2189,7 +2428,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ...pl,
             ...patch,
             coverImage: nextCover,
-            updatedAt: new Date().toISOString().slice(0, 10),
+            updatedAt: new Date().toISOString(),
           };
         });
         const updated = next.find((p) => p.id === playlistId);
@@ -2237,7 +2476,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setLocal((prev) => {
           const next = prev.playlists.map((pl) =>
             pl.id === playlistId && !pl.songIds.includes(songId) && pl.songIds.length < 100
-              ? { ...pl, songIds: [...pl.songIds, songId], updatedAt: new Date().toISOString().slice(0, 10) }
+              ? { ...pl, songIds: [...pl.songIds, songId], updatedAt: new Date().toISOString() }
               : pl
           );
           const updated = next.find((p) => p.id === playlistId);
@@ -2276,7 +2515,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setLocal((prev) => {
           const next = prev.playlists.map((pl) =>
             pl.id === playlistId
-              ? { ...pl, songIds: nextSongIds, updatedAt: new Date().toISOString().slice(0, 10) }
+              ? { ...pl, songIds: nextSongIds, updatedAt: new Date().toISOString() }
               : pl
           );
           const updated = next.find((p) => p.id === playlistId);
@@ -2306,7 +2545,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       setLocal((prev) => {
         const next = prev.playlists.map((pl) =>
-          pl.id === playlistId ? { ...pl, songIds: pl.songIds.filter((id) => id !== songId) } : pl
+          pl.id === playlistId
+            ? {
+                ...pl,
+                songIds: pl.songIds.filter((id) => id !== songId),
+                updatedAt: new Date().toISOString(),
+              }
+            : pl
         );
         const updated = next.find((p) => p.id === playlistId);
         if (updated) void savePlaylistCloud(updated);
@@ -2331,7 +2576,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const copy = [...pl.songIds];
           const [item] = copy.splice(index, 1);
           copy.splice(target, 0, item);
-          return { ...pl, songIds: copy, updatedAt: new Date().toISOString().slice(0, 10) };
+          return { ...pl, songIds: copy, updatedAt: new Date().toISOString() };
         });
         const updated = next.find((p) => p.id === playlistId);
         if (updated) void savePlaylistCloud(updated);
@@ -2363,7 +2608,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const copy = [...pl.songIds];
           const [moved] = copy.splice(fromIndex, 1);
           copy.splice(toIndex, 0, moved);
-          return { ...pl, songIds: copy, updatedAt: new Date().toISOString().slice(0, 10) };
+          return { ...pl, songIds: copy, updatedAt: new Date().toISOString() };
         });
         const updated = next.find((p) => p.id === playlistId);
         if (updated) void savePlaylistCloud(updated);
@@ -4378,11 +4623,169 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [ensureSongDetails, triggerUnavailable, localDevice.id, showToast]
   );
 
-  // Real-time Cross-Device Playback Sync listener (same Google account across phone & computer)
+  const revokedDevicesRef = useRef<Record<string, number>>({});
+  const remoteSignOutLockRef = useRef(false);
+
+  const setAccountSessionMode = useCallback(
+    async (mode: SessionMode) => {
+      sessionModeRef.current = mode;
+      setSessionMode(mode);
+      const fbUser = auth.currentUser;
+      if (!fbUser || !fbUser.emailVerified || !user || user.provider !== 'google') {
+        showToast(
+          mode === 'single'
+            ? 'Modo sessão única ativado.'
+            : 'Múltiplos dispositivos permitidos.'
+        );
+        return;
+      }
+      const uid = fbUser.uid;
+      const nowMs = Date.now();
+      const syncRef = doc(db, 'playbackSync', uid);
+      try {
+        if (mode === 'single') {
+          authSessionMsRef.current = stampAuthSessionMs(nowMs);
+        }
+        const currDevices = {
+          ...syncDevicesMapRef.current,
+          [localDevice.id]: { ...localDevice, lastSeenMs: nowMs },
+        };
+        const basePayload: Record<string, unknown> = {
+          uid,
+          activeDeviceId: localDevice.id,
+          activeDeviceName: localDevice.name,
+          activeDeviceType: localDevice.type,
+          isPlaying: Boolean(playerRef.current.isPlaying),
+          commandId: lastSentCommandIdRef.current || `sess-${nowMs}`,
+          devices:
+            mode === 'single'
+              ? { [localDevice.id]: { ...localDevice, lastSeenMs: nowMs } }
+              : currDevices,
+          sessionMode: mode,
+          primarySessionDeviceId: localDevice.id,
+          sessionUpdatedAtMs: nowMs,
+          updatedAt: new Date(nowMs).toISOString(),
+        };
+        await setDoc(syncRef, basePayload, { merge: true });
+        showToast(
+          mode === 'single'
+            ? 'Sessão única ativada: outros navegadores/computadores foram desconectados.'
+            : 'Múltiplos computadores e navegadores liberados simultaneamente.'
+        );
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `playbackSync/${uid}`);
+      }
+    },
+    [localDevice, showToast, user]
+  );
+
+  const disconnectSessionDevice = useCallback(
+    async (targetDeviceId: string) => {
+      if (!targetDeviceId || targetDeviceId === localDevice.id) return;
+      const fbUser = auth.currentUser;
+      if (!fbUser || !fbUser.emailVerified) return;
+      const uid = fbUser.uid;
+      const nowMs = Date.now();
+      const nextDevices = { ...syncDevicesMapRef.current };
+      const targetName = nextDevices[targetDeviceId]?.name || 'dispositivo';
+      delete nextDevices[targetDeviceId];
+      if (!nextDevices[localDevice.id]) {
+        nextDevices[localDevice.id] = { ...localDevice, lastSeenMs: nowMs };
+      }
+
+      const mergedRevokedEntries = Object.entries({
+        ...revokedDevicesRef.current,
+        [targetDeviceId]: nowMs,
+      })
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 20);
+      const boundedRevoked: Record<string, number> = {};
+      for (const [k, v] of mergedRevokedEntries) boundedRevoked[k] = v;
+      revokedDevicesRef.current = boundedRevoked;
+
+      syncDevicesMapRef.current = nextDevices;
+      setSyncDevices(Object.values(nextDevices));
+
+      try {
+        await setDoc(
+          doc(db, 'playbackSync', uid),
+          {
+            uid,
+            activeDeviceId: localDevice.id,
+            activeDeviceName: localDevice.name,
+            activeDeviceType: localDevice.type,
+            isPlaying: Boolean(playerRef.current.isPlaying),
+            commandId: lastSentCommandIdRef.current || `rev-${nowMs}`,
+            devices: nextDevices,
+            revokedDevices: boundedRevoked,
+            sessionUpdatedAtMs: nowMs,
+            updatedAt: new Date(nowMs).toISOString(),
+          },
+          { merge: true }
+        );
+        showToast(`${targetName} foi desconectado da sua conta.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `playbackSync/${uid}`);
+      }
+    },
+    [localDevice, showToast]
+  );
+
+  const disconnectOtherSessions = useCallback(async () => {
+    const fbUser = auth.currentUser;
+    if (!fbUser || !fbUser.emailVerified) return;
+    const uid = fbUser.uid;
+    const nowMs = Date.now();
+    const otherIds = Object.keys(syncDevicesMapRef.current).filter((id) => id !== localDevice.id);
+    if (otherIds.length === 0) {
+      showToast('Nenhum outro navegador ou computador conectado no momento.');
+      return;
+    }
+
+    const nextRevoked: Record<string, number> = { ...revokedDevicesRef.current };
+    for (const id of otherIds) nextRevoked[id] = nowMs;
+    const boundedRevoked: Record<string, number> = {};
+    for (const [k, v] of Object.entries(nextRevoked)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 20)) {
+      boundedRevoked[k] = v;
+    }
+    revokedDevicesRef.current = boundedRevoked;
+
+    const onlyLocal = { [localDevice.id]: { ...localDevice, lastSeenMs: nowMs } };
+    syncDevicesMapRef.current = onlyLocal;
+    setSyncDevices([onlyLocal[localDevice.id]]);
+
+    try {
+      await setDoc(
+        doc(db, 'playbackSync', uid),
+        {
+          uid,
+          activeDeviceId: localDevice.id,
+          activeDeviceName: localDevice.name,
+          activeDeviceType: localDevice.type,
+          isPlaying: Boolean(playerRef.current.isPlaying),
+          commandId: lastSentCommandIdRef.current || `revall-${nowMs}`,
+          devices: onlyLocal,
+          revokedDevices: boundedRevoked,
+          primarySessionDeviceId: localDevice.id,
+          sessionUpdatedAtMs: nowMs,
+          updatedAt: new Date(nowMs).toISOString(),
+        },
+        { merge: true }
+      );
+      showToast('Todos os outros dispositivos e navegadores foram desconectados.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `playbackSync/${uid}`);
+    }
+  }, [localDevice, showToast]);
+
+  // Real-time Cross-Device Playback Sync & Multi-Browser Session listener
   useEffect(() => {
     const fbUser = auth.currentUser;
     if (!authReady || !fbUser || !fbUser.emailVerified || !user || user.provider !== 'google') {
       registeredDeviceSessionRef.current = '';
+      remoteSignOutLockRef.current = false;
       syncDevicesMapRef.current = { [localDevice.id]: localDevice };
       setSyncDevices([localDevice]);
       return;
@@ -4396,7 +4799,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       (snap) => {
         const nowMs = Date.now();
         if (!snap.exists()) {
-          const regKey = `${uid}:${localDevice.id}`;
+          const regKey = `${uid}:${localDevice.id}:${authSessionMsRef.current}`;
           if (registeredDeviceSessionRef.current !== regKey && !playerRef.current.currentSongId) {
             registeredDeviceSessionRef.current = regKey;
             const regCmd = `reg-${nowMs}`;
@@ -4417,6 +4820,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               devices: {
                 [localDevice.id]: { ...localDevice, lastSeenMs: nowMs },
               },
+              sessionMode: sessionModeRef.current,
+              primarySessionDeviceId: localDevice.id,
+              sessionUpdatedAtMs: authSessionMsRef.current || nowMs,
               updatedAt: new Date(nowMs).toISOString(),
             }).catch((err) => handleFirestoreError(err, OperationType.WRITE, `playbackSync/${uid}`));
           }
@@ -4441,19 +4847,73 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           positionUpdatedAtMs?: number;
           commandId?: string;
           devices?: Record<string, PlaybackDeviceEntry>;
+          sessionMode?: SessionMode;
+          primarySessionDeviceId?: string;
+          sessionUpdatedAtMs?: number;
+          revokedDevices?: Record<string, number>;
         };
+
+        const remoteSessionMode: SessionMode = data.sessionMode === 'single' ? 'single' : 'multi';
+        sessionModeRef.current = remoteSessionMode;
+        setSessionMode(remoteSessionMode);
+
+        const remoteRevoked =
+          data.revokedDevices && typeof data.revokedDevices === 'object' ? data.revokedDevices : {};
+        revokedDevicesRef.current = remoteRevoked;
+
+        const mySessionMs = authSessionMsRef.current || 0;
+        const myRevokedAt = remoteRevoked[localDevice.id];
+        const kickedByExplicitRevoke =
+          typeof myRevokedAt === 'number' && mySessionMs > 0 && myRevokedAt > mySessionMs;
+        const kickedBySingleSession =
+          remoteSessionMode === 'single' &&
+          Boolean(data.primarySessionDeviceId) &&
+          data.primarySessionDeviceId !== localDevice.id &&
+          typeof data.sessionUpdatedAtMs === 'number' &&
+          mySessionMs > 0 &&
+          data.sessionUpdatedAtMs > mySessionMs;
+
+        if ((kickedByExplicitRevoke || kickedBySingleSession) && !remoteSignOutLockRef.current) {
+          remoteSignOutLockRef.current = true;
+          youtubePlayer.stop();
+          audioEngine.stopBackgroundSession();
+          clearAuthSessionMs();
+          authSessionMsRef.current = 0;
+          registeredDeviceSessionRef.current = '';
+          const msg = kickedBySingleSession
+            ? `Sua conta foi conectada em outro dispositivo (${data.activeDeviceName || 'outro navegador'}) e esta sessão foi desconectada automaticamente.`
+            : 'Esta sessão foi desconectada remotamente por outro dispositivo da sua conta.';
+          void signOut(auth)
+            .catch(() => {})
+            .finally(() => {
+              setUser(null);
+              setLocal((prev) => ({ ...prev, localUserOverride: null }));
+              showToast(msg, 6500);
+            });
+          return;
+        }
 
         const rawDevices = data.devices && typeof data.devices === 'object' ? data.devices : {};
         const mergedDevices: Record<string, PlaybackDeviceEntry> = { ...rawDevices };
         const existingLocal = mergedDevices[localDevice.id];
+        const regKey = `${uid}:${localDevice.id}:${mySessionMs}`;
+        const isNewSessionClaim = registeredDeviceSessionRef.current !== regKey;
+        const shouldClaimSinglePrimary =
+          remoteSessionMode === 'single' &&
+          data.primarySessionDeviceId !== localDevice.id &&
+          mySessionMs > (data.sessionUpdatedAtMs || 0);
         const needsDeviceRegister =
-          !existingLocal || nowMs - (existingLocal.lastSeenMs || 0) > 10 * 60_000;
+          isNewSessionClaim ||
+          shouldClaimSinglePrimary ||
+          !existingLocal ||
+          existingLocal.name !== localDevice.name ||
+          nowMs - (existingLocal.lastSeenMs || 0) > 10 * 60_000;
 
         mergedDevices[localDevice.id] = {
           id: localDevice.id,
           name: localDevice.name,
           type: localDevice.type,
-          lastSeenMs: existingLocal?.lastSeenMs || nowMs,
+          lastSeenMs: isNewSessionClaim ? nowMs : existingLocal?.lastSeenMs || nowMs,
         };
         syncDevicesMapRef.current = mergedDevices;
         const sortedList = Object.values(mergedDevices).sort((a, b) => {
@@ -4463,27 +4923,42 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
         setSyncDevices(sortedList);
 
-        const regKey = `${uid}:${localDevice.id}`;
-        if (needsDeviceRegister && registeredDeviceSessionRef.current !== regKey) {
+        if (needsDeviceRegister) {
           registeredDeviceSessionRef.current = regKey;
-          const updatedMap = {
-            ...mergedDevices,
-            [localDevice.id]: { ...localDevice, lastSeenMs: nowMs },
-          };
+          const updatedMap =
+            shouldClaimSinglePrimary
+              ? { [localDevice.id]: { ...localDevice, lastSeenMs: nowMs } }
+              : {
+                  ...mergedDevices,
+                  [localDevice.id]: { ...localDevice, lastSeenMs: nowMs },
+                };
           const boundedEntries = Object.values(updatedMap)
-            .sort((a, b) => (b.lastSeenMs || 0) - (a.lastSeenMs || 0))
+            .sort((a, b) => {
+              if (a.id === localDevice.id) return -1;
+              if (b.id === localDevice.id) return 1;
+              return (b.lastSeenMs || 0) - (a.lastSeenMs || 0);
+            })
             .slice(0, 12);
           const boundedMap: Record<string, PlaybackDeviceEntry> = {};
           for (const d of boundedEntries) boundedMap[d.id] = d;
           syncDevicesMapRef.current = boundedMap;
-          void setDoc(
-            syncRef,
-            {
-              devices: boundedMap,
-              updatedAt: new Date(nowMs).toISOString(),
-            },
-            { merge: true }
-          ).catch(() => {});
+
+          const registerPatch: Record<string, unknown> = {
+            devices: boundedMap,
+            updatedAt: new Date(nowMs).toISOString(),
+          };
+          if (shouldClaimSinglePrimary) {
+            registerPatch.primarySessionDeviceId = localDevice.id;
+            registerPatch.sessionUpdatedAtMs = mySessionMs || nowMs;
+            registerPatch.activeDeviceName = localDevice.name;
+          }
+          if (typeof myRevokedAt === 'number' && mySessionMs > myRevokedAt) {
+            const cleanedRevoked = { ...remoteRevoked };
+            delete cleanedRevoked[localDevice.id];
+            registerPatch.revokedDevices = cleanedRevoked;
+          }
+
+          void setDoc(syncRef, registerPatch, { merge: true }).catch(() => {});
         }
 
         if (
@@ -4769,6 +5244,134 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       playSong(pl.songIds[0], { queueIds: pl.songIds, queueLabel: pl.title });
     },
     [local.playlists, playSong, showToast]
+  );
+
+  const playSongOnDevice = useCallback(
+    (
+      songId: string,
+      options?: { queueIds?: string[]; queueLabel?: string; instrument?: InstrumentType; transpose?: number },
+      targetDeviceId?: string
+    ) => {
+      if (!targetDeviceId || targetDeviceId === localDevice.id) {
+        playSong(songId, options);
+        return;
+      }
+      const targetDevice = syncDevicesMapRef.current[targetDeviceId];
+      if (!targetDevice) {
+        showToast('O dispositivo selecionado não está mais conectado.');
+        return;
+      }
+      const song = getSongById(songId);
+      if (!song) return;
+
+      if (seekSyncTimerRef.current) {
+        window.clearTimeout(seekSyncTimerRef.current);
+        seekSyncTimerRef.current = null;
+      }
+
+      // Keep this device silent while acting as a remote control
+      youtubePlayer.pause();
+      youtubePlayer.pauseInline();
+      previewPlayer.pause();
+      audioEngine.pauseBackgroundSession();
+
+      const queue = options?.queueIds && options.queueIds.length > 0 ? options.queueIds : [songId];
+      const idx = Math.max(0, queue.indexOf(songId));
+      const inst =
+        options?.instrument || playerRef.current.activeInstrument || local.preferences.defaultInstrument;
+      const transpose = options?.transpose ?? 0;
+
+      const nextState: PlayerState = {
+        ...playerRef.current,
+        currentSongId: songId,
+        queueSongIds: queue,
+        queueIndex: idx,
+        queueLabel: options?.queueLabel || song.album || 'Controle remoto',
+        isPlaying: true,
+        currentTimeSec: 0,
+        durationSec: song.durationSec || 240,
+        activeInstrument: inst,
+        transposeSteps: transpose,
+        playbackMode: 'youtube',
+        loopStartSec: null,
+        loopEndSec: null,
+        activeDeviceId: targetDevice.id,
+        activeDeviceName: targetDevice.name,
+        activeDeviceType: targetDevice.type,
+      };
+      setPlayer(nextState);
+      syncPlaybackToCloud(nextState, { targetDevice });
+      showToast(`Reproduzindo "${song.title}" em ${targetDevice.name}.`);
+    },
+    [
+      localDevice.id,
+      playSong,
+      getSongById,
+      local.preferences.defaultInstrument,
+      syncPlaybackToCloud,
+      showToast,
+    ]
+  );
+
+  const playPlaylistOnDevice = useCallback(
+    (playlistId: string, targetDeviceId?: string) => {
+      const pl = local.playlists.find((p) => p.id === playlistId);
+      if (!pl || pl.songIds.length === 0) {
+        showToast('Esta playlist ainda está vazia.');
+        return;
+      }
+      playSongOnDevice(
+        pl.songIds[0],
+        { queueIds: pl.songIds, queueLabel: pl.title },
+        targetDeviceId
+      );
+    },
+    [local.playlists, playSongOnDevice, showToast]
+  );
+
+  const syncPlaylistQueueToDevice = useCallback(
+    (playlistId: string, targetDeviceId?: string) => {
+      const pl = local.playlists.find((p) => p.id === playlistId);
+      if (!pl || pl.songIds.length === 0) {
+        showToast('Adicione pelo menos uma música antes de enviar a fila.');
+        return;
+      }
+      const prev = playerRef.current;
+      const effectiveTargetId = targetDeviceId || prev.activeDeviceId || localDevice.id;
+      const targetDevice =
+        effectiveTargetId === localDevice.id
+          ? localDevice
+          : syncDevicesMapRef.current[effectiveTargetId];
+      if (!targetDevice) {
+        showToast('O dispositivo selecionado não está mais conectado.');
+        return;
+      }
+
+      const currentIdx = prev.currentSongId ? pl.songIds.indexOf(prev.currentSongId) : -1;
+      const nextSongId = currentIdx >= 0 ? prev.currentSongId : pl.songIds[0];
+      const nextIndex = currentIdx >= 0 ? currentIdx : 0;
+      const isKeepingCurrent = currentIdx >= 0;
+
+      const nextState: PlayerState = {
+        ...prev,
+        currentSongId: nextSongId,
+        queueSongIds: [...pl.songIds],
+        queueIndex: nextIndex,
+        queueLabel: pl.title,
+        currentTimeSec: isKeepingCurrent ? prev.currentTimeSec : 0,
+        activeDeviceId: targetDevice.id,
+        activeDeviceName: targetDevice.name,
+        activeDeviceType: targetDevice.type,
+      };
+      setPlayer(nextState);
+      syncPlaybackToCloud(nextState, { targetDevice });
+      showToast(
+        targetDevice.id === localDevice.id
+          ? `Fila atualizada com "${pl.title}".`
+          : `Fila "${pl.title}" enviada para ${targetDevice.name}.`
+      );
+    },
+    [local.playlists, localDevice, syncPlaybackToCloud, showToast]
   );
 
   const pausePlayback = useCallback(() => {
@@ -5689,6 +6292,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     registerExternalSong,
     ensureSongDetails,
     loadingSongDetailsId,
+    signingIn,
+    sessionMode,
+    setAccountSessionMode,
+    disconnectSessionDevice,
+    disconnectOtherSessions,
     signInWithGoogle,
     signInWithGoogleRedirect,
     signInCustom,
@@ -5755,6 +6363,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     openTvReceiverView,
     playSong,
     playPlaylist,
+    playSongOnDevice,
+    playPlaylistOnDevice,
+    syncPlaylistQueueToDevice,
     togglePlayPause,
     pausePlayback,
     stopAndClosePlayer,

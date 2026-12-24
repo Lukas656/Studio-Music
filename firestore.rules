@@ -263,7 +263,8 @@ service cloud.firestore {
           'songId', 'songSnapshot', 'queueSongIds', 'queueSnapshots', 'queueIndex', 'queueLabel',
           'activeInstrument', 'transposeSteps', 'isPlaying',
           'positionSec', 'durationSec', 'positionUpdatedAtMs',
-          'commandId', 'devices', 'updatedAt'
+          'commandId', 'devices', 'sessionMode', 'primarySessionDeviceId',
+          'sessionUpdatedAtMs', 'revokedDevices', 'updatedAt'
         ])
         && data.uid == userId
         && data.uid == request.auth.uid
@@ -273,6 +274,10 @@ service cloud.firestore {
         && data.isPlaying is bool
         && data.commandId is string && data.commandId.size() >= 1 && data.commandId.size() <= 128
         && data.devices is map && data.devices.size() <= 12
+        && (!('sessionMode' in data) || data.sessionMode in ['multi', 'single'])
+        && (!('primarySessionDeviceId' in data) || (data.primarySessionDeviceId is string && data.primarySessionDeviceId.size() <= 128))
+        && (!('sessionUpdatedAtMs' in data) || (data.sessionUpdatedAtMs is number && data.sessionUpdatedAtMs >= 0))
+        && (!('revokedDevices' in data) || (data.revokedDevices is map && data.revokedDevices.size() <= 20))
         && (!('songId' in data) || (data.songId is string && data.songId.size() <= 128))
         && (!('songSnapshot' in data) || (data.songSnapshot is map && data.songSnapshot.size() <= 20))
         && (!('queueSongIds' in data) || (data.queueSongIds is list && data.queueSongIds.size() <= 100 && (data.queueSongIds.size() == 0 || data.queueSongIds[0] is string)))

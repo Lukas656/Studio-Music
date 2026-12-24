@@ -4,6 +4,7 @@ import {
   Disc3,
   Edit3,
   Globe,
+  Laptop,
   Lock,
   LogIn,
   LogOut,
@@ -11,6 +12,8 @@ import {
   Plus,
   RotateCcw,
   Save,
+  ShieldCheck,
+  Smartphone,
   Trash2,
   Users,
 } from 'lucide-react';
@@ -79,6 +82,12 @@ export const ProfilePage: React.FC = () => {
     deleteAuthorialSong,
     showToast,
     offlineStageSongIds,
+    localDevice,
+    syncDevices,
+    sessionMode,
+    setAccountSessionMode,
+    disconnectSessionDevice,
+    disconnectOtherSessions,
   } = useStudio();
 
   const [editing, setEditing] = useState(false);
@@ -322,6 +331,124 @@ export const ProfilePage: React.FC = () => {
           </div>
         </div>
       </section>
+
+      {/* Connected Browsers & Computers Session Control */}
+      {user.provider === 'google' && (
+        <section className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display font-bold text-lg text-zinc-900 dark:text-white flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-violet-500" />
+                <span>Sessões e dispositivos conectados</span>
+              </h2>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                Gerencie os computadores e navegadores conectados nesta mesma conta Google.
+              </p>
+            </div>
+            {syncDevices.filter((d) => d.id !== localDevice.id).length > 0 && (
+              <button
+                type="button"
+                onClick={() => void disconnectOtherSessions()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-500/40 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer self-start sm:self-auto"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Desconectar outros dispositivos</span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl border border-zinc-200/80 dark:border-[#262038] bg-zinc-50/70 dark:bg-[#0E0C15]/70">
+            <div>
+              <div className="text-sm font-semibold text-zinc-900 dark:text-white">
+                {sessionMode === 'single'
+                  ? 'Sessão única automática (desconectar sessão anterior ao entrar)'
+                  : 'Permitir vários computadores e navegadores ao mesmo tempo'}
+              </div>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                {sessionMode === 'single'
+                  ? 'Ao entrar com sua conta em outro computador ou navegador, a sessão antiga será desconectada automaticamente.'
+                  : 'Use sua conta simultaneamente em quantos dispositivos quiser, com playlists, Studios e player sincronizados.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => void setAccountSessionMode('multi')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                  sessionMode === 'multi'
+                    ? 'bg-violet-600 border-violet-600 text-white'
+                    : 'border-zinc-200 dark:border-[#2E2740] text-zinc-600 dark:text-zinc-300'
+                }`}
+              >
+                Múltiplos
+              </button>
+              <button
+                type="button"
+                onClick={() => void setAccountSessionMode('single')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                  sessionMode === 'single'
+                    ? 'bg-violet-600 border-violet-600 text-white'
+                    : 'border-zinc-200 dark:border-[#2E2740] text-zinc-600 dark:text-zinc-300'
+                }`}
+              >
+                Sessão única
+              </button>
+            </div>
+          </div>
+
+          <div className="divide-y divide-zinc-100 dark:divide-white/5">
+            {syncDevices.map((dev) => {
+              const isLocal = dev.id === localDevice.id;
+              return (
+                <div
+                  key={dev.id}
+                  className="py-3 flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                        isLocal
+                          ? 'bg-violet-600/15 text-violet-600 dark:text-violet-300'
+                          : 'bg-zinc-100 dark:bg-[#1C1829] text-zinc-500 dark:text-zinc-400'
+                      }`}
+                    >
+                      {dev.type === 'mobile' ? (
+                        <Smartphone className="w-4 h-4" />
+                      ) : (
+                        <Laptop className="w-4 h-4" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-zinc-900 dark:text-white truncate">
+                        {isLocal ? `Este navegador · ${dev.name}` : dev.name}
+                      </div>
+                      <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                        {isLocal
+                          ? 'Sessão ativa agora'
+                          : `Última atividade: ${new Date(dev.lastSeenMs).toLocaleString('pt-BR', {
+                              day: '2-digit',
+                              month: '2-digit',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}`}
+                      </div>
+                    </div>
+                  </div>
+                  {!isLocal && (
+                    <button
+                      type="button"
+                      onClick={() => void disconnectSessionDevice(dev.id)}
+                      className="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-[#2E2740] text-xs font-semibold text-zinc-600 dark:text-zinc-300 hover:border-rose-500 hover:text-rose-500 cursor-pointer shrink-0"
+                    >
+                      Desconectar
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Authorial Songs Area */}
       <section className="rounded-2xl border border-zinc-200 dark:border-[#241F33] bg-white dark:bg-[#14111E] p-5 sm:p-6 space-y-4">

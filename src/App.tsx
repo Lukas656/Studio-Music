@@ -11,14 +11,10 @@ import { LibraryPage } from './pages/LibraryPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AboutPage } from './pages/AboutPage';
-import { TvReceiverPage } from './pages/TvReceiverPage';
+import { RemoteControlPage } from './pages/RemoteControlPage';
 
 const RouteView: React.FC = () => {
   const { route } = useStudio();
-
-  if (route.page === 'tv') {
-    return <TvReceiverPage roomCode={route.room} />;
-  }
 
   const pageContent = (() => {
     switch (route.page) {
@@ -54,6 +50,9 @@ const RouteView: React.FC = () => {
         return <SettingsPage />;
       case 'about':
         return <AboutPage />;
+      case 'remote':
+      case 'tv':
+        return <RemoteControlPage />;
       default:
         return <HomePage />;
     }

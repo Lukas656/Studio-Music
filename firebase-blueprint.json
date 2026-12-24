@@ -175,6 +175,10 @@
         "positionUpdatedAtMs": { "type": "number" },
         "commandId": { "type": "string", "maxLength": 128 },
         "devices": { "type": "object" },
+        "sessionMode": { "type": "string", "enum": ["multi", "single"] },
+        "primarySessionDeviceId": { "type": "string", "maxLength": 128 },
+        "sessionUpdatedAtMs": { "type": "number" },
+        "revokedDevices": { "type": "object" },
         "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": [
