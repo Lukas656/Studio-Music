@@ -78,15 +78,21 @@ html[data-high-contrast="true"]:not(.dark) body {
   display: none;
 }
 
+.print-only-flex {
+  display: none;
+}
+
 @media print {
   @page {
-    margin: 14mm;
+    margin: 14mm 14mm 18mm 14mm;
   }
 
   html,
   body {
     background: #ffffff !important;
     color: #09090b !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
   }
 
   .no-print {
@@ -97,12 +103,31 @@ html[data-high-contrast="true"]:not(.dark) body {
     display: block !important;
   }
 
+  .print-only-flex {
+    display: flex !important;
+  }
+
   .print-sheet {
     border: none !important;
     background: #ffffff !important;
     color: #09090b !important;
     box-shadow: none !important;
     padding: 0 !important;
+  }
+
+  .print-footer {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    border-top: 1px solid #d4d4d8;
+    background: #ffffff !important;
+    padding-top: 6px;
+    font-size: 10px;
+    color: #52525b !important;
   }
 }
 

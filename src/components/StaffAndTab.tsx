@@ -426,3 +426,151 @@ export const TablatureBlock: React.FC<{ title: string; content: string; tuning?:
     </div>
   );
 };
+
+export const PrintStaffBlock: React.FC<{
+  title?: string;
+  notes: StaffNote[];
+  transposeSteps?: number;
+}> = ({ title, notes, transposeSteps = 0 }) => {
+  const transposedNotes = notes.map((n) => ({
+    ...n,
+    pitch: transposeStaffPitch(n.pitch, transposeSteps),
+  }));
+
+  if (transposedNotes.length === 0) return null;
+
+  const width = Math.max(540, transposedNotes.length * 52 + 88);
+  const height = 132;
+  const topLineY = 28;
+  const lineGap = 10;
+  const stepToY = (step: number) => topLineY + (10 - step) * (lineGap / 2);
+
+  return (
+    <div
+      style={{
+        border: '1px solid #d4d4d8',
+        borderRadius: 10,
+        padding: 12,
+        background: '#ffffff',
+        color: '#09090b',
+        breakInside: 'avoid',
+      }}
+    >
+      {title && (
+        <div
+          style={{
+            fontSize: 10,
+            fontWeight: 700,
+            letterSpacing: '0.08em',
+            textTransform: 'uppercase',
+            color: '#52525b',
+            marginBottom: 8,
+          }}
+        >
+          {title}
+        </div>
+      )}
+      <svg
+        width="100%"
+        viewBox={`0 0 ${width} ${height}`}
+        style={{ display: 'block', maxWidth: '100%', height: 'auto' }}
+      >
+        {[0, 1, 2, 3, 4].map((idx) => (
+          <line
+            key={idx}
+            x1={14}
+            y1={topLineY + idx * lineGap}
+            x2={width - 14}
+            y2={topLineY + idx * lineGap}
+            stroke="#a1a1aa"
+            strokeWidth={1}
+          />
+        ))}
+        <text x={20} y={topLineY + 34} fontSize={40} fill="#6d28d9">
+          𝄞
+        </text>
+        <text x={52} y={topLineY + 17} fontSize={13} fontWeight={700} fill="#27272a">
+          4
+        </text>
+        <text x={52} y={topLineY + 35} fontSize={13} fontWeight={700} fill="#27272a">
+          4
+        </text>
+        {transposedNotes.map((n, idx) => {
+          const step = PITCH_TO_STEP[n.pitch] ?? 6;
+          const x = 88 + idx * 48;
+          const y = stepToY(step);
+          const isHollow = n.duration === 'h' || n.duration === 'w';
+          const hasStem = n.duration !== 'w';
+          const stemUp = step < 6;
+          const hasSharp = n.pitch.includes('#');
+          const hasFlat = n.pitch.includes('b');
+          return (
+            <g key={`${n.pitch}-${idx}`}>
+              {step <= 0 && (
+                <line
+                  x1={x - 9}
+                  y1={stepToY(0)}
+                  x2={x + 9}
+                  y2={stepToY(0)}
+                  stroke="#52525b"
+                  strokeWidth={1.1}
+                />
+              )}
+              {hasSharp && (
+                <text x={x - 14} y={y + 4} fontSize={12} fontWeight={700} fill="#b45309">
+                  ♯
+                </text>
+              )}
+              {hasFlat && (
+                <text x={x - 13} y={y + 4} fontSize={12} fontWeight={700} fill="#b45309">
+                  ♭
+                </text>
+              )}
+              <ellipse
+                cx={x}
+                cy={y}
+                rx={5.8}
+                ry={4.2}
+                transform={`rotate(-18 ${x} ${y})`}
+                fill={isHollow ? '#ffffff' : '#18181b'}
+                stroke="#18181b"
+                strokeWidth={1.7}
+              />
+              {hasStem && (
+                <line
+                  x1={stemUp ? x + 5 : x - 5}
+                  y1={y}
+                  x2={stemUp ? x + 5 : x - 5}
+                  y2={stemUp ? y - 24 : y + 24}
+                  stroke="#18181b"
+                  strokeWidth={1.3}
+                />
+              )}
+              <text
+                x={x}
+                y={height - 24}
+                textAnchor="middle"
+                fontSize={9.5}
+                fontWeight={700}
+                fill="#5b21b6"
+                fontFamily="monospace"
+              >
+                {n.pitch.replace(/\d+$/, '')}
+              </text>
+              <text
+                x={x}
+                y={height - 10}
+                textAnchor="middle"
+                fontSize={8.5}
+                fill="#52525b"
+              >
+                {getSolfegeName(n.pitch)}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+};
+

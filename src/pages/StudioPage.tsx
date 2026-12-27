@@ -256,17 +256,29 @@ export const StudioPage: React.FC<{
   return (
     <div className="space-y-6">
       {printingPlaylist && (
-        <div className="print-only space-y-4">
-          <div className="border-b border-zinc-300 pb-3">
-            <div className="text-xs uppercase tracking-widest text-zinc-500">
-              Synora · Repertório do Studio
+        <div className="print-only space-y-4 pb-10" style={{ background: '#ffffff', color: '#09090b' }}>
+          <div className="border-b border-zinc-300 pb-3 flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 mb-1.5">
+                <img
+                  src="/assets/aistudio/synora_simbolo_d2ceaddb.png"
+                  alt="Synora"
+                  className="w-7 h-7 rounded-md object-cover bg-[#0B0A12] shrink-0"
+                />
+                <span className="font-display font-extrabold text-sm tracking-wider text-black">
+                  Synora
+                </span>
+                <span className="text-[10px] uppercase tracking-widest text-zinc-500">
+                  · Repertório do Studio
+                </span>
+              </div>
+              <h1 className="text-2xl font-bold text-black mt-1">
+                {studio.name} — {printingPlaylist.title}
+              </h1>
+              {printingPlaylist.description && (
+                <p className="text-sm text-zinc-700 mt-0.5">{printingPlaylist.description}</p>
+              )}
             </div>
-            <h1 className="text-2xl font-bold text-black mt-1">
-              {studio.name} — {printingPlaylist.title}
-            </h1>
-            {printingPlaylist.description && (
-              <p className="text-sm text-zinc-700 mt-0.5">{printingPlaylist.description}</p>
-            )}
           </div>
           <ol className="space-y-2 text-sm text-black">
             {printingPlaylist.songIds.map((id, i) => {
@@ -284,6 +296,18 @@ export const StudioPage: React.FC<{
               );
             })}
           </ol>
+
+          <div className="print-footer">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <img
+                src="/assets/aistudio/synora_simbolo_d2ceaddb.png"
+                alt="Synora"
+                style={{ width: 16, height: 16, borderRadius: 4, background: '#0B0A12', objectFit: 'cover' }}
+              />
+              <strong style={{ color: '#09090b', letterSpacing: '0.04em' }}>Synora</strong>
+            </div>
+            <span>Criado por Lucas Santos</span>
+          </div>
         </div>
       )}
 

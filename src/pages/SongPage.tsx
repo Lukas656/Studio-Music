@@ -53,9 +53,10 @@ import {
 import { audioEngine, PadTexture } from '../utils/audioEngine';
 import { ChordDiagram, InlineChordToken } from '../components/ChordDiagram';
 import { SongPresentationMode } from '../components/SongPresentationMode';
-import { StaffRenderer, TablatureBlock } from '../components/StaffAndTab';
+import { StaffRenderer, TablatureBlock, PrintStaffBlock } from '../components/StaffAndTab';
 import { SafeArtwork } from '../components/Artwork';
 import { LyricsSearchPanel } from '../components/LyricsSearchPanel';
+import { PdfExportModal, PdfExportOptions } from '../components/PdfExportModal';
 import { youtubePlayer } from '../utils/youtubePlayer';
 import { buildTimedLyricsTimeline } from '../utils/lyricsSync';
 import {
@@ -182,6 +183,12 @@ export const SongPage: React.FC<{
   const [staffRate, setStaffRate] = useState(1);
   const [openControlMenu, setOpenControlMenu] = useState<'key' | 'capo' | null>(null);
   const [padPanelOpen, setPadPanelOpen] = useState(false);
+  const [pdfModalOpen, setPdfModalOpen] = useState(false);
+  const [pdfOptions, setPdfOptions] = useState<PdfExportOptions>({
+    includeChords: true,
+    includeDiagrams: true,
+    includeNotes: false,
+  });
   const [syncOffsetSec, setSyncOffsetSec] = useState(0);
   const [liveAudioTimeSec, setLiveAudioTimeSec] = useState(0);
   const [voiceSyncActive, setVoiceSyncActive] = useState(false);
@@ -633,21 +640,387 @@ export const SongPage: React.FC<{
     }, msPerBeat);
   };
 
+  const hasPrintChords = Boolean(
+    hasOfficialLyrics && song.sections.some((sec) => sec.lines.some((ln) => Boolean(ln.chords)))
+  );
+  const hasPrintNotesOrTab = Boolean(
+    melodyStaffData || arrangement?.tablature || arrangement?.basslineTab
+  );
+
+  const printIncludeChords = hasPrintChords && pdfOptions.includeChords;
+  const printIncludeDiagrams = printIncludeChords && pdfOptions.includeDiagrams && uniqueChords.length > 0;
+  const printIncludeNotes = hasPrintNotesOrTab && pdfOptions.includeNotes;
+
+  const printContentLabel = (() => {
+    const parts = ['Letra'];
+    if (printIncludeChords) parts.push('Cifra');
+    if (printIncludeDiagrams) parts.push('Acordes');
+    if (printIncludeNotes) parts.push('Notas / Partitura');
+    return parts.length === 1 ? 'Somente Letra' : parts.join(' + ');
+  })();
+
   const handleExportPdf = () => {
-    window.print();
+    setPdfOptions({
+      includeChords: hasPrintChords && !lyricsOnly,
+      includeDiagrams: hasPrintChords && !lyricsOnly && uniqueChords.length > 0,
+      includeNotes: hasPrintNotesOrTab && showMelodyNotes,
+    });
+    setPdfModalOpen(true);
+  };
+
+  const handleConfirmExportPdf = (opts: PdfExportOptions) => {
+    setPdfOptions(opts);
+    setPdfModalOpen(false);
+    window.requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        window.print();
+      }, 120);
+    });
   };
 
   return (
     <div className="space-y-6">
-      {/* Clean Print-Only Header */}
-      <div className="print-only border-b border-zinc-300 pb-3 mb-4">
-        <div className="text-xs uppercase tracking-widest text-zinc-500">Synora · Modo Palco</div>
-        <h1 className="text-2xl font-bold text-black mt-1">{song.title}</h1>
-        <p className="text-sm text-zinc-700 mt-0.5">
-          {song.artistName} · Tom: {displayedKey}
-          {activeCapo > 0 ? ` · Capo ${activeCapo}ª casa (formas em ${displayedShapeKey})` : ''}
-          {simplified ? ' · Versão simplificada' : ''} · {song.bpm} BPM · Instrumento: {t.instruments[instrument]}
-        </p>
+      {/* Dedicated Light-Mode Print-Only PDF Sheet */}
+      <div
+        className="print-only space-y-5 pb-12"
+        style={{ background: '#ffffff', color: '#09090b' }}
+      >
+        <div
+          style={{
+            borderBottom: '2px solid #e4e4e7',
+            paddingBottom: 12,
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              marginBottom: 10,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <img
+                src="/assets/aistudio/synora_simbolo_d2ceaddb.png"
+                alt="Synora"
+                style={{
+                  width: 30,
+                  height: 30,
+                  borderRadius: 7,
+                  objectFit: 'cover',
+                  background: '#0B0A12',
+                }}
+              />
+              <div>
+                <div
+                  style={{
+                    fontFamily: 'var(--font-display)',
+                    fontSize: 16,
+                    fontWeight: 800,
+                    color: '#09090b',
+                    lineHeight: 1.1,
+                  }}
+                >
+                  Synora
+                </div>
+                <div
+                  style={{
+                    fontSize: 9.5,
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.12em',
+                    color: '#71717a',
+                    marginTop: 1,
+                  }}
+                >
+                  Modo Palco
+                </div>
+              </div>
+            </div>
+            <div
+              style={{
+                fontSize: 10,
+                fontWeight: 700,
+                color: '#5b21b6',
+                border: '1px solid #ddd6fe',
+                background: '#f5f3ff',
+                borderRadius: 6,
+                padding: '3px 8px',
+                textTransform: 'uppercase',
+                letterSpacing: '0.06em',
+              }}
+            >
+              {printContentLabel}
+            </div>
+          </div>
+
+          <h1
+            style={{
+              fontFamily: 'var(--font-display)',
+              fontSize: 22,
+              fontWeight: 800,
+              color: '#09090b',
+              margin: 0,
+              lineHeight: 1.2,
+            }}
+          >
+            {song.title}
+          </h1>
+          <p style={{ fontSize: 12, color: '#3f3f46', margin: '4px 0 0 0' }}>
+            {song.artistName} · Tom: <strong style={{ color: '#09090b' }}>{displayedKey}</strong>
+            {activeCapo > 0 ? ` · Capo ${activeCapo}ª casa (formas em ${displayedShapeKey})` : ''}
+            {simplified && printIncludeChords ? ' · Versão simplificada' : ''} · {song.bpm} BPM · Instrumento:{' '}
+            {t.instruments[instrument]}
+          </p>
+        </div>
+
+        {printIncludeDiagrams && (
+          <div
+            style={{
+              border: '1px solid #d4d4d8',
+              borderRadius: 10,
+              padding: '10px 12px',
+              background: '#fafafa',
+              breakInside: 'avoid',
+            }}
+          >
+            <div
+              style={{
+                fontSize: 10,
+                fontWeight: 700,
+                letterSpacing: '0.08em',
+                textTransform: 'uppercase',
+                color: '#52525b',
+                marginBottom: 6,
+              }}
+            >
+              Acordes usados ({uniqueChords.length})
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {uniqueChords.map((chord) => (
+                <span
+                  key={chord}
+                  style={{
+                    fontFamily: 'var(--font-mono)',
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    color: '#5b21b6',
+                    background: '#ffffff',
+                    border: '1px solid #ddd6fe',
+                    borderRadius: 6,
+                    padding: '2px 8px',
+                  }}
+                >
+                  {chord}
+                </span>
+              ))}
+            </div>
+            {arrangement?.summary && (
+              <p style={{ fontSize: 10.5, color: '#52525b', margin: '8px 0 0 0', lineHeight: 1.45 }}>
+                {arrangement.summary}
+              </p>
+            )}
+            {instrument === 'teclado' && arrangement?.keyboardTips && (
+              <p style={{ fontSize: 10.5, color: '#3f3f46', margin: '6px 0 0 0', lineHeight: 1.45 }}>
+                {arrangement.keyboardTips}
+              </p>
+            )}
+          </div>
+        )}
+
+        {printIncludeNotes && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {melodyStaffData && (
+              <PrintStaffBlock
+                title={melodyStaffData.title}
+                notes={melodyStaffData.notes}
+                transposeSteps={soundingSemitones}
+              />
+            )}
+            {arrangement?.tablature && (
+              <div
+                style={{
+                  border: '1px solid #d4d4d8',
+                  borderRadius: 10,
+                  padding: '10px 12px',
+                  background: '#ffffff',
+                  breakInside: 'avoid',
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: 10,
+                    fontWeight: 700,
+                    letterSpacing: '0.08em',
+                    textTransform: 'uppercase',
+                    color: '#52525b',
+                    marginBottom: 6,
+                  }}
+                >
+                  Tablatura · {t.instruments[instrument]}
+                </div>
+                <pre
+                  style={{
+                    fontFamily: 'var(--font-mono)',
+                    fontSize: 10.5,
+                    lineHeight: 1.4,
+                    color: '#18181b',
+                    margin: 0,
+                    whiteSpace: 'pre-wrap',
+                  }}
+                >
+                  {arrangement.tablature}
+                </pre>
+              </div>
+            )}
+            {arrangement?.basslineTab && (
+              <div
+                style={{
+                  border: '1px solid #d4d4d8',
+                  borderRadius: 10,
+                  padding: '10px 12px',
+                  background: '#ffffff',
+                  breakInside: 'avoid',
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: 10,
+                    fontWeight: 700,
+                    letterSpacing: '0.08em',
+                    textTransform: 'uppercase',
+                    color: '#52525b',
+                    marginBottom: 6,
+                  }}
+                >
+                  Linha de Baixo (Tablatura)
+                </div>
+                <pre
+                  style={{
+                    fontFamily: 'var(--font-mono)',
+                    fontSize: 10.5,
+                    lineHeight: 1.4,
+                    color: '#18181b',
+                    margin: 0,
+                    whiteSpace: 'pre-wrap',
+                  }}
+                >
+                  {arrangement.basslineTab}
+                </pre>
+              </div>
+            )}
+          </div>
+        )}
+
+        {hasOfficialLyrics ? (
+          <div
+            style={
+              splitColumns
+                ? { columnCount: 2, columnGap: '24px' }
+                : { display: 'flex', flexDirection: 'column', gap: 14 }
+            }
+          >
+            {song.sections.map((section) => (
+              <div
+                key={`print-${section.id}`}
+                style={{ breakInside: 'avoid', marginBottom: splitColumns ? 14 : 0 }}
+              >
+                <div
+                  style={{
+                    fontSize: 10,
+                    fontWeight: 800,
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.09em',
+                    color: '#6d28d9',
+                    marginBottom: 5,
+                  }}
+                >
+                  {section.label}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: printIncludeChords ? 6 : 3 }}>
+                  {section.lines.map((line, lineIdx) => {
+                    const rawChords =
+                      printIncludeChords && line.chords
+                        ? transposeChordLine(line.chords, chordShapeSemitones, shapePreferFlats)
+                        : '';
+                    const renderedChords =
+                      rawChords && simplified ? simplifyChordLine(rawChords) : rawChords;
+                    return (
+                      <div key={`print-ln-${lineIdx}`} style={{ breakInside: 'avoid' }}>
+                        {renderedChords && (
+                          <pre
+                            style={{
+                              fontFamily: 'var(--font-mono)',
+                              fontSize: 11.5,
+                              fontWeight: 700,
+                              color: '#5b21b6',
+                              margin: 0,
+                              lineHeight: 1.25,
+                              whiteSpace: 'pre-wrap',
+                            }}
+                          >
+                            {renderedChords}
+                          </pre>
+                        )}
+                        <div
+                          style={{
+                            fontSize: 12.5,
+                            color: '#18181b',
+                            lineHeight: 1.45,
+                            whiteSpace: 'pre-wrap',
+                          }}
+                        >
+                          {line.lyrics || '\u00A0'}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div
+            style={{
+              border: '1px solid #d4d4d8',
+              borderRadius: 10,
+              padding: 16,
+              fontSize: 12,
+              color: '#52525b',
+            }}
+          >
+            Esta música ainda não possui letra cadastrada para exportação.
+          </div>
+        )}
+
+        <div className="print-footer">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <img
+              src="/assets/aistudio/synora_simbolo_d2ceaddb.png"
+              alt="Synora"
+              style={{
+                width: 16,
+                height: 16,
+                borderRadius: 4,
+                objectFit: 'cover',
+                background: '#0B0A12',
+              }}
+            />
+            <span
+              style={{
+                fontFamily: 'var(--font-display)',
+                fontWeight: 700,
+                color: '#18181b',
+                fontSize: 10.5,
+              }}
+            >
+              Synora
+            </span>
+          </div>
+          <span style={{ color: '#52525b', fontSize: 10 }}>
+            Criado por <strong style={{ color: '#18181b' }}>Lucas Santos</strong>
+          </span>
+        </div>
       </div>
 
       {/* Top Back & Song Header */}
@@ -1524,7 +1897,7 @@ export const SongPage: React.FC<{
       )}
 
       {/* Main Song Workspace Grid */}
-      <div className={`grid grid-cols-1 ${readingMode ? '' : 'xl:grid-cols-12'} gap-6 items-start`}>
+      <div className={`no-print grid grid-cols-1 ${readingMode ? '' : 'xl:grid-cols-12'} gap-6 items-start`}>
         {/* Left / Main Sheet */}
         <div className={`${readingMode ? 'max-w-4xl mx-auto w-full' : 'xl:col-span-8'} min-w-0 space-y-6`}>
           {/* Vocal Guide Banner when Voz / Cantor is selected */}
@@ -2054,6 +2427,23 @@ export const SongPage: React.FC<{
           onClose={() => setPresentationMode(false)}
         />
       )}
+
+      <PdfExportModal
+        open={pdfModalOpen}
+        songTitle={song.title}
+        artistName={song.artistName}
+        displayedKey={displayedKey}
+        activeCapo={activeCapo}
+        displayedShapeKey={displayedShapeKey}
+        bpm={song.bpm}
+        instrumentLabel={t.instruments[instrument]}
+        hasChords={hasPrintChords}
+        hasDiagrams={uniqueChords.length > 0}
+        hasNotesOrTab={hasPrintNotesOrTab}
+        initialOptions={pdfOptions}
+        onClose={() => setPdfModalOpen(false)}
+        onConfirm={handleConfirmExportPdf}
+      />
     </div>
   );
 };
