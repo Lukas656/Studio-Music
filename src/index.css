@@ -155,3 +155,57 @@ html[data-high-contrast="true"]:not(.dark) body {
   animation-duration: 1.02s;
 }
 
+@keyframes synora-eq-stage {
+  0%, 100% {
+    transform: scaleY(0.2);
+  }
+  25% {
+    transform: scaleY(0.88);
+  }
+  50% {
+    transform: scaleY(0.45);
+  }
+  75% {
+    transform: scaleY(1);
+  }
+}
+
+.synora-stage-bar {
+  transform-origin: center;
+  animation: synora-eq-stage 1.15s ease-in-out infinite;
+}
+
+.synora-stage-bar-1 { animation-delay: -0.1s; animation-duration: 1.08s; }
+.synora-stage-bar-2 { animation-delay: -0.55s; animation-duration: 0.92s; }
+.synora-stage-bar-3 { animation-delay: -0.32s; animation-duration: 1.24s; }
+.synora-stage-bar-4 { animation-delay: -0.78s; animation-duration: 0.86s; }
+.synora-stage-bar-5 { animation-delay: -0.22s; animation-duration: 1.02s; }
+.synora-stage-bar-6 { animation-delay: -0.64s; animation-duration: 1.18s; }
+.synora-stage-bar-7 { animation-delay: -0.4s; animation-duration: 0.94s; }
+.synora-stage-bar-8 { animation-delay: -0.85s; animation-duration: 1.12s; }
+.synora-stage-bar-9 { animation-delay: -0.18s; animation-duration: 0.98s; }
+
+@keyframes synora-cover-glow {
+  0%, 100% {
+    opacity: 0.42;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.68;
+    transform: scale(1.05);
+  }
+}
+
+.synora-cover-glow {
+  animation: synora-cover-glow 3.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .synora-eq-bar,
+  .synora-stage-bar,
+  .synora-cover-glow {
+    animation: none;
+  }
+}
+
+

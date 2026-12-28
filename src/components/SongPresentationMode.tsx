@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { acquireBodyScrollLock } from '../utils/scrollLock';
 import {
   ChevronDown,
   Columns,
+  Disc3,
   FileText,
   Heart,
   Loader2,
@@ -45,7 +46,7 @@ import { StaffRenderer } from './StaffAndTab';
 import { SafeArtwork } from './Artwork';
 import { LyricsSearchPanel } from './LyricsSearchPanel';
 import { formatDuration } from './IntegratedPlayer';
-import { PlayingBars } from './PlayingIndicator';
+import { PlayingBars, StageVisualizer } from './PlayingIndicator';
 
 const CHORD_TOKEN_REGEX =
   /([A-G][#b]?(?:maj|min|dim|aug|sus|add|m|M)?[0-9+#b°]*(?:\/[A-G][#b]?)?)/g;
@@ -238,6 +239,10 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
     favoriteSongIds,
     toggleFavorite,
     applyCustomSongLyrics,
+    visibleSongs,
+    allSongs,
+    history,
+    getSongById,
     playSong,
     togglePlayPause,
     seekTo,
@@ -253,6 +258,7 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
 
   const [showControls, setShowControls] = useState(false);
   const [showChordsStrip, setShowChordsStrip] = useState(false);
+  const [coverMode, setCoverMode] = useState(false);
   const [lyricsOnly, setLyricsOnly] = useState(true);
   const [showMelodyNotes, setShowMelodyNotes] = useState(false);
   const [splitColumns, setSplitColumns] = useState(false);
@@ -283,7 +289,7 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
     setOpenMenu(null);
     lineElementRefs.current = {};
     stageScrollRef.current?.scrollTo({ top: 0 });
-  }, [song.id]);
+  }, [song.id, coverMode]);
 
   useEffect(() => {
     const prevId = prevPlayerSongIdRef.current;
@@ -322,6 +328,80 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
   const displayDurationSec = isCurrentPlayerSong ? player.durationSec || song.durationSec : song.durationSec;
   const progressPct =
     displayDurationSec > 0 ? Math.min(100, Math.round((displayTimeSec / displayDurationSec) * 100)) : 0;
+
+  const { suggestedSongs, hasUpcomingQueue } = useMemo(() => {
+    const picked: Song[] = [];
+    const seen = new Set<string>([song.id]);
+    const pushSong = (candidate?: Song) => {
+      if (!candidate || seen.has(candidate.id)) return;
+      seen.add(candidate.id);
+      picked.push(candidate);
+    };
+
+    let upcomingCount = 0;
+    if (isCurrentPlayerSong && player.queueSongIds.length > 1) {
+      const start = Math.max(0, player.queueIndex + 1);
+      for (let i = start; i < player.queueSongIds.length && picked.length < 10; i += 1) {
+        const qSong = getSongById(player.queueSongIds[i]);
+        if (qSong && !seen.has(qSong.id)) {
+          pushSong(qSong);
+          upcomingCount += 1;
+        }
+      }
+    }
+
+    const pool = visibleSongs.length > 0 ? visibleSongs : allSongs;
+    const targetArtist = (song.artistName || '').trim().toLowerCase();
+    const targetGenre = (song.genre || '').trim().toLowerCase();
+
+    for (const s of pool) {
+      if (picked.length >= 10) break;
+      const sameArtist =
+        (song.artistId && s.artistId === song.artistId) ||
+        (targetArtist && (s.artistName || '').trim().toLowerCase() === targetArtist);
+      if (sameArtist) pushSong(s);
+    }
+
+    for (const s of pool) {
+      if (picked.length >= 10) break;
+      if (targetGenre && (s.genre || '').trim().toLowerCase() === targetGenre) {
+        pushSong(s);
+      }
+    }
+
+    for (const favId of favoriteSongIds) {
+      if (picked.length >= 10) break;
+      pushSong(getSongById(favId));
+    }
+
+    for (const entry of history) {
+      if (picked.length >= 10) break;
+      pushSong(getSongById(entry.songId));
+    }
+
+    for (const s of pool) {
+      if (picked.length >= 10) break;
+      pushSong(s);
+    }
+
+    return {
+      suggestedSongs: picked,
+      hasUpcomingQueue: upcomingCount > 0,
+    };
+  }, [
+    song.id,
+    song.artistId,
+    song.artistName,
+    song.genre,
+    isCurrentPlayerSong,
+    player.queueSongIds,
+    player.queueIndex,
+    visibleSongs,
+    allSongs,
+    favoriteSongIds,
+    history,
+    getSongById,
+  ]);
 
   // Lock page background scroll while full-page presentation is active
   useEffect(() => acquireBodyScrollLock(), []);
@@ -412,20 +492,20 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
     };
   }, [openMenu, onClose]);
 
-  // Smooth manual auto-scroll (only when voice listener is not actively driving scroll)
+  // Smooth manual auto-scroll (only when lyrics are visible and voice listener is not driving scroll)
   useEffect(() => {
-    if (!autoScroll || isAudioSyncDriving) return;
+    if (!autoScroll || isAudioSyncDriving || coverMode) return;
     const interval = window.setInterval(() => {
       const container = stageScrollRef.current;
       if (!container) return;
       container.scrollBy({ top: Math.round(scrollSpeed * 1.6), behavior: 'auto' });
     }, 50);
     return () => window.clearInterval(interval);
-  }, [autoScroll, scrollSpeed, isAudioSyncDriving]);
+  }, [autoScroll, scrollSpeed, isAudioSyncDriving, coverMode]);
 
   // Voice-matched smooth scroll: centers the line heard by the microphone
   useEffect(() => {
-    if (!isAudioSyncDriving || activeSyncedLineIndex === -1 || !activeSyncedLineKey) return;
+    if (!isAudioSyncDriving || coverMode || activeSyncedLineIndex === -1 || !activeSyncedLineKey) return;
     const container = stageScrollRef.current;
     const el = lineElementRefs.current[activeSyncedLineKey];
     if (!container || !el) return;
@@ -436,7 +516,7 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
       container.scrollTop + (elRect.top - cRect.top) - container.clientHeight * 0.34
     );
     container.scrollTo({ top: targetTop, behavior: 'smooth' });
-  }, [isAudioSyncDriving, activeSyncedLineIndex, activeSyncedLineKey]);
+  }, [isAudioSyncDriving, coverMode, activeSyncedLineIndex, activeSyncedLineKey]);
 
   const handleToggleBrowserFullscreen = async () => {
     try {
@@ -459,6 +539,26 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
     } else {
       playSong(song.id, { instrument, transpose: soundingSemitones });
     }
+  };
+
+  const handlePlaySuggestion = (targetSongId: string) => {
+    if (player.currentSongId === targetSongId) {
+      togglePlayPause();
+      return;
+    }
+    const inCurrentQueue = player.queueSongIds.includes(targetSongId);
+    const queueIds = inCurrentQueue
+      ? player.queueSongIds
+      : [targetSongId, ...suggestedSongs.map((s) => s.id).filter((id) => id !== targetSongId)];
+    const queueLabel = inCurrentQueue
+      ? player.queueLabel || 'Playlist'
+      : 'Sugestões';
+    playSong(targetSongId, {
+      queueIds,
+      queueLabel,
+      instrument,
+      transpose: 0,
+    });
   };
 
   const lyricTypographyClass =
@@ -556,20 +656,37 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
 
           <button
             type="button"
-            onClick={onToggleLyricsOnly}
-            aria-pressed={!lyricsOnly}
-            className={`hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-              !lyricsOnly
+            onClick={() => setCoverMode((v) => !v)}
+            aria-pressed={coverMode}
+            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+              coverMode
                 ? 'bg-violet-600/25 border-violet-400/50 text-violet-200'
-                : 'border-white/10 text-zinc-300 hover:bg-white/10'
+                : 'border-white/10 text-zinc-300 hover:bg-white/10 hover:text-white'
             }`}
-            title={lyricsOnly ? 'Exibir cifras sobre a letra' : 'Exibir somente a letra em foco'}
+            title={coverMode ? 'Voltar para exibição da letra' : 'Modo capa sem letra com sugestões'}
           >
-            {lyricsOnly ? <Mic className="w-3.5 h-3.5 text-emerald-400" /> : <FileText className="w-3.5 h-3.5" />}
-            <span>{lyricsOnly ? 'Só Letra' : 'Letra + Cifras'}</span>
+            <Disc3 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{coverMode ? 'Capa' : 'Só Capa'}</span>
           </button>
 
-          {melodyStaffData && (
+          {!coverMode && (
+            <button
+              type="button"
+              onClick={onToggleLyricsOnly}
+              aria-pressed={!lyricsOnly}
+              className={`hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                !lyricsOnly
+                  ? 'bg-violet-600/25 border-violet-400/50 text-violet-200'
+                  : 'border-white/10 text-zinc-300 hover:bg-white/10'
+              }`}
+              title={lyricsOnly ? 'Exibir cifras sobre a letra' : 'Exibir somente a letra em foco'}
+            >
+              {lyricsOnly ? <Mic className="w-3.5 h-3.5 text-emerald-400" /> : <FileText className="w-3.5 h-3.5" />}
+              <span>{lyricsOnly ? 'Só Letra' : 'Letra + Cifras'}</span>
+            </button>
+          )}
+
+          {!coverMode && melodyStaffData && (
             <button
               type="button"
               onClick={onToggleMelodyNotes}
@@ -586,7 +703,7 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
             </button>
           )}
 
-          {onToggleVoiceSync && (
+          {!coverMode && onToggleVoiceSync && (
             <button
               type="button"
               onClick={onToggleVoiceSync}
@@ -618,20 +735,22 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
             <span>{padPlaying ? `PAD ${effectivePadRoot}` : 'PADs'}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={onToggleAutoScroll}
-            aria-pressed={autoScroll}
-            className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-              autoScroll
-                ? 'bg-violet-600 border-violet-500 text-white'
-                : 'border-white/10 text-zinc-300 hover:bg-white/10'
-            }`}
-            title="Ligar ou pausar rolagem manual contínua"
-          >
-            {autoScroll ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-            <span>Rolagem {scrollSpeed}x</span>
-          </button>
+          {!coverMode && (
+            <button
+              type="button"
+              onClick={onToggleAutoScroll}
+              aria-pressed={autoScroll}
+              className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                autoScroll
+                  ? 'bg-violet-600 border-violet-500 text-white'
+                  : 'border-white/10 text-zinc-300 hover:bg-white/10'
+              }`}
+              title="Ligar ou pausar rolagem manual contínua"
+            >
+              {autoScroll ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              <span>Rolagem {scrollSpeed}x</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -810,61 +929,79 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
               </div>
             )}
 
-            {/* Optional Lyrics / Chords / Notes / Simplify / Diagrams Toggles */}
+            {/* Stage Display Mode: Cover without lyrics vs Lyrics */}
             <button
               type="button"
-              onClick={onToggleLyricsOnly}
+              onClick={() => setCoverMode((v) => !v)}
               className={`h-8 px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                !lyricsOnly
+                coverMode
                   ? 'border-violet-400/50 bg-violet-600/25 text-violet-200'
                   : 'border-white/15 bg-[#24212D] text-zinc-300 hover:text-white'
               }`}
             >
-              <FileText className="w-3.5 h-3.5" />
-              <span>{lyricsOnly ? 'Exibir Cifras' : 'Ocultar Cifras'}</span>
+              <Disc3 className="w-3.5 h-3.5" />
+              <span>{coverMode ? 'Exibir Letra' : 'Modo Capa (sem letra)'}</span>
             </button>
 
-            {melodyStaffData && (
-              <button
-                type="button"
-                onClick={onToggleMelodyNotes}
-                className={`h-8 px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                  showMelodyNotes
-                    ? 'border-violet-400/50 bg-violet-600/25 text-violet-200'
-                    : 'border-white/15 bg-[#24212D] text-zinc-300 hover:text-white'
-                }`}
-              >
-                <Music className="w-3.5 h-3.5" />
-                <span>{showMelodyNotes ? 'Ocultar Notas' : 'Exibir Notas'}</span>
-              </button>
-            )}
-
-            {!lyricsOnly && uniqueChords.length > 0 && (
+            {/* Optional Lyrics / Chords / Notes / Simplify / Diagrams Toggles */}
+            {!coverMode && (
               <>
                 <button
                   type="button"
-                  onClick={onToggleSimplified}
+                  onClick={onToggleLyricsOnly}
                   className={`h-8 px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    simplified
-                      ? 'border-emerald-400/50 bg-emerald-600/25 text-emerald-200'
-                      : 'border-white/15 bg-[#24212D] text-zinc-300 hover:text-white'
-                  }`}
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                  <span>{simplified ? 'Simplificada' : 'Simplificar'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowChordsStrip((v) => !v)}
-                  className={`h-8 px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    showChordsStrip
+                    !lyricsOnly
                       ? 'border-violet-400/50 bg-violet-600/25 text-violet-200'
                       : 'border-white/15 bg-[#24212D] text-zinc-300 hover:text-white'
                   }`}
                 >
-                  <span>Diagramas</span>
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>{lyricsOnly ? 'Exibir Cifras' : 'Ocultar Cifras'}</span>
                 </button>
+
+                {melodyStaffData && (
+                  <button
+                    type="button"
+                    onClick={onToggleMelodyNotes}
+                    className={`h-8 px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      showMelodyNotes
+                        ? 'border-violet-400/50 bg-violet-600/25 text-violet-200'
+                        : 'border-white/15 bg-[#24212D] text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    <Music className="w-3.5 h-3.5" />
+                    <span>{showMelodyNotes ? 'Ocultar Notas' : 'Exibir Notas'}</span>
+                  </button>
+                )}
+
+                {!lyricsOnly && uniqueChords.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={onToggleSimplified}
+                      className={`h-8 px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        simplified
+                          ? 'border-emerald-400/50 bg-emerald-600/25 text-emerald-200'
+                          : 'border-white/15 bg-[#24212D] text-zinc-300 hover:text-white'
+                      }`}
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                      <span>{simplified ? 'Simplificada' : 'Simplificar'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowChordsStrip((v) => !v)}
+                      className={`h-8 px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        showChordsStrip
+                          ? 'border-violet-400/50 bg-violet-600/25 text-violet-200'
+                          : 'border-white/15 bg-[#24212D] text-zinc-300 hover:text-white'
+                      }`}
+                    >
+                      <span>Diagramas</span>
+                    </button>
+                  </>
+                )}
               </>
             )}
           </div>
@@ -980,37 +1117,39 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
             </div>
 
             {/* Manual Auto-Scroll Speed Control */}
-            <div className="h-8 px-2.5 rounded-lg border border-white/15 bg-[#24212D] inline-flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={onToggleAutoScroll}
-                className={`inline-flex items-center gap-1 text-xs font-semibold cursor-pointer whitespace-nowrap ${
-                  autoScroll ? 'text-violet-300' : 'text-zinc-200 hover:text-white'
-                }`}
-              >
-                {autoScroll ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                <span>Rolagem</span>
-              </button>
-              <select
-                value={scrollSpeed}
-                onChange={(e) => onChangeScrollSpeed(Number(e.target.value) as 0.5 | 1 | 1.5 | 2)}
-                aria-label="Velocidade da rolagem automática"
-                className="bg-transparent text-xs font-mono-chord text-zinc-200 focus:outline-none cursor-pointer"
-              >
-                <option value={0.5} className="bg-[#1D1A27]">
-                  0.5x
-                </option>
-                <option value={1} className="bg-[#1D1A27]">
-                  1.0x
-                </option>
-                <option value={1.5} className="bg-[#1D1A27]">
-                  1.5x
-                </option>
-                <option value={2} className="bg-[#1D1A27]">
-                  2.0x
-                </option>
-              </select>
-            </div>
+            {!coverMode && (
+              <div className="h-8 px-2.5 rounded-lg border border-white/15 bg-[#24212D] inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={onToggleAutoScroll}
+                  className={`inline-flex items-center gap-1 text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                    autoScroll ? 'text-violet-300' : 'text-zinc-200 hover:text-white'
+                  }`}
+                >
+                  {autoScroll ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                  <span>Rolagem</span>
+                </button>
+                <select
+                  value={scrollSpeed}
+                  onChange={(e) => onChangeScrollSpeed(Number(e.target.value) as 0.5 | 1 | 1.5 | 2)}
+                  aria-label="Velocidade da rolagem automática"
+                  className="bg-transparent text-xs font-mono-chord text-zinc-200 focus:outline-none cursor-pointer"
+                >
+                  <option value={0.5} className="bg-[#1D1A27]">
+                    0.5x
+                  </option>
+                  <option value={1} className="bg-[#1D1A27]">
+                    1.0x
+                  </option>
+                  <option value={1.5} className="bg-[#1D1A27]">
+                    1.5x
+                  </option>
+                  <option value={2} className="bg-[#1D1A27]">
+                    2.0x
+                  </option>
+                </select>
+              </div>
+            )}
 
             {/* Metronome & Count-In */}
             <button
@@ -1041,36 +1180,40 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
               <span>{countInBeat !== null ? `${countInBeat}...` : '1-2-3-4'}</span>
             </button>
 
-            {/* Font Size & Columns */}
-            <div className="h-8 p-0.5 rounded-lg border border-white/15 bg-[#24212D] inline-flex items-center">
-              {(['md', 'lg', 'xl'] as StageTextScale[]).map((size) => (
-                <button
-                  key={size}
-                  type="button"
-                  onClick={() => setStageScale(size)}
-                  className={`px-2 py-1 rounded-md text-[11px] font-semibold uppercase transition-colors cursor-pointer ${
-                    stageScale === size ? 'bg-violet-600 text-white' : 'text-zinc-400 hover:text-white'
-                  }`}
-                  title={`Tamanho da letra: ${size === 'md' ? 'Médio' : size === 'lg' ? 'Grande' : 'Palco'}`}
-                >
-                  {size === 'md' ? 'M' : size === 'lg' ? 'G' : 'Palco'}
-                </button>
-              ))}
-            </div>
+            {/* Font Size & Columns (Lyrics mode only) */}
+            {!coverMode && (
+              <>
+                <div className="h-8 p-0.5 rounded-lg border border-white/15 bg-[#24212D] inline-flex items-center">
+                  {(['md', 'lg', 'xl'] as StageTextScale[]).map((size) => (
+                    <button
+                      key={size}
+                      type="button"
+                      onClick={() => setStageScale(size)}
+                      className={`px-2 py-1 rounded-md text-[11px] font-semibold uppercase transition-colors cursor-pointer ${
+                        stageScale === size ? 'bg-violet-600 text-white' : 'text-zinc-400 hover:text-white'
+                      }`}
+                      title={`Tamanho da letra: ${size === 'md' ? 'Médio' : size === 'lg' ? 'Grande' : 'Palco'}`}
+                    >
+                      {size === 'md' ? 'M' : size === 'lg' ? 'G' : 'Palco'}
+                    </button>
+                  ))}
+                </div>
 
-            <button
-              type="button"
-              onClick={onToggleSplitColumns}
-              className={`h-8 px-2.5 rounded-lg border inline-flex items-center gap-1 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                splitColumns
-                  ? 'border-violet-400 bg-violet-600 text-white'
-                  : 'border-white/15 bg-[#24212D] text-zinc-300 hover:text-white'
-              }`}
-              title="Dividir em 2 colunas"
-            >
-              <Columns className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">2 Colunas</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={onToggleSplitColumns}
+                  className={`h-8 px-2.5 rounded-lg border inline-flex items-center gap-1 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    splitColumns
+                      ? 'border-violet-400 bg-violet-600 text-white'
+                      : 'border-white/15 bg-[#24212D] text-zinc-300 hover:text-white'
+                  }`}
+                  title="Dividir em 2 colunas"
+                >
+                  <Columns className="w-3.5 h-3.5" />
+                  <span className="hidden lg:inline">2 Colunas</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -1096,13 +1239,166 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
           </div>
         )}
 
-        {/* Center Stage: Lyrics in Focus (+ Optional Notes/Staff & Diagrams) */}
+        {/* Center Stage: Cover Mode OR Lyrics in Focus (+ Optional Notes/Staff & Diagrams) */}
         <div
           ref={stageScrollRef}
-          className={`flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 sm:px-12 lg:px-20 ${
-            shouldShowHeaderVideoDock ? 'pt-6 sm:pt-8' : 'pt-8 sm:pt-12'
-          } pb-12 scroll-smooth`}
+          className={`flex-1 min-h-0 overflow-y-auto overscroll-contain ${
+            coverMode
+              ? 'px-5 sm:px-8 lg:px-14 py-6 sm:py-8'
+              : `px-5 sm:px-12 lg:px-20 ${
+                  shouldShowHeaderVideoDock ? 'pt-6 sm:pt-8' : 'pt-8 sm:pt-12'
+                } pb-12`
+          } scroll-smooth`}
         >
+        {coverMode ? (
+          <div className="min-h-full max-w-6xl mx-auto w-full flex flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_370px] gap-10 lg:gap-12 lg:items-center">
+            {/* Centered Cover Art + Playing Animation */}
+            <div className="flex flex-col items-center justify-center text-center py-2 sm:py-6">
+              <div className="relative group">
+                <div
+                  aria-hidden="true"
+                  className={`absolute -inset-6 sm:-inset-8 rounded-[2.5rem] blur-3xl pointer-events-none transition-opacity duration-500 ${
+                    isPlayingCurrent ? 'synora-cover-glow opacity-60' : 'opacity-20'
+                  }`}
+                  style={{ backgroundColor: ambientColor }}
+                />
+                <button
+                  type="button"
+                  onClick={handlePlayCurrentStage}
+                  className="relative block rounded-2xl sm:rounded-3xl overflow-hidden ring-1 ring-white/15 shadow-2xl shadow-black/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 cursor-pointer"
+                  title={isPlayingCurrent ? 'Pausar música' : 'Reproduzir música'}
+                  aria-label={isPlayingCurrent ? 'Pausar música' : 'Reproduzir música'}
+                >
+                  <SafeArtwork
+                    src={song.coverImage}
+                    alt={song.title}
+                    accentColor={song.coverAccent}
+                    className={`w-56 h-56 sm:w-72 sm:h-72 lg:w-80 lg:h-80 xl:w-[356px] xl:h-[356px] transition-transform duration-500 ${
+                      isPlayingCurrent ? 'scale-100' : 'scale-[0.97]'
+                    }`}
+                  />
+                  <span
+                    className="absolute inset-0 bg-black/0 group-hover:bg-black/35 transition-colors flex items-center justify-center"
+                    aria-hidden="true"
+                  >
+                    <span className="w-14 h-14 rounded-full bg-white/90 text-black flex items-center justify-center opacity-0 group-hover:opacity-100 scale-90 group-hover:scale-100 transition-all shadow-xl">
+                      {isPlayingCurrent ? (
+                        <Pause className="w-6 h-6 fill-current" />
+                      ) : (
+                        <Play className="w-6 h-6 fill-current ml-0.5" />
+                      )}
+                    </span>
+                  </span>
+                </button>
+              </div>
+
+              {/* Equalizer Playing Animation Below Cover */}
+              <div className="mt-7 flex flex-col items-center gap-2">
+                <StageVisualizer active={isPlayingCurrent} />
+                <span className="text-xs font-semibold uppercase tracking-[0.2em] text-zinc-400">
+                  {isPlayingCurrent ? 'Tocando agora' : isCurrentPlayerSong ? 'Pausada' : 'Pronta para tocar'}
+                </span>
+              </div>
+
+              {/* Song Title & Meta */}
+              <div className="mt-4 max-w-lg px-2 space-y-1.5">
+                <h1 className="font-display font-bold text-2xl sm:text-3xl lg:text-4xl text-white tracking-tight leading-tight">
+                  {song.title}
+                </h1>
+                <p className="text-sm sm:text-base text-zinc-400">
+                  {song.artistName} ·{' '}
+                  <span className="font-mono-chord text-violet-300 font-semibold">{displayedKey}</span> ·{' '}
+                  <span className="font-mono-chord tabular-nums">{song.bpm} BPM</span>
+                </p>
+              </div>
+            </div>
+
+            {/* Suggestions Panel (Side on Web lg+, Below on Mobile) */}
+            <aside
+              aria-label="Sugestões de músicas"
+              className="border-t border-white/10 pt-6 lg:border-t-0 lg:pt-0 lg:border-l lg:border-white/10 lg:pl-8 w-full min-w-0 lg:max-h-[calc(100vh-220px)] lg:overflow-y-auto lg:pr-1"
+            >
+              <div className="flex items-baseline justify-between gap-2 mb-4">
+                <h2 className="font-display font-bold text-sm uppercase tracking-[0.14em] text-zinc-200">
+                  Sugestões
+                </h2>
+                <span className="text-xs text-zinc-400">
+                  {hasUpcomingQueue ? 'Da fila atual' : 'Para ouvir a seguir'}
+                </span>
+              </div>
+
+              {suggestedSongs.length === 0 ? (
+                <p className="text-sm text-zinc-400 py-4">
+                  Nenhuma outra música disponível no momento.
+                </p>
+              ) : (
+                <ul className="space-y-1.5">
+                  {suggestedSongs.map((item) => {
+                    const isItemCurrent = player.currentSongId === item.id;
+                    const isItemPlaying = isItemCurrent && player.isPlaying;
+                    return (
+                      <li key={item.id}>
+                        <button
+                          type="button"
+                          onClick={() => handlePlaySuggestion(item.id)}
+                          className={`group w-full flex items-center gap-3 p-2.5 rounded-xl text-left transition-colors cursor-pointer ${
+                            isItemCurrent
+                              ? 'bg-violet-600/20 border border-violet-400/35'
+                              : 'border border-transparent hover:bg-white/8'
+                          }`}
+                        >
+                          <div className="relative shrink-0 w-11 h-11 rounded-lg overflow-hidden">
+                            <SafeArtwork
+                              src={item.coverImage}
+                              alt={item.title}
+                              accentColor={item.coverAccent}
+                              className="w-11 h-11"
+                            />
+                            <div
+                              className={`absolute inset-0 bg-black/45 flex items-center justify-center transition-opacity ${
+                                isItemPlaying ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                              }`}
+                            >
+                              {isItemPlaying ? (
+                                <PlayingBars active tone="white" />
+                              ) : (
+                                <Play className="w-4 h-4 text-white fill-white ml-0.5" />
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="min-w-0 flex-1">
+                            <div
+                              className={`text-sm font-semibold truncate ${
+                                isItemCurrent ? 'text-violet-200' : 'text-white'
+                              }`}
+                            >
+                              {item.title}
+                            </div>
+                            <div className="text-xs text-zinc-400 truncate mt-0.5">
+                              {item.artistName}
+                            </div>
+                          </div>
+
+                          <div className="shrink-0 text-right">
+                            <div className="text-[11px] font-mono-chord text-zinc-400 tabular-nums">
+                              {formatDuration(item.durationSec)}
+                            </div>
+                            {item.originalKey && (
+                              <div className="text-[10px] font-mono-chord text-violet-300/80">
+                                {item.originalKey}
+                              </div>
+                            )}
+                          </div>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </aside>
+          </div>
+        ) : (
         <div className={`${splitColumns ? 'max-w-6xl' : 'max-w-4xl'} mx-auto space-y-10`}>
           {/* Optional Chord Diagrams Strip */}
           {showChordsStrip && !lyricsOnly && hasOfficialLyrics && uniqueChords.length > 0 && (
@@ -1289,6 +1585,7 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
             </div>
           )}
         </div>
+        )}
       </div>
 
         <div aria-hidden="true" className="shrink-0" style={{ height: footerHeight }} />
@@ -1419,14 +1716,38 @@ export const SongPresentationMode: React.FC<SongPresentationModeProps> = ({
         <div className="flex items-center justify-end gap-1.5 sm:gap-2.5 shrink-0 sm:w-64 lg:w-72">
           <button
             type="button"
-            onClick={onToggleLyricsOnly}
-            className={`p-2 rounded-lg transition-colors cursor-pointer ${
-              lyricsOnly ? 'text-emerald-400 bg-emerald-500/15' : 'text-violet-300 bg-violet-500/15'
+            onClick={() => setCoverMode((v) => !v)}
+            className={`hidden sm:inline-flex p-2 rounded-lg transition-colors cursor-pointer ${
+              coverMode ? 'text-violet-300 bg-violet-500/20' : 'text-zinc-400 hover:text-white'
             }`}
-            title={lyricsOnly ? 'Modo letra em foco (clique para exibir cifras)' : 'Cifras visíveis (clique para focar só na letra)'}
+            title={coverMode ? 'Voltar para letra' : 'Modo capa (sem letra)'}
+            aria-label={coverMode ? 'Voltar para letra' : 'Modo capa (sem letra)'}
           >
-            <Mic className="w-4 h-4" />
+            <Disc3 className="w-4 h-4" />
           </button>
+
+          {coverMode ? (
+            <button
+              type="button"
+              onClick={() => setCoverMode(false)}
+              className="sm:hidden p-2 rounded-lg text-violet-300 bg-violet-500/20 transition-colors cursor-pointer"
+              title="Voltar para letra"
+              aria-label="Voltar para letra"
+            >
+              <FileText className="w-4 h-4" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onToggleLyricsOnly}
+              className={`p-2 rounded-lg transition-colors cursor-pointer ${
+                lyricsOnly ? 'text-emerald-400 bg-emerald-500/15' : 'text-violet-300 bg-violet-500/15'
+              }`}
+              title={lyricsOnly ? 'Modo letra em foco (clique para exibir cifras)' : 'Cifras visíveis (clique para focar só na letra)'}
+            >
+              <Mic className="w-4 h-4" />
+            </button>
+          )}
 
           <button
             type="button"

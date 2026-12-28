@@ -35,6 +35,53 @@ export const PlayingBars: React.FC<{
   );
 };
 
+const STAGE_BAR_HEIGHTS = [
+  'h-5',
+  'h-8',
+  'h-10',
+  'h-7',
+  'h-11',
+  'h-8',
+  'h-10',
+  'h-7',
+  'h-5',
+];
+
+const STAGE_BAR_CLASSES = [
+  'synora-stage-bar-1',
+  'synora-stage-bar-2',
+  'synora-stage-bar-3',
+  'synora-stage-bar-4',
+  'synora-stage-bar-5',
+  'synora-stage-bar-6',
+  'synora-stage-bar-7',
+  'synora-stage-bar-8',
+  'synora-stage-bar-9',
+];
+
+export const StageVisualizer: React.FC<{
+  active?: boolean;
+  className?: string;
+}> = ({ active = false, className = '' }) => {
+  return (
+    <div
+      className={`inline-flex items-center justify-center gap-1.5 h-12 ${className}`}
+      aria-hidden="true"
+    >
+      {STAGE_BAR_HEIGHTS.map((heightClass, idx) => (
+        <span
+          key={idx}
+          className={`w-1.5 rounded-full bg-gradient-to-t from-violet-500 via-violet-300 to-white transition-all duration-300 ${heightClass} ${
+            active
+              ? `synora-stage-bar ${STAGE_BAR_CLASSES[idx]} opacity-95`
+              : 'scale-y-[0.22] opacity-40 origin-center'
+          }`}
+        />
+      ))}
+    </div>
+  );
+};
+
 export const TrackPlayButton: React.FC<{
   isCurrent: boolean;
   isPlaying: boolean;
